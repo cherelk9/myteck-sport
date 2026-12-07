@@ -332,6 +332,8 @@ export default function App() {
           {aiError && <p className="ai-error">{aiError}</p>}
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
+      </section>}
+      <section className="section standings-section" id="classements">
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}

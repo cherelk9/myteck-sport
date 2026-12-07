@@ -76,6 +76,28 @@ function teamLogo(match: Match, side: "home" | "away"): string {
   }
   return "";
 }
+function SidebarIcon({ slug }: { slug: string }) {
+  const paths: Record<string, string> = {
+    home:"M3 10.5 12 3l9 7.5M5.5 9v11h13V9",spark:"m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z",
+    stats:"M4 19V5M4 19h17M8 16v-4M13 16V7M18 16v-7",news:"M5 3h10l4 4v14H5z M14 3v5h5M8 12h8M8 16h8",
+    tv:"M3 6h18v13H3z M8 3l4 3 4-3",football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
+    basketball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18",
+    tennis:"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",cricket:"M7 3l10 18M5 6l5-3M14 21l5-3",
+    rugby:"M4 15C4 8 8 4 15 4c3 0 5 2 5 5 0 7-4 11-11 11-3 0-5-2-5-5z M8 16l8-8",
+    volleyball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3c-1 5 1 8 6 10M4 8c5 0 8 2 9 7M7 19c1-4 4-7 9-8",
+    handball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v18M3 12h18",
+    baseball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M7 5c4 3 4 11 0 14M17 5c-4 3-4 11 0 14",
+    motorsport:"M3 14l2-6h14l2 6v5h-3v-2H6v2H3z M7 8l2-4h6l2 4M7 13h.01M17 13h.01",
+    boxing:"M7 11V7a3 3 0 0 1 6 0v3M13 10V6a3 3 0 0 1 6 0v7l-4 7H8l-4-6v-4a3 3 0 0 1 3-3z",
+    mma:"M4 8l4-4 4 4 4-4 4 4-2 11H6z",cycling:"M6 17a3 3 0 1 0 0 .01M18 17a3 3 0 1 0 0 .01M6 17l4-8 4 8H6l5-5h4l3 5",
+    athletics:"M13 5a2 2 0 1 0 0 .01M11 8l-3 4 4 2 2 5M8 12l-4 2M12 14l4-4 4 2",
+    swimming:"M3 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 20c2-2 4-2 6 0s4 2 6 0 4-2 6 0M14 7a2 2 0 1 0 0 .01M5 11l5-2 4 2",
+    golf:"M12 21V3l7 4-7 4M4 21h16",hockey:"M4 18 17 5M15 3l5 5M3 20h7",
+    "table-tennis":"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",badminton:"M12 4a4 4 0 1 0 0 .01M12 8l-4 5M12 8l4 5M8 13l-3 7M16 13l3 7",
+    esports:"M5 8h14l2 10-4 2-3-4h-4l-3 4-4-2z M8 12h4M10 10v4M16 12h.01",ski:"M4 20 20 4M3 15l6 6M15 3l6 6M8 3l13 13"
+  };
+  return <svg className="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[slug] || paths.football}/></svg>;
+}
 function TeamBadge({ src, sport }: { src: string; sport: string }) {
   const [failed, setFailed] = useState(false);
   return <span className="team-badge" aria-hidden="true">
@@ -553,10 +575,10 @@ export default function App() {
       {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.href = toast.href; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
-        <div className="sidebar-heading"><img className="sidebar-logo" src="/icons/myteck-sport-emblem.png" alt="MYTECK SPORT" /><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
-        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button><button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}>✳ <span>Analyses M SPORT IA</span></button><button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}>▤ <span>Statistiques</span></button><button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}>▧ <span>Informations</span></button>
-        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><i>{sport.icon}</i><span>{sport.name}</span>{sport.supported && <em>DATA</em>}</button>)}</div>)}
-        <button className={activePage === "tv" ? "sidebar-tv selected" : "sidebar-tv"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}>▣ <span>SPORT TV</span><b>OFFICIEL</b></button>
+        <div className="sidebar-brand"><img className="sidebar-logo" src="/icons/myteck-sport-emblem.png" alt="MYTECK SPORT" /><div><b>MYTECK SPORT</b><small>Centre sportif</small></div></div><div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
+        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><SidebarIcon slug="home" /> <span>Accueil & scores</span></button><button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><SidebarIcon slug="spark" /> <span>Analyses M SPORT IA</span></button><button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><SidebarIcon slug="stats" /> <span>Statistiques</span></button><button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}><SidebarIcon slug="news" /> <span>Informations</span></button>
+        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><SidebarIcon slug={sport.slug} /><span>{sport.name}</span>{sport.supported && <em>DATA</em>}</button>)}</div>)}
+        <button className={activePage === "tv" ? "sidebar-tv selected" : "sidebar-tv"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}><SidebarIcon slug="tv" /> <span>SPORT TV</span><b>OFFICIEL</b></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}

@@ -79,7 +79,6 @@ export default function App() {
       ? Object.entries(sportKeys)
       : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
     await Promise.all(entries.map(async ([, key]) => {
-      const storageKey = key + ":" + day;
       try {
         const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
         if (!response.ok) throw new Error("Source indisponible");
@@ -111,7 +110,7 @@ export default function App() {
         : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
       for (const [, key] of entries) {
         const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-        if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload, savedAt: cached.savedAt } }));
+        if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
       }
       if (!cancelled && navigator.onLine && dayOffset === 0) void refresh();
     };

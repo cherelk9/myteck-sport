@@ -23,7 +23,7 @@ const SPORTS: Record<string, string> = {
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
 // TheSportsDB free Schedule Day endpoint allows only 3 calls per day.
 // Restrict it to three priority sports and cache each daily result for 24h.
-const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);
+const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);\nconst ESPN_FEEDS: Record<string, { sport: string; league: string }> = {\n  football: { sport: "soccer", league: "eng.1" },\n  basketball: { sport: "basketball", league: "nba" },\n  baseball: { sport: "baseball", league: "mlb" },\n  hockey: { sport: "hockey", league: "nhl" },\n  motorsport: { sport: "racing", league: "f1" }\n};
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
@@ -265,6 +265,25 @@ export default {
           }
         } catch {
           liveSource = "SportScore indisponible";
+        }
+      }
+
+      if (!liveMatches.length && ESPN_FEEDS[sport]) {
+        try {
+          const espnCacheKey = "espn:matches:" + sport + ":" + date;
+          const cached = await env.CACHE.get(espnCacheKey);
+          if (cached) {
+            liveMatches = JSON.parse(cached) as unknown[];
+            liveSource = "ESPN · cache";
+          } else {
+            liveMatches = await fetchEspnMatches(sport, date);
+            if (liveMatches.length) {
+              liveSource = "ESPN · source secondaire";
+              await env.CACHE.put(espnCacheKey, JSON.stringify(liveMatches), { expirationTtl: 120 }).catch(() => undefined);
+            }
+          }
+        } catch {
+          liveSource = liveSource + " · ESPN indisponible";
         }
       }
 
@@ -522,4 +541,40 @@ async function syncNewsEvents(env: Env) {
       console.error("Sports news sync failed", item.sport, error);
     }
   }
+}
+
+
+async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
+  const mapping = ESPN_FEEDS[sport];
+  if (!mapping) return [];
+  const compactDate = date.replace(/-/g, "");
+  const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + mapping.league + "/scoreboard?dates=" + compactDate;
+  const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("ESPN HTTP " + response.status);
+  const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
+  const leagueName = payload.leagues?.[0]?.name ?? mapping.league.toUpperCase();
+  return (payload.events ?? []).map((event) => {
+    const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
+    const competition = competitions[0] ?? {};
+    const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];
+    const home = competitors.find((item) => item.homeAway === "home") ?? {};
+    const away = competitors.find((item) => item.homeAway === "away") ?? {};
+    const homeTeam = home.team && typeof home.team === "object" ? home.team as Record<string, unknown> : {};
+    const awayTeam = away.team && typeof away.team === "object" ? away.team as Record<string, unknown> : {};
+    const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
+    const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
+    return {
+      id: event.id,
+      home_team: feedText(homeTeam.displayName ?? homeTeam.name, "Équipe à confirmer"),
+      away_team: feedText(awayTeam.displayName ?? awayTeam.name, "Équipe à confirmer"),
+      home_score: home.score ?? null,
+      away_score: away.score ?? null,
+      home_team_logo: feedText(homeTeam.logo, ""),
+      away_team_logo: feedText(awayTeam.logo, ""),
+      competition: leagueName,
+      status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
+      start_time: feedText(event.date, ""),
+      provider: "ESPN"
+    };
+  });
 }

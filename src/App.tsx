@@ -229,6 +229,12 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [setupToken] = useState(() => new URLSearchParams(window.location.search).get("setup") || "");
+  const [setupEmailOne, setSetupEmailOne] = useState("");
+  const [setupEmailTwo, setSetupEmailTwo] = useState("");
+  const [setupPassword, setSetupPassword] = useState("");
+  const [setupError, setSetupError] = useState("");
+  const [setupLoading, setSetupLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const day = dateKey(dayOffset, clock);
   const profileStorageKey = authEmail ? "myteck-sport-profile-v1:" + authEmail.toLowerCase() : "myteck-sport-profile-v1";
@@ -576,6 +582,20 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
+  const submitPrivateSetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (setupLoading || !setupToken) return;
+    setSetupLoading(true); setSetupError("");
+    try {
+      const response = await fetch("/api/auth/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: setupToken, emails: [setupEmailOne.trim(), setupEmailTwo.trim()], password: setupPassword }) });
+      const payload = await response.json() as { configured?: boolean; error?: string };
+      if (!response.ok || !payload.configured) throw new Error(payload.error || "Configuration impossible.");
+      window.location.href = "/";
+    } catch (error) {
+      setSetupError(error instanceof Error ? error.message : "Configuration impossible.");
+    } finally { setSetupLoading(false); }
+  };
+
   const submitLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loginLoading) return;
@@ -735,6 +755,8 @@ export default function App() {
   };
 
   if (authStatus === "loading") return <main className="auth-shell"><div className="auth-loading"><img src="/icons/myteck-sport-emblem.svg" alt="" /><span>Préparation de ton espace MYTECK SPORT…</span></div></main>;
+  if (authStatus === "unconfigured" && setupToken) return <main className="auth-shell"><section className="auth-card"><img src="/icons/myteck-sport-emblem.svg" alt="MYTECK SPORT" /><div className="eyebrow">PREMIÈRE CONFIGURATION · LIEN UNIQUE</div><h1>Créer les deux <span>comptes privés</span></h1><p>Définis les deux adresses autorisées et un mot de passe commun. Le mot de passe sera haché avant stockage ; il ne sera pas enregistré en clair.</p><form onSubmit={(event)=>void submitPrivateSetup(event)}><label>Première adresse e-mail<input type="email" value={setupEmailOne} onChange={e=>setSetupEmailOne(e.target.value)} required autoComplete="email"/></label><label>Deuxième adresse e-mail<input type="email" value={setupEmailTwo} onChange={e=>setSetupEmailTwo(e.target.value)} required autoComplete="email"/></label><label>Mot de passe commun (12 caractères minimum)<input type="password" value={setupPassword} onChange={e=>setSetupPassword(e.target.value)} required minLength={12} maxLength={256} autoComplete="new-password"/></label><button type="submit" disabled={setupLoading}>{setupLoading?"Création sécurisée…":"Créer les deux comptes"}</button>{setupError&&<small className="auth-error">{setupError}</small>}</form><small className="auth-foot">Ce lien ne peut être utilisé qu'une seule fois et expire automatiquement.</small></section></main>;
+
   if (authStatus === "anonymous") return <main className="auth-shell"><section className="auth-card"><img src="/icons/myteck-sport-emblem.svg" alt="MYTECK SPORT" /><div className="eyebrow">ESPACE PRIVÉ · ACCÈS RESTREINT</div><h1>Bienvenue sur <span>MYTECK SPORT</span></h1><p>Connecte-toi avec l'une des deux adresses autorisées.</p><form onSubmit={(event)=>void submitLogin(event)}><label>Adresse e-mail<input type="email" autoComplete="username" value={loginEmail} onChange={event=>setLoginEmail(event.target.value)} required /></label><label>Mot de passe<input type="password" autoComplete="current-password" value={loginPassword} onChange={event=>setLoginPassword(event.target.value)} required /></label><button type="submit" disabled={loginLoading}>{loginLoading?"Connexion…":"Se connecter"}</button>{loginError&&<small className="auth-error">{loginError}</small>}</form><small className="auth-foot">Accès réservé aux deux comptes personnels configurés par le propriétaire.</small></section></main>;
 
   return (

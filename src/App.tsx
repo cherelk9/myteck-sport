@@ -85,6 +85,9 @@ export default function App() {
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
+  const [scorersPayload, setScorersPayload] = useState<unknown>(null);
+  const [scorersLoading, setScorersLoading] = useState(false);
+  const [scorersError, setScorersError] = useState("");
   const day = dateKey(dayOffset, clock);
 
   useEffect(() => {
@@ -168,6 +171,30 @@ export default function App() {
   }, [competitionIndex, online]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
+
+  useEffect(() => {
+    const selected = competitions[competitionIndex];
+    if (!online || selected.sport !== "football") {
+      setScorersPayload(null);
+      setScorersError(selected.sport === "football" ? "Les buteurs détaillés nécessitent une connexion." : "Le classement des buteurs est actuellement disponible pour les compétitions de football.");
+      return;
+    }
+    let cancelled = false;
+    setScorersLoading(true);
+    setScorersError("");
+    fetch("/api/topscorers?sport=football&slug=" + selected.slug + "&limit=10&stat=goals", { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new Error(text(payload.error, "Buteurs indisponibles."));
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setScorersPayload(payload); })
+      .catch((error: unknown) => { if (!cancelled) setScorersError(error instanceof Error ? error.message : "Buteurs indisponibles."); })
+      .finally(() => { if (!cancelled) setScorersLoading(false); });
+    return () => { cancelled = true; };
+  }, [competitionIndex, online]);
+
+  const scorerRows = useMemo(() => findRows(scorersPayload), [scorersPayload]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -256,6 +283,22 @@ export default function App() {
             <td><b>{rowField(row, ["points", "pts", "score"])}</b></td>
           </tr>)}</tbody>
         </table></div>}
+        <div className="scorers-block">
+          <div className="scorers-heading"><div><div className="eyebrow">PERFORMANCE INDIVIDUELLE</div><h3>Meilleurs buteurs</h3></div><span>TOP 10</span></div>
+          {scorersLoading && <div className="empty-state">Chargement des buteurs…</div>}
+          {scorersError && <div className="empty-state">{scorersError}</div>}
+          {!scorersLoading && !scorersError && !scorerRows.length && <div className="empty-state">Aucune statistique de buteurs disponible pour cette compétition.</div>}
+          {!!scorerRows.length && <div className="standings-table-wrap"><table className="standings-table">
+            <thead><tr><th>#</th><th>Joueur</th><th>Club</th><th>Buts</th><th>Passes</th></tr></thead>
+            <tbody>{scorerRows.slice(0, 10).map((row, index) => <tr key={rowField(row, ["id", "player_id", "name"], String(index))}>
+              <td>{rowField(row, ["rank", "position"], String(index + 1))}</td>
+              <td>{rowField(row, ["player", "name", "strPlayer"], "Joueur")}</td>
+              <td>{rowField(row, ["team", "club", "team_name"], "—")}</td>
+              <td><b>{rowField(row, ["goals", "total", "value"])}</b></td>
+              <td>{rowField(row, ["assists", "goal_assist"])}</td>
+            </tr>)}</tbody>
+          </table></div>}
+        </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
       <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Analyse des formes, statistiques et confrontations pour expliquer ses estimations. Les prédictions ne sont jamais des garanties.</p></div><span className="coming">EN PRÉPARATION</span></section>

@@ -67,6 +67,7 @@ export default function App() {
     window.addEventListener("offline", update);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     pruneExpiredSnapshots().catch(() => undefined);
+    if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
 

@@ -18,3 +18,5 @@ id = "d3b4cdd2f48442e9911541b3ec93e3a6"
 
 [observability]
 enabled = true
+[ai]
+binding = "AI"

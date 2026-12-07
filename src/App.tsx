@@ -115,6 +115,7 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
   try { previous = JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { previous = {}; }
   try { notifications = JSON.parse(localStorage.getItem(notificationKey) || "[]"); } catch { notifications = []; }
   const next = { ...previous };
+  const baselineReady = localStorage.getItem(storageKey + ":ready:" + sport) === "1";
   const events: SportNotification[] = [];
   for (const match of normalizeMatches(payload)) {
     const teams = matchTeams(match);

@@ -399,6 +399,7 @@ type LiveState = { status: string; score: string; home: string; away: string };
 type FeedMatch = Record<string, unknown>;
 function feedText(value: unknown, fallback = ""): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map((item) => feedText(item, "")).filter(Boolean).join(", ") || fallback;
   if (value && typeof value === "object") {
     const item = value as Record<string, unknown>;
     return feedText(item.name ?? item.title ?? item.displayName, fallback);

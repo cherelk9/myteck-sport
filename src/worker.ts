@@ -128,8 +128,10 @@ export default {
     }
 
     if (url.pathname === "/api/auth/setup" && request.method === "POST") {
+      let setupStage = "account-check";
       try {
         if ((await configuredAccountCount(env)) > 0) return Response.json({ error: "La configuration initiale est déjà terminée." }, { status: 409, headers: JSON_HEADERS });
+        setupStage = "read-form";
         const body = await request.json() as { token?: string; emails?: string[]; password?: string };
         const token = typeof body.token === "string" ? body.token : "";
         const emails = Array.isArray(body.emails) ? body.emails.filter((value): value is string => typeof value === "string").map((value) => value.trim().toLowerCase()) : [];
@@ -140,12 +142,16 @@ export default {
         if (token.length < 32 || token.length > 128 || !exactAccounts || !validEmail(emails[0]) || !validEmail(emails[1]) || emails[0] === emails[1] || password.length < 8 || password.length > 256) {
           return Response.json({ error: "Seuls les deux comptes autorisés et un mot de passe d'au moins 8 caractères sont acceptés." }, { status: 400, headers: JSON_HEADERS });
         }
+        setupStage = "hash-setup-token";
         const tokenHash = await sha256Base64Url(token);
+        setupStage = "validate-setup-token";
         const setup = await env.DB.prepare("SELECT token_hash FROM auth_setup_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? LIMIT 1")
           .bind(tokenHash, Date.now()).first<{ token_hash: string }>();
         if (!setup) return Response.json({ error: "Lien de configuration invalide ou expiré." }, { status: 401, headers: JSON_HEADERS });
+        setupStage = "derive-password-hashes";
         const credentials = await Promise.all([createStoredPassword(password), createStoredPassword(password)]);
         const marker = Date.now() + (crypto.getRandomValues(new Uint32Array(1))[0] % 1000000);
+        setupStage = "write-private-accounts";
         const results = await env.DB.batch([
           env.DB.prepare("UPDATE auth_setup_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(marker, tokenHash, Date.now()),
           env.DB.prepare("INSERT INTO auth_users (email, password_salt, password_hash, is_active) SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM auth_setup_tokens WHERE token_hash = ? AND used_at = ?)").bind(emails[0], credentials[0].salt, credentials[0].hash, tokenHash, marker),
@@ -156,8 +162,8 @@ export default {
         if (consumed !== 1 || inserted !== 2) return Response.json({ error: "Le lien de configuration a déjà été utilisé." }, { status: 409, headers: JSON_HEADERS });
         return Response.json({ configured: true, accountsCreated: 2, message: "Les deux comptes privés sont prêts. Connecte-toi avec l'une des adresses configurées." }, { status: 201, headers: JSON_HEADERS });
       } catch (error) {
-        console.error("Private account setup failed", error);
-        return Response.json({ error: "Configuration sécurisée impossible pour le moment." }, { status: 503, headers: JSON_HEADERS });
+        console.error("Private account setup failed at stage", setupStage, error);
+        return Response.json({ error: "Configuration sécurisée impossible pour le moment.", code: setupStage }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

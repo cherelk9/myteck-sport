@@ -476,21 +476,21 @@ async function generateDailyAnalyses(env: Env) {
 
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
 function decodeXml(value: string): string {
-  return value.replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&#(\\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim();
+    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 function rssTag(block: string, tag: string): string {
-  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">","i"));
+  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\s\S]*?)</" + tag + ">","i"));
   return match ? decodeXml(match[1]) : "";
 }
 function parseNewsRss(xml: string): NewsArticle[] {
-  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0, 20).map((match) => {
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 20).map((match) => {
     const block = match[1];
     const image = block.match(/<(?:media:content|media:thumbnail)[^>]*url=["']([^"']+)["']/i)?.[1];
-    const source = block.match(/<source[^>]*>([\\s\\S]*?)<\\/source>/i)?.[1] ?? "";
+    const source = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] ?? "";
     return {
       title: rssTag(block, "title"),
       link: rssTag(block, "link"),

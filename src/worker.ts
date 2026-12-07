@@ -185,6 +185,21 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/analyses" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "").toLowerCase();
+      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      if (sport && !SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
+      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
+      try {
+        const query = sport
+          ? await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()
+          : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
+        return Response.json({ analyses: query.results ?? [], date }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Les analyses quotidiennes sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       try {
         const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
@@ -386,6 +401,54 @@ async function syncLiveEvents(env: Env) {
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
     } catch (error) {
       console.error("Sports event sync failed", sport, error);
+    }
+  }
+}
+
+
+async function generateDailyAnalyses(env: Env) {
+  const analysisDate = new Date().toISOString().slice(0, 10);
+  for (const sport of LIVE_SPORTS) {
+    try {
+      const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
+      if (existing) continue;
+      const feed = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+      if (!feed.ok) continue;
+      const payload = await feed.json() as { matches?: FeedMatch[] };
+      const upcoming = (Array.isArray(payload.matches) ? payload.matches : []).filter((match) => {
+        const status = feedStatus(match);
+        if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
+        const score = feedScore(match);
+        if (score !== "VS") return false;
+        const teams = feedTeams(match);
+        return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
+      }).slice(0, 8);
+      if (!upcoming.length) continue;
+      const reservation = await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
+      if ((reservation.meta?.changes ?? 0) < 1) continue;
+      const inputMatches = upcoming.map((match) => ({
+        competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée"),
+        home: feedTeams(match).home,
+        away: feedTeams(match).away,
+        start: feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué"),
+        homeRecentForm: feedText(match.home_form ?? match.homeForm ?? match.form_home ?? match.home_last_5, "Non fournie"),
+        awayRecentForm: feedText(match.away_form ?? match.awayForm ?? match.form_away ?? match.away_last_5, "Non fournie")
+      }));
+      const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+        messages: [
+          { role: "system", content: "Tu es M SPORT, analyste sportif. Analyse uniquement les rencontres futures et les données exactes fournies. Pour chaque match, présente les faits disponibles, la forme récente si elle existe, un scénario ou pronostic prudent seulement si les données suffisent, et le niveau de confiance. N'invente jamais blessures, compositions, résultats, statistiques, probabilités ou confrontations. Si les formes sont absentes, indique clairement qu'aucun pronostic chiffré fiable n'est possible. Aucun conseil de pari. Réponds en français, avec des sections lisibles." },
+          { role: "user", content: "Analyse quotidienne du sport " + sport + " pour le " + analysisDate + ". Voici les rencontres et seules données connues : " + JSON.stringify(inputMatches) }
+        ],
+        max_tokens: 420,
+        temperature: 0.15
+      });
+      const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+      const analysis = response.choices?.[0]?.message?.content ?? response.response ?? "";
+      if (!analysis.trim()) continue;
+      await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, 'SportScore + Workers AI', ?, ?, CURRENT_TIMESTAMP)")
+        .bind(crypto.randomUUID(), analysisDate, sport, upcoming.length, analysis).run();
+    } catch (error) {
+      console.error("Daily M SPORT analysis failed", sport, error);
     }
   }
 }

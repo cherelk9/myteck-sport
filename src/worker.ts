@@ -344,7 +344,7 @@ export default {
             const payload = await upstream.json() as { events?: unknown[] | null };
             dayEvents = Array.isArray(payload.events) ? payload.events : [];
             scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
-            await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 86400 }).catch(() => undefined);
+            await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 3600 }).catch(() => undefined);
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";
@@ -663,6 +663,7 @@ async function syncScheduledFixtures(env: Env) {
       if (!response.ok) continue;
       const payload = await response.json() as { events?: FeedMatch[] | null };
       const events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+      await env.CACHE.put("matches:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
       const next: Record<string, boolean> = {};

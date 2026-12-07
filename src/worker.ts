@@ -307,8 +307,9 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-  async scheduled(_controller: ScheduledController, env: Env) {
-    await syncLiveEvents(env);
+  async scheduled(controller: ScheduledController, env: Env) {
+    if (controller.cron === "0 5 * * *") await generateDailyAnalyses(env);
+    else await syncLiveEvents(env);
   }
 };
 

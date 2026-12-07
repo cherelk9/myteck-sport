@@ -84,6 +84,14 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!online || dayOffset !== 0) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [online, active, dayOffset]);
+
+  useEffect(() => {
     let cancelled = false;
     const load = async () => {
       const entries: Array<[string, string]> = active === "Tous"
@@ -97,7 +105,7 @@ export default function App() {
     };
     void load();
     return () => { cancelled = true; };
-  }, [active, day, dayOffset]);
+  }, [active, day, dayOffset, online]);
 
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;

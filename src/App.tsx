@@ -5,7 +5,7 @@ type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby"
 const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
 const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis", Rugby: "rugby", Volleyball: "volleyball", Handball: "handball", Baseball: "baseball", Motorsport: "motorsport" };
 type Match = Record<string, unknown>;
-type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string };
+type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
 function text(value: unknown, fallback = "—"): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -146,7 +146,7 @@ export default function App() {
         <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>
         <div className="data-toolbar"><span>{shown.length} rencontre(s) enregistrée(s)</span><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div>
         {message && <div className="empty-state">{message}</div>}
-        {!shown.length && !message && <div className="empty-state">{online ? "Chargement des données sportives…" : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
+        {!shown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
         <div className="match-grid">{shown.map(({ match, key, sportLabel, savedAt, provider }) => {
           const teams = matchTeams(match);
           return <article className="match-card" key={key}>

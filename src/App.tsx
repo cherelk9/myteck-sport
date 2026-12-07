@@ -183,7 +183,8 @@ export default function App() {
   const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
   const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
   const [dailyAnalysisError, setDailyAnalysisError] = useState("");
-  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");\n  const [newsSearchTerm, setNewsSearchTerm] = useState("football blessure joueur injury");
+  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");
+  const [newsSearchTerm, setNewsSearchTerm] = useState("football blessure joueur injury");
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState("");

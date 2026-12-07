@@ -248,6 +248,58 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/picks" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const league = (url.searchParams.get("league") || "epl").toLowerCase();
+      const leaguePaths: Record<string, string> = {
+        epl: "soccer/epl", championship: "soccer/championship", laliga: "soccer/la-liga",
+        seriea: "soccer/serie-a", bundesliga: "soccer/bundesliga", ligue1: "soccer/ligue-1",
+        mls: "soccer/mls", brasileirao: "soccer/brasileirao",
+        nba: "nba", wnba: "wnba", mlb: "mlb", nhl: "nhl", cricket: "cricket", tennis: "tennis/wta"
+      };
+      const allowedSports: Record<string, string[]> = {
+        football: ["epl", "championship", "laliga", "seriea", "bundesliga", "ligue1", "mls", "brasileirao"],
+        basketball: ["nba", "wnba"], baseball: ["mlb"], hockey: ["nhl"], cricket: ["cricket"], tennis: ["tennis"]
+      };
+      if (!allowedSports[sport]?.includes(league) || !leaguePaths[league]) {
+        return Response.json({ error: "Cette compétition n'est pas encore couverte par le flux de pronostics gratuit." }, { status: 400, headers: JSON_HEADERS });
+      }
+      const cacheKey = "betbetter:picks:" + sport + ":" + league;
+      try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const upstreamUrl = "https://betbetter.world/" + leaguePaths[league] + "/picks?format=json&free=1";
+        const upstream = await fetch(upstreamUrl, { headers: { Accept: "application/json" } });
+        if (!upstream.ok) throw new Error("Bet Better HTTP " + upstream.status);
+        const raw = await upstream.json() as Record<string, unknown>;
+        if (raw.error) throw new Error(String(raw.error));
+        const picks = Array.isArray(raw.picks) ? raw.picks.filter((pick): pick is Record<string, unknown> => Boolean(pick) && typeof pick === "object" && !Array.isArray(pick)) : [];
+        const body = JSON.stringify({
+          sport, league, provider: "Bet Better",
+          attribution: "Bet Better · CC BY 4.0",
+          updatedAt: raw.updatedUtc ?? null,
+          disclaimer: raw.disclaimer ?? "Estimations statistiques, non garanties. Les fairOdds sont des cotes théoriques du modèle et non des cotes de bookmaker.",
+          picks: picks.filter((pick) => pick.locked !== true).map((pick) => ({
+            game: typeof pick.game === "string" ? pick.game : "",
+            gameTimeUtc: typeof pick.gameTimeUtc === "string" ? pick.gameTimeUtc : null,
+            market: typeof pick.market === "string" ? pick.market : "Head to Head",
+            selection: typeof pick.selection === "string" ? pick.selection : "",
+            line: typeof pick.line === "number" ? pick.line : null,
+            modelProbabilityPct: typeof pick.modelProbabilityPct === "number" ? pick.modelProbabilityPct : null,
+            fairOdds: typeof pick.fairOdds === "number" ? pick.fairOdds : null,
+            confidence: typeof pick.confidence === "string" ? pick.confidence : "LEAN",
+            verdict: typeof pick.verdict === "string" ? pick.verdict : "",
+            leanOnly: pick.leanOnly === true
+          }))
+        });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Bet Better picks unavailable", error);
+        return Response.json({ error: "Le flux de pronostics est momentanément indisponible. Réessaie plus tard." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/news" && request.method === "GET") {
       const query = (url.searchParams.get("q") || "sports latest news injuries").trim().slice(0, 120);
       if (!query) return Response.json({ articles: [] }, { headers: JSON_HEADERS });

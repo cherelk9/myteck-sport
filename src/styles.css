@@ -23,3 +23,14 @@ button:focus-visible,a:focus-visible{outline:3px solid #8178ed;outline-offset:3p
 .match-card:hover{transform:translateY(-2px);box-shadow:0 10px 28px #24264b0d}
 .primary:hover{background:#eeedff;transform:translateY(-1px)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+.standings-toolbar{display:flex;align-items:center;gap:12px;margin:22px 0 14px;color:#85899b;font-size:11px}
+.standings-toolbar select{max-width:100%;border:1px solid #e5e6f0;border-radius:12px;background:#fff;color:#292b40;padding:11px 14px;font:600 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;outline:none}
+.standings-toolbar select:focus{border-color:#8178ed;box-shadow:0 0 0 3px #8178ed22}
+.standings-table-wrap{overflow:auto;border:1px solid #e9eaf2;border-radius:18px;background:#fff}
+.standings-table{width:100%;border-collapse:collapse;min-width:540px;font-size:11px}
+.standings-table th{padding:13px 15px;background:#f8f8fc;color:#9295a7;text-align:left;font-size:9px;letter-spacing:.08em}
+.standings-table td{padding:13px 15px;border-top:1px solid #f0f0f5;color:#656a7d}
+.standings-table td:nth-child(2){font-weight:650;color:#292b40}
+.standings-table td:last-child{color:#5d54ce}
+@media(max-width:680px){.standings-toolbar{align-items:flex-start;flex-direction:column;gap:7px}.standings-toolbar select{width:100%}}

@@ -42,7 +42,7 @@ export default {
 
     if (url.pathname === "/api/scheduler/start" && request.method === "POST") {
       await ensureSportsScheduler(env);
-      const nextAlarm = await env.SPORTS_SCHEDULER.getByName("myteck-sport-global").status();
+      const nextAlarm = await env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global")).status();
       return Response.json({ started: nextAlarm !== null, nextAlarm: nextAlarm ? new Date(nextAlarm).toISOString() : null }, { headers: JSON_HEADERS });
     }
 

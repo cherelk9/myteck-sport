@@ -506,3 +506,25 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .setup-account-list b{margin-bottom:8px;color:#244735;font-size:11px;overflow-wrap:anywhere}
 .setup-account-list b:last-child{margin-bottom:0}
 .setup-pending-card .login-form-area{justify-content:center}
+
+
+/* Restricted-access account panel */
+.setup-access-panel{width:100%;margin:22px 0 4px;padding:19px;border:1px solid #e5eee8;border-radius:19px;background:linear-gradient(145deg,#fbfdfb 0%,#f5faf6 100%);box-shadow:0 10px 28px rgba(28,72,47,.045)}
+.setup-access-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.setup-access-kicker{display:block;margin-bottom:5px;color:#7c9686;font-size:9px;font-weight:800;letter-spacing:.13em}
+.setup-access-heading h3{margin:0;color:#183b29;font-size:17px;font-weight:750;letter-spacing:-.035em}
+.setup-access-count{display:flex;align-items:baseline;gap:4px;padding:7px 10px;border:1px solid #dcebe1;border-radius:10px;background:#fff;color:#267348;font-size:17px;font-weight:800}
+.setup-access-count small{color:#7b9183;font-size:9px;font-weight:650}
+.setup-access-description{margin:9px 0 15px;color:#78877e;font-size:11px;line-height:1.55}
+.setup-account-list{display:grid;gap:0;overflow:hidden;padding:3px 13px;border:1px solid #e7eee9;border-radius:14px;background:rgba(255,255,255,.88)}
+.setup-account-row{display:flex;align-items:center;gap:11px;min-width:0;padding:13px 0}
+.setup-account-number{display:grid;flex:0 0 31px;width:31px;height:31px;place-items:center;border-radius:10px;background:#edf6ef;color:#2d7950;font-size:10px;font-weight:800}
+.setup-account-details{display:grid;flex:1;min-width:0;gap:5px}
+.setup-account-label{color:#8b9990;font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.setup-account-details b{color:#294536;font-size:11px;font-weight:650;line-height:1.45;overflow-wrap:anywhere}
+.setup-account-check{display:grid;flex:0 0 21px;width:21px;height:21px;place-items:center;border-radius:50%;background:#e8f6ec;color:#25834b;font-size:12px;font-weight:800}
+.setup-account-divider{height:1px;background:#edf1ee}
+.setup-access-foot{display:flex;align-items:center;gap:7px;margin-top:13px;color:#78877e;font-size:10px;line-height:1.45}
+.setup-access-foot span{color:#26935b;font-size:10px}
+.setup-pending-card .login-form-area{justify-content:center}
+@media(max-width:520px){.setup-access-panel{padding:16px;border-radius:16px}.setup-account-details b{font-size:10px}.setup-access-heading h3{font-size:16px}}

@@ -87,3 +87,15 @@ CREATE TABLE IF NOT EXISTS provider_sync_state (
   status TEXT NOT NULL DEFAULT 'idle',
   error_message TEXT
 );
+
+-- Seed the supported sports catalog.
+INSERT OR IGNORE INTO sports (id, name, slug) VALUES
+  ('football', 'Football', 'football'),
+  ('basketball', 'Basketball', 'basketball'),
+  ('cricket', 'Cricket', 'cricket'),
+  ('tennis', 'Tennis', 'tennis'),
+  ('rugby', 'Rugby', 'rugby'),
+  ('volleyball', 'Volleyball', 'volleyball'),
+  ('handball', 'Handball', 'handball'),
+  ('baseball', 'Baseball', 'baseball'),
+  ('motorsport', 'Motorsport', 'motorsport');

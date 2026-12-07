@@ -399,14 +399,16 @@ export default {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const league = (url.searchParams.get("league") || "epl").toLowerCase();
       const leaguePaths: Record<string, string> = {
-        epl: "soccer/epl", championship: "soccer/championship", laliga: "soccer/la-liga",
-        seriea: "soccer/serie-a", bundesliga: "soccer/bundesliga", ligue1: "soccer/ligue-1",
-        mls: "soccer/mls", brasileirao: "soccer/brasileirao",
-        nba: "nba", wnba: "wnba", mlb: "mlb", nhl: "nhl", cricket: "cricket", tennis: "tennis/wta"
+        epl: "soccer/epl", championship: "soccer/championship", laliga: "soccer/laliga",
+        seriea: "soccer/seriea", bundesliga: "soccer/bundesliga", ligue1: "soccer/ligue1",
+        mls: "soccer/mls", brasileirao: "soccer/brasileirao", worldcup: "soccer/worldcup", aleague: "soccer/aleague",
+        nba: "nba", wnba: "wnba", ncaab: "ncaab", mlb: "mlb", nhl: "nhl", cricket: "cricket", tennis: "tennis/wta",
+        nfl: "nfl", ncaaf: "ncaaf", afl: "afl", nrl: "nrl", ufc: "ufc"
       };
       const allowedSports: Record<string, string[]> = {
-        football: ["epl", "championship", "laliga", "seriea", "bundesliga", "ligue1", "mls", "brasileirao"],
-        basketball: ["nba", "wnba"], baseball: ["mlb"], hockey: ["nhl"], cricket: ["cricket"], tennis: ["tennis"]
+        football: ["epl", "championship", "laliga", "seriea", "bundesliga", "ligue1", "mls", "brasileirao", "worldcup", "aleague"],
+        basketball: ["nba", "wnba", "ncaab"], baseball: ["mlb"], hockey: ["nhl"], cricket: ["cricket"], tennis: ["tennis"],
+        "american-football": ["nfl", "ncaaf"], "australian-football": ["afl"], rugby: ["nrl"], combat: ["ufc"]
       };
       if (!allowedSports[sport]?.includes(league) || !leaguePaths[league]) {
         return Response.json({ error: "Cette compétition n'est pas encore couverte par le flux de pronostics gratuit." }, { status: 400, headers: JSON_HEADERS });

@@ -51,14 +51,22 @@ function matchTeams(match: Match) {
 }
 function teamLogo(match: Match, side: "home" | "away"): string {
   const keys = side === "home"
-    ? ["home_team_logo", "homeTeamLogo", "home_logo", "homeLogo", "strHomeTeamBadge", "homeBadge", "home_team_badge", "team1Badge", "team1Logo"]
-    : ["away_team_logo", "awayTeamLogo", "away_logo", "awayLogo", "strAwayTeamBadge", "awayBadge", "away_team_badge", "team2Badge", "team2Logo"];
-  for (const key of keys) {
-    const value = match[key];
+    ? ["home_team_logo", "home_team_logo_url", "homeTeamLogo", "homeTeamLogoUrl", "home_logo", "homeLogo", "strHomeTeamBadge", "homeBadge", "home_team_badge", "team1Badge", "team1Logo", "team_A_logo_url", "team_a_logo_url"]
+    : ["away_team_logo", "away_team_logo_url", "awayTeamLogo", "awayTeamLogoUrl", "away_logo", "awayLogo", "strAwayTeamBadge", "awayBadge", "away_team_badge", "team2Badge", "team2Logo", "team_B_logo_url", "team_b_logo_url"];
+  const candidates: unknown[] = keys.map((key) => match[key]);
+  const nestedKeys = side === "home" ? ["home_team", "homeTeam", "home", "team1"] : ["away_team", "awayTeam", "away", "team2"];
+  for (const key of nestedKeys) {
+    const nested = match[key];
+    if (nested && typeof nested === "object") {
+      const item = nested as Record<string, unknown>;
+      candidates.push(item.logo, item.logo_url, item.logoUrl, item.image, item.image_url, item.imageUrl, item.badge, item.crest, item.team_logo, item.teamLogo);
+    }
+  }
+  for (const value of candidates) {
     if (typeof value === "string" && /^https?:\/\//i.test(value)) return value;
     if (value && typeof value === "object") {
       const item = value as Record<string, unknown>;
-      const url = item.url ?? item.logo ?? item.image ?? item.badge;
+      const url = item.url ?? item.logo ?? item.image ?? item.badge ?? item.src;
       if (typeof url === "string" && /^https?:\/\//i.test(url)) return url;
     }
   }

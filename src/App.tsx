@@ -238,7 +238,7 @@ export default function App() {
     if (!online || dayOffset !== 0) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
-    }, 60000);
+    }, 300000);
     return () => window.clearInterval(timer);
   }, [online, active, dayOffset]);
 

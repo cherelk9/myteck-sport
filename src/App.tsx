@@ -10,7 +10,8 @@ const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football"
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
-type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture"; createdAt: number; read: boolean };
+type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news"; createdAt: number; read: boolean };
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -160,7 +161,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
@@ -182,6 +183,10 @@ export default function App() {
   const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
   const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
   const [dailyAnalysisError, setDailyAnalysisError] = useState("");
+  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");
+  const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsError, setNewsError] = useState("");
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
@@ -308,6 +313,33 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activePage, analysisSport, online, clock]);
 
+  useEffect(() => {
+    const syncHashRoute = () => {
+      if (window.location.hash === "#news") setActivePage("news");
+      else if (window.location.hash === "#scores") setActivePage("home");
+    };
+    syncHashRoute();
+    window.addEventListener("hashchange", syncHashRoute);
+    return () => window.removeEventListener("hashchange", syncHashRoute);
+  }, []);
+
+  useEffect(() => {
+    if (activePage !== "news" || !online) return;
+    let cancelled = false;
+    setNewsLoading(true);
+    setNewsError("");
+    fetch("/api/news?q=" + encodeURIComponent(newsQuery), { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as { articles?: NewsArticle[]; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Actualités indisponibles.");
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setNewsArticles(payload.articles ?? []); })
+      .catch((error: unknown) => { if (!cancelled) setNewsError(error instanceof Error ? error.message : "Actualités indisponibles."); })
+      .finally(() => { if (!cancelled) setNewsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, newsQuery, online]);
+
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
   useEffect(() => {
@@ -345,7 +377,7 @@ export default function App() {
         if (cancelled || !Array.isArray(payload.notifications)) return;
         const serverItems: SportNotification[] = payload.notifications.map((item) => ({
           id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
-          kind: item.kind === "goal" || item.kind === "live" ? item.kind : "fixture",
+          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" ? item.kind : "fixture",
           createdAt: Date.parse(item.createdAt) || Date.now(), read: false
         }));
         let localItems: SportNotification[] = [];
@@ -488,14 +520,14 @@ export default function App() {
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("analysis")}>M SPORT IA</button><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("news")}>Informations</button><button onClick={() => setActivePage("analysis")}>M SPORT IA</button><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
         <div className="topbar-tools"><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>🔔{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
       {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.href = toast.href; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
         <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
-        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button><button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}>✳ <span>Analyses M SPORT IA</span></button><button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}>▤ <span>Statistiques</span></button>
+        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button><button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}>✳ <span>Analyses M SPORT IA</span></button><button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}>▤ <span>Statistiques</span></button><button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}>▧ <span>Informations</span></button>
         {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><i>{sport.icon}</i><span>{sport.name}</span>{sport.supported && <em>DATA</em>}</button>)}</div>)}
         <button className={activePage === "tv" ? "sidebar-tv selected" : "sidebar-tv"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}>▣ <span>SPORT TV</span><b>OFFICIEL</b></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
@@ -516,6 +548,17 @@ export default function App() {
           {sport.supported && <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>}
         </section>;
       })()}
+      {activePage === "news" && <section className="news-page section" id="news">
+        <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>
+        <form className="news-search" onSubmit={(event) => { event.preventDefault(); setNewsQuery(newsQuery.trim()); }}><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} aria-label="Rechercher une actualité, un joueur ou un club" placeholder="Ex. Manchester City blessure joueur…" /><button type="submit">Rechercher ↗</button></form>
+        <div className="news-presets"><button onClick={() => setNewsQuery("Manchester City injury OR blessure")}>Manchester City</button><button onClick={() => setNewsQuery("football injuries OR blessure football")}>Blessures football</button><button onClick={() => setNewsQuery("basketball NBA injury news")}>NBA</button><button onClick={() => setNewsQuery("tennis player injury news")}>Tennis</button></div>
+        <div className="news-list-heading"><div><div className="eyebrow">DERNIÈRES PUBLICATIONS</div><h2>Informations sportives</h2></div><span>{newsArticles.length} article(s)</span></div>
+        {newsLoading && <div className="empty-state">Recherche des dernières informations…</div>}
+        {newsError && <div className="empty-state">{newsError}</div>}
+        {!newsLoading && !newsError && !newsArticles.length && <div className="empty-state">Aucun article trouvé pour cette recherche. Essaie le nom d'un joueur, d'un club ou d'une compétition.</div>}
+        <div className="news-grid">{newsArticles.map((article) => <article className="news-card" key={article.link}>{article.image && <img src={article.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}<div className="news-card-content"><div className="news-card-meta"><span>{article.source}</span><time>{article.publishedAt ? new Date(article.publishedAt).toLocaleString("fr-FR") : "Date non communiquée"}</time></div><h3>{article.title}</h3><p>{article.description || "Ouvre la publication pour consulter les détails et les informations complètes auprès de la source."}</p><a href={article.link} target="_blank" rel="noopener noreferrer">Lire l'information à la source ↗</a></div></article>)}</div>
+        <p className="news-disclaimer">Les titres et extraits sont agrégés depuis Google News RSS et renvoient vers les éditeurs d'origine. Une blessure ou une information sensible doit être confirmée dans l'article source ; MYTECK SPORT ne transforme pas un titre non vérifié en fait établi.</p>
+      </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
         <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{["football","basketball","cricket","tennis"].includes(sport.slug) ? <b>IA</b> : <small>À connecter</small>}</button>)}</div>
@@ -599,7 +642,7 @@ export default function App() {
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
       </section>}
-      <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+      <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" || activePage === "news" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}
@@ -634,7 +677,7 @@ export default function App() {
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
       <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
-      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
+      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("news")}><span>▧</span>Infos</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

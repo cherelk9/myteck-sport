@@ -1,5 +1,4 @@
 /* MYTECK SPORT — unified editorial sports interface */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
 :root{
   color-scheme:light;
   --ink:#151b2b;--muted:#7b8495;--soft:#a4abba;--line:#e9edf2;
@@ -315,3 +314,12 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
  footer{flex-direction:column}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.stats-page-heading{padding:5px 0 15px;border-bottom:1px solid var(--line)}
+.stats-page-heading h1{margin:6px 0;color:var(--ink);font:800 clamp(28px,4vw,40px)/1.08 Manrope,sans-serif;letter-spacing:-.05em}
+.stats-page-heading h1 span{color:var(--accent)}
+.stats-page-heading p{margin:7px 0 0;color:var(--muted);font-size:11px;line-height:1.6}
+.competition-switcher{display:flex;gap:7px;overflow-x:auto;padding:13px 0;scrollbar-width:none}
+.competition-switcher::-webkit-scrollbar{display:none}
+.competition-switcher button{flex:0 0 auto;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#697487;font-size:10px;font-weight:700;white-space:nowrap}
+.competition-switcher button.active{border-color:#d8e9df;background:var(--accent-soft);color:var(--accent)}

@@ -30,6 +30,51 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> =
   motorsport: { sport: "racing", league: "f1" }
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
+}
+function decodeBase64Url(value: string): Uint8Array {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+async function sha256Base64Url(value: string): Promise<string> {
+  return encodeBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+async function verifyStoredPassword(password: string, salt: string, expected: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
+  const actual = encodeBase64Url(new Uint8Array(bits));
+  return actual.length === expected.length && actual === expected;
+}
+async function createStoredPassword(password: string): Promise<{ salt: string; hash: string }> {
+  const salt = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
+  return { salt, hash: encodeBase64Url(new Uint8Array(bits)) };
+}
+
+function sessionCookie(request: Request): string {
+  const cookie = request.headers.get("Cookie") || "";
+  const pair = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("myteck_sport_session="));
+  return pair ? decodeURIComponent(pair.slice("myteck_sport_session=".length)) : "";
+}
+async function authenticatedEmail(request: Request, env: Env): Promise<string | null> {
+  const token = sessionCookie(request);
+  if (!token) return null;
+  const tokenHash = await sha256Base64Url(token);
+  const session = await env.DB.prepare("SELECT s.email FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
+    .bind(tokenHash, Date.now()).first<{ email: string }>();
+  return session?.email ?? null;
+}
+async function configuredAccountCount(env: Env): Promise<number> {
+  const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
+  return result?.count ?? 0;
+}
+
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
@@ -69,6 +114,110 @@ export default {
         }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/session" && request.method === "GET") {
+      try {
+        const email = await authenticatedEmail(request, env);
+        const configured = (await configuredAccountCount(env)) > 0;
+        return Response.json({ authenticated: Boolean(email), configured, email }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ authenticated: false, configured: false, error: "Service d'authentification indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/setup" && request.method === "POST") {
+      try {
+        if ((await configuredAccountCount(env)) > 0) return Response.json({ error: "La configuration initiale est déjà terminée." }, { status: 409, headers: JSON_HEADERS });
+        const body = await request.json() as { token?: string; emails?: string[]; password?: string };
+        const token = typeof body.token === "string" ? body.token : "";
+        const emails = Array.isArray(body.emails) ? body.emails.filter((value): value is string => typeof value === "string").map((value) => value.trim().toLowerCase()) : [];
+        const password = typeof body.password === "string" ? body.password : "";
+        const validEmail = (email: string) => email.length <= 254 && email.includes("@") && email.indexOf("@") > 0 && email.lastIndexOf(".") > email.indexOf("@") + 1;
+        const allowedEmails = ["ongouda.lionel.cherel@gmail.com", "cherel.elembe@facsciences-uy1.cm"];
+        const exactAccounts = emails.length === 2 && allowedEmails.every((email) => emails.includes(email));
+        if (token.length < 32 || token.length > 128 || !exactAccounts || !validEmail(emails[0]) || !validEmail(emails[1]) || emails[0] === emails[1] || password.length < 8 || password.length > 256) {
+          return Response.json({ error: "Seuls les deux comptes autorisés et un mot de passe d'au moins 8 caractères sont acceptés." }, { status: 400, headers: JSON_HEADERS });
+        }
+        const tokenHash = await sha256Base64Url(token);
+        const setup = await env.DB.prepare("SELECT token_hash FROM auth_setup_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? LIMIT 1")
+          .bind(tokenHash, Date.now()).first<{ token_hash: string }>();
+        if (!setup) return Response.json({ error: "Lien de configuration invalide ou expiré." }, { status: 401, headers: JSON_HEADERS });
+        const credentials = await Promise.all([createStoredPassword(password), createStoredPassword(password)]);
+        const marker = Date.now() + (crypto.getRandomValues(new Uint32Array(1))[0] % 1000000);
+        const results = await env.DB.batch([
+          env.DB.prepare("UPDATE auth_setup_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(marker, tokenHash, Date.now()),
+          env.DB.prepare("INSERT INTO auth_users (email, password_salt, password_hash, is_active) SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM auth_setup_tokens WHERE token_hash = ? AND used_at = ?)").bind(emails[0], credentials[0].salt, credentials[0].hash, tokenHash, marker),
+          env.DB.prepare("INSERT INTO auth_users (email, password_salt, password_hash, is_active) SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM auth_setup_tokens WHERE token_hash = ? AND used_at = ?)").bind(emails[1], credentials[1].salt, credentials[1].hash, tokenHash, marker)
+        ]);
+        const consumed = results[0]?.meta?.changes ?? 0;
+        const inserted = (results[1]?.meta?.changes ?? 0) + (results[2]?.meta?.changes ?? 0);
+        if (consumed !== 1 || inserted !== 2) return Response.json({ error: "Le lien de configuration a déjà été utilisé." }, { status: 409, headers: JSON_HEADERS });
+        return Response.json({ configured: true, accountsCreated: 2, message: "Les deux comptes privés sont prêts. Connecte-toi avec l'une des adresses configurées." }, { status: 201, headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Private account setup failed", error);
+        return Response.json({ error: "Configuration sécurisée impossible pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/login" && request.method === "POST") {
+      try {
+        const body = await request.json() as { email?: string; password?: string };
+        const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!email || !email.includes("@") || email.indexOf("@") === 0 || email.lastIndexOf(".") < email.indexOf("@") + 2 || password.length < 8 || password.length > 256) {
+          return Response.json({ error: "Adresse e-mail ou mot de passe invalide." }, { status: 400, headers: JSON_HEADERS });
+        }
+        if ((await configuredAccountCount(env)) === 0) {
+          return Response.json({ error: "Les deux comptes privés ne sont pas encore configurés." }, { status: 503, headers: JSON_HEADERS });
+        }
+        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+        const ipHash = await sha256Base64Url(ip);
+        const attempts = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_login_attempts WHERE lower(email) = ? AND ip_hash = ? AND attempted_at >= datetime('now', '-15 minutes')")
+          .bind(email, ipHash).first<{ count: number }>();
+        if ((attempts?.count ?? 0) >= 5) return Response.json({ error: "Trop de tentatives. Réessaie dans 15 minutes." }, { status: 429, headers: JSON_HEADERS });
+        const user = await env.DB.prepare("SELECT email, password_salt, password_hash FROM auth_users WHERE lower(email) = ? AND is_active = 1 LIMIT 1")
+          .bind(email).first<{ email: string; password_salt: string; password_hash: string }>();
+        const valid = Boolean(user && await verifyStoredPassword(password, user.password_salt, user.password_hash));
+        if (!valid || !user) {
+          await env.DB.prepare("INSERT INTO auth_login_attempts (email, ip_hash) VALUES (?, ?)").bind(email, ipHash).run();
+          return Response.json({ error: "Identifiants incorrects." }, { status: 401, headers: JSON_HEADERS });
+        }
+        await env.DB.prepare("DELETE FROM auth_login_attempts WHERE lower(email) = ? AND ip_hash = ?").bind(email, ipHash).run();
+        await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").bind(Date.now()).run();
+        const token = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+        const tokenHash = await sha256Base64Url(token);
+        const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        await env.DB.prepare("INSERT INTO auth_sessions (token_hash, email, expires_at) VALUES (?, ?, ?)")
+          .bind(tokenHash, user.email, expiresAt).run();
+        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" };
+        return Response.json({ authenticated: true, email: user.email }, { headers });
+      } catch (error) {
+        console.error("Private login failed", error);
+        return Response.json({ error: "Connexion sécurisée momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      try {
+        const token = sessionCookie(request);
+        if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sha256Base64Url(token)).run();
+        return new Response(JSON.stringify({ authenticated: false }), {
+          headers: { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" }
+        });
+      } catch {
+        return Response.json({ error: "Déconnexion momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health" && url.pathname !== "/api/scheduler/start" && !url.pathname.startsWith("/api/auth/")) {
+      try {
+        if ((await configuredAccountCount(env)) > 0 && !(await authenticatedEmail(request, env))) {
+          return Response.json({ error: "Connexion requise pour accéder à MYTECK SPORT." }, { status: 401, headers: JSON_HEADERS });
+        }
+      } catch {
+        return Response.json({ error: "Contrôle d'accès temporairement indisponible." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -245,6 +394,60 @@ export default {
         return Response.json({ ok: true }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Impossible de désactiver cet appareil." }, { status: 400, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/picks" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const league = (url.searchParams.get("league") || "epl").toLowerCase();
+      const leaguePaths: Record<string, string> = {
+        epl: "soccer/epl", championship: "soccer/championship", laliga: "soccer/laliga",
+        seriea: "soccer/seriea", bundesliga: "soccer/bundesliga", ligue1: "soccer/ligue1",
+        mls: "soccer/mls", brasileirao: "soccer/brasileirao", worldcup: "soccer/worldcup", aleague: "soccer/aleague",
+        nba: "nba", wnba: "wnba", ncaab: "ncaab", mlb: "mlb", nhl: "nhl", cricket: "cricket", tennis: "tennis/wta",
+        nfl: "nfl", ncaaf: "ncaaf", afl: "afl", nrl: "nrl", ufc: "ufc"
+      };
+      const allowedSports: Record<string, string[]> = {
+        football: ["epl", "championship", "laliga", "seriea", "bundesliga", "ligue1", "mls", "brasileirao", "worldcup", "aleague"],
+        basketball: ["nba", "wnba", "ncaab"], baseball: ["mlb"], hockey: ["nhl"], cricket: ["cricket"], tennis: ["tennis"],
+        "american-football": ["nfl", "ncaaf"], "australian-football": ["afl"], rugby: ["nrl"], combat: ["ufc"]
+      };
+      if (!allowedSports[sport]?.includes(league) || !leaguePaths[league]) {
+        return Response.json({ error: "Cette compétition n'est pas encore couverte par le flux de pronostics gratuit." }, { status: 400, headers: JSON_HEADERS });
+      }
+      const cacheKey = "betbetter:picks:" + sport + ":" + league;
+      try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const upstreamUrl = "https://betbetter.world/" + leaguePaths[league] + "/picks?format=json&free=1";
+        const upstream = await fetch(upstreamUrl, { headers: { Accept: "application/json" } });
+        if (!upstream.ok) throw new Error("Bet Better HTTP " + upstream.status);
+        const raw = await upstream.json() as Record<string, unknown>;
+        if (raw.error) throw new Error(String(raw.error));
+        const picks = Array.isArray(raw.picks) ? raw.picks.filter((pick): pick is Record<string, unknown> => Boolean(pick) && typeof pick === "object" && !Array.isArray(pick)) : [];
+        const body = JSON.stringify({
+          sport, league, provider: "Bet Better",
+          attribution: "Bet Better · CC BY 4.0",
+          updatedAt: raw.updatedUtc ?? null,
+          disclaimer: raw.disclaimer ?? "Estimations statistiques, non garanties. Les fairOdds sont des cotes théoriques du modèle et non des cotes de bookmaker.",
+          picks: picks.filter((pick) => pick.locked !== true).map((pick) => ({
+            game: typeof pick.game === "string" ? pick.game : "",
+            gameTimeUtc: typeof pick.gameTimeUtc === "string" ? pick.gameTimeUtc : null,
+            market: typeof pick.market === "string" ? pick.market : "Head to Head",
+            selection: typeof pick.selection === "string" ? pick.selection : "",
+            line: typeof pick.line === "number" ? pick.line : null,
+            modelProbabilityPct: typeof pick.modelProbabilityPct === "number" ? pick.modelProbabilityPct : null,
+            fairOdds: typeof pick.fairOdds === "number" ? pick.fairOdds : null,
+            confidence: typeof pick.confidence === "string" ? pick.confidence : "LEAN",
+            verdict: typeof pick.verdict === "string" ? pick.verdict : "",
+            leanOnly: pick.leanOnly === true
+          }))
+        });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Bet Better picks unavailable", error);
+        return Response.json({ error: "Le flux de pronostics est momentanément indisponible. Réessaie plus tard." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 
@@ -459,7 +662,7 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
     try {
       const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
       const payload = await buildPushPayload({
-        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.png" },
+        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.svg" },
         options: { ttl: 300, urgency: "high", topic: notification.id.slice(0, 32) }
       }, subscription, vapid);
       const response = await fetch(subscription.endpoint, payload);
@@ -731,15 +934,21 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
   for (const item of fixtures) {
     if (!item || typeof item !== "object") continue;
     const fixture = item as PersistableFixture;
-    const fixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
+    const rawFixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
     const teams = feedTeams(fixture);
-    if (!fixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+    if (!rawFixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+    // ESPN IDs are only unique inside an ESPN sport namespace, while our D1 unique keys are provider-wide.
+    // Prefix those external IDs with the sport to prevent cross-sport collisions and dangling foreign keys.
+    const fixtureId = provider === "ESPN" ? sport + ":" + rawFixtureId : rawFixtureId;
 
     const competitionName = feedText(fixture.competition ?? fixture.strLeague ?? fixture.league, "Compétition non précisée").slice(0, 160);
-    const competitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
+    const rawCompetitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
+    const competitionProviderId = provider === "ESPN" ? sport + ":" + rawCompetitionProviderId : rawCompetitionProviderId;
     const competitionId = sport + ":" + provider + ":competition:" + competitionProviderId;
-    const homeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
-    const awayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
+    const rawHomeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
+    const rawAwayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
+    const homeProviderId = provider === "ESPN" ? sport + ":" + rawHomeProviderId : rawHomeProviderId;
+    const awayProviderId = provider === "ESPN" ? sport + ":" + rawAwayProviderId : rawAwayProviderId;
     const homeId = sport + ":" + provider + ":team:" + homeProviderId;
     const awayId = sport + ":" + provider + ":team:" + awayProviderId;
     const dateValue = feedText(fixture.start_time ?? fixture.dateEvent ?? fixture.date ?? fixture.date_utc, "");

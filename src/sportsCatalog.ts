@@ -34,8 +34,8 @@ export const SPORT_CATALOG: SportCatalogItem[] = [
 ];
 
 export const TV_SOURCES = [
-  { name: "FIFA+", category: "Football", description: "Certaines compétitions et archives diffusées gratuitement selon le pays.", url: "https://www.plus.fifa.com/", availability: "Sélection gratuite · disponibilité géographique variable" },
-  { name: "Olympics", category: "Multisport", description: "Événements, replays et contenus olympiques officiels.", url: "https://olympics.com/en/olympic-games/olympic-channel", availability: "Gratuit selon l'événement et le territoire" },
-  { name: "RugbyPass TV", category: "Rugby", description: "Sélection de compétitions et contenus de rugby.", url: "https://www.rugbypass.tv/", availability: "Sélection gratuite · droits variables" },
-  { name: "World Athletics", category: "Athlétisme", description: "Compétitions, actualités et contenus de la fédération.", url: "https://worldathletics.org/", availability: "Diffusion selon les droits locaux" }
+  { name: "FIFA+", category: "Football", description: "Certaines compétitions et archives diffusées gratuitement selon le pays.", live: true, replay: true, url: "https://www.plus.fifa.com/", availability: "Sélection gratuite · disponibilité géographique variable" },
+  { name: "Olympics", category: "Multisport", description: "Événements, replays et contenus olympiques officiels.", live: true, replay: true, url: "https://olympics.com/en/olympic-games/olympic-channel", availability: "Gratuit selon l'événement et le territoire" },
+  { name: "RugbyPass TV", category: "Rugby", description: "Sélection de compétitions et contenus de rugby.", live: true, replay: true, url: "https://www.rugbypass.tv/", availability: "Sélection gratuite · droits variables" },
+  { name: "World Athletics", category: "Athlétisme", description: "Compétitions, actualités et contenus de la fédération.", live: false, replay: true, url: "https://worldathletics.org/", availability: "Diffusion selon les droits locaux" }
 ];

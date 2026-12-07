@@ -294,14 +294,18 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <a className="brand" href="/" aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores">Scores</a><a href="#classements">Classements</a><a href="#m-sport">M SPORT</a></nav>
         <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
       </header>
       <section className="hero">
-        <div className="eyebrow">LE SPORT, EN DIRECT ET EN PROFONDEUR</div>
-        <h1>Toute l’intensité<br /><span>du sport.</span></h1>
-        <p>Scores, statistiques et analyses intelligentes. Tes informations du jour restent dans ton téléphone pendant 48 heures.</p>
-        <div className="hero-actions"><a href="#scores" className="primary">Explorer les rencontres <span>↗</span></a><span className="free-pill">Gratuit · Multisport · Mode hors ligne</span></div>
-        <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+        <div className="hero-copy">
+          <div className="hero-kicker"><i /> CENTRE SPORTIF MULTISPORT</div>
+          <div className="eyebrow">LE SPORT, EN DIRECT ET EN PROFONDEUR</div>
+          <h1>Vivez chaque<br /><span>temps fort.</span></h1>
+          <p>Les scores, les compétitions et l’analyse intelligente réunis dans une seule expérience sportive.</p>
+          <div className="hero-actions"><a href="#scores" className="primary">Voir les rencontres <span>↗</span></a><span className="free-pill">Gratuit · Multisport · Hors ligne</span></div>
+        </div>
+        <div className="hero-visual" aria-hidden="true"><div className="visual-ring ring-a" /><div className="visual-ring ring-b" /><div className="visual-core"><span className="visual-mark">M</span><span className="visual-caption">MYTECK<br /><b>SPORT</b></span></div><span className="visual-orbit-label label-top">LIVE CENTER</span><span className="visual-orbit-label label-bottom">MULTISPORT</span></div>
       </section>
       <section className="section" id="scores">
         <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
@@ -314,7 +318,7 @@ export default function App() {
         <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {
           const teams = matchTeams(match);
           return <article className="match-card" key={key}>
-            <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className="match-state">{matchStatus(match)}</span></div>
+            <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className={/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) ? "match-state is-live" : "match-state"}>{/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) && <i />} {matchStatus(match)}</span></div>
             <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
             <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
           </article>;
@@ -378,7 +382,8 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
+      <section className="insight" id="m-sport"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
+      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores"><span>◷</span>Scores</a><a href="#classements"><span>▤</span>Classements</a><a href="#m-sport"><span>✳</span>M SPORT</a></nav>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

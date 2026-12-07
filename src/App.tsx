@@ -93,6 +93,10 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
+  const [selectedSport, setSelectedSport] = useState("football");
+  const [aiAnswer, setAiAnswer] = useState("");
+  const [aiError, setAiError] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
   const day = dateKey(dayOffset, clock);
 
   useEffect(() => {
@@ -242,6 +246,40 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive);
   }), [shown, query, liveOnly]);
 
+  const askMSport = async () => {
+    if (!selectedMatch || !online) return;
+    const teams = matchTeams(selectedMatch);
+    setAiLoading(true);
+    setAiError("");
+    setAiAnswer("");
+    try {
+      const response = await fetch("/api/m-sport", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          match: {
+            sport: selectedSport,
+            competition: text(selectedMatch.competition ?? selectedMatch.league ?? selectedMatch.strLeague, selectedSport),
+            homeTeam: teams.home,
+            awayTeam: teams.away,
+            status: matchStatus(selectedMatch),
+            score: matchScore(selectedMatch),
+            startTime: matchTime(selectedMatch),
+            homeRecentForm: recentForm(selectedMatch, "home"),
+            awayRecentForm: recentForm(selectedMatch, "away")
+          }
+        })
+      });
+      const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
+      if (!response.ok) throw new Error(payload.error || "Analyse indisponible.");
+      setAiAnswer((payload.answer || "") + (payload.quota ? "\n\nQuota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " analyses aujourd'hui (partagé entre les utilisateurs)." : ""));
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "M SPORT est momentanément indisponible.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -267,7 +305,7 @@ export default function App() {
           return <article className="match-card" key={key}>
             <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className="match-state">{matchStatus(match)}</span></div>
             <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
-            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => setSelectedMatch(match)}>Analyser avec M SPORT ↗</button>
+            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
@@ -287,14 +325,12 @@ export default function App() {
           </div>;
         })()}
         <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
-      </section>}
-      <section className="section standings-section" id="classements">
-        <div className="section-heading"><div><div className="eyebrow">STATISTIQUES & COMPÉTITIONS</div><h2>Classements</h2></div><span className="storage-label">DONNÉES EN LIGNE</span></div>
-        <div className="standings-toolbar">
-          <label htmlFor="competition-select">Compétition</label>
-          <select id="competition-select" value={competitionIndex} onChange={(event) => setCompetitionIndex(Number(event.target.value))}>
-            {competitions.map((item, index) => <option key={item.slug} value={index}>{item.name}</option>)}
-          </select>
+        <div className="ai-assistant">
+          <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M SPORT analyse…" : "✳ Lancer l'analyse IA"}</button>
+          <span>Jusqu'à 5 analyses gratuites par jour pour toute l'application.</span>
+          {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
+          {aiError && <p className="ai-error">{aiError}</p>}
+          {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}

@@ -850,3 +850,56 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 @media(max-width:560px){.status{display:none}.topbar{gap:8px}.brand-logo{width:32px;height:32px;flex-basis:32px}}
 
 .news-card>video{display:block;width:100%;max-height:230px;object-fit:cover;background:#111a38}
+
+
+/* Sidebar adapted from the Myteck Shop seller workspace */
+@media (min-width: 901px) {
+  .shell { display:grid;grid-template-columns:245px minmax(0,1fr);column-gap:18px;align-items:start; }
+  .topbar { grid-column:1 / -1; }
+  .sports-sidebar {
+    grid-column:1;grid-row:2 / span 30;position:sticky;top:20px;left:auto;bottom:auto;
+    width:245px;height:calc(100vh - 40px);min-height:460px;padding:16px;overflow-y:auto;
+    transform:none;transition:none;background:#fff;color:#171923;border:1px solid #e8eaf1;
+    border-radius:19px;box-shadow:0 4px 18px rgba(24,31,55,.045);
+  }
+  .sidebar-scrim { display:none !important; }
+  .shell>.hero,.shell>.section,.shell>.sport-page,.shell>.tv-page,.shell>.analysis-panel,
+  .shell>.standings-section,.shell>.insight,.shell>.mobile-nav,.shell>footer { grid-column:2;min-width:0; }
+  .shell>.hero { margin-top:0; }
+  .menu-toggle { display:none; }
+}
+.sidebar-brand { display:flex;align-items:center;gap:10px;padding:4px 0 18px;border-bottom:1px solid #eef0f5; }
+.sidebar-logo { width:42px;height:42px;flex:0 0 42px;object-fit:cover;border-radius:13px;background:#eef0ff; }
+.sidebar-brand>div { display:grid;gap:4px;min-width:0; }
+.sidebar-brand b { color:#30364b;font-size:12px;letter-spacing:.01em; }
+.sidebar-brand small { color:#8a8fa1;font-size:9px; }
+.sidebar-heading { display:flex;flex-direction:column;gap:5px;padding:20px 8px 8px;border:0; }
+.sidebar-heading span,.sidebar-group>span { color:#8a8fa1;font-size:9px;letter-spacing:1px;font-weight:800; }
+.sidebar-heading b { color:#596076;font-size:10px;letter-spacing:.07em; }
+.sidebar-link { width:100%;display:flex;align-items:center;gap:11px;margin:3px 0;padding:12px 10px;border:0;border-radius:11px;background:transparent;color:#596076;text-align:left;font-size:12px;font-weight:600;cursor:pointer; }
+.sidebar-link span { flex:1; }
+.sidebar-link:hover { background:#f5f6fc;color:#4f5ed4; }
+.sidebar-link.selected { background:#eef0ff;color:#4f5ed4;font-weight:800;box-shadow:none; }
+.sidebar-icon { width:18px;height:18px;flex:0 0 18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round; }
+.sidebar-link em { color:#5965e8;font-size:7px;letter-spacing:.08em;font-style:normal;font-weight:850; }
+.sidebar-group { padding:16px 0 5px; }
+.sidebar-group>span { display:block;padding:0 8px 6px; }
+.sidebar-tv { width:100%;display:flex;align-items:center;gap:11px;margin-top:14px;padding:12px 10px;border:1px solid #dfe2ff;border-radius:11px;background:#eef0ff;color:#4f5ed4;font-size:12px;font-weight:800;cursor:pointer;box-shadow:none; }
+.sidebar-tv span { flex:1;text-align:left; }
+.sidebar-tv b { color:#777fe0;font-size:7px;letter-spacing:.1em; }
+.sidebar-tv:hover,.sidebar-tv.selected { border-color:#b9bef8;background:#e5e7ff;color:#4f5ed4; }
+.sidebar-foot { display:flex;flex-direction:column;gap:5px;margin:20px 8px 4px;padding-top:14px;border-top:1px solid #eef0f5;color:#5965e8;font-size:9px;font-weight:800;letter-spacing:.1em; }
+.sidebar-foot span { color:#8a8fa1;font-size:9px;font-weight:500;letter-spacing:0; }
+@media (max-width:900px) {
+  .sports-sidebar { position:fixed;z-index:35;left:0;top:0;bottom:0;width:min(300px,86vw);height:100dvh;
+    padding:20px 15px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;transform:translateX(-105%);
+    transition:transform .25s ease;background:rgba(255,255,255,.98);color:#171923;
+    border:1px solid #e8eaf1;border-radius:0 19px 19px 0;box-shadow:18px 0 55px rgba(24,31,55,.12);
+    backdrop-filter:blur(24px); }
+  .sports-sidebar.is-open { transform:translateX(0); }
+  .sidebar-link { color:#596076; }
+  .sidebar-link:hover,.sidebar-link.selected { background:#eef0ff;color:#4f5ed4; }
+  .sidebar-link.selected { box-shadow:none; }
+  .sidebar-tv { background:#eef0ff;color:#4f5ed4;border-color:#dfe2ff; }
+  .sidebar-tv b { color:#777fe0; }
+}

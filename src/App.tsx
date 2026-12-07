@@ -149,6 +149,11 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
   try { localStorage.setItem(storageKey, JSON.stringify(next)); localStorage.setItem(storageKey + ":ready:" + sport, "1"); } catch { /* storage may be unavailable */ }
   return events;
 }
+function base64UrlToBytes(value: string): Uint8Array {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
@@ -161,6 +166,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [pushState, setPushState] = useState("Activer");
   const [toast, setToast] = useState<SportNotification | null>(null);
   const [sportGender, setSportGender] = useState("Tous");
   const [sportAge, setSportAge] = useState("Tous");
@@ -303,6 +309,38 @@ export default function App() {
   const scorerRows = useMemo(() => findRows(scorersPayload), [scorersPayload]);
 
   useEffect(() => {
+    if (!online) return;
+    let cancelled = false;
+    const syncNotifications = async () => {
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json() as { notifications?: Array<{ id: string; sport: string; kind: string; title: string; message: string; href: string; createdAt: string }> };
+        if (cancelled || !Array.isArray(payload.notifications)) return;
+        const serverItems: SportNotification[] = payload.notifications.map((item) => ({
+          id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
+          kind: item.kind === "goal" || item.kind === "live" ? item.kind : "fixture",
+          createdAt: Date.parse(item.createdAt) || Date.now(), read: false
+        }));
+        let localItems: SportNotification[] = [];
+        try { localItems = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]"); } catch { localItems = []; }
+        const known = new Set(localItems.map((item) => item.id));
+        const fresh = serverItems.filter((item) => !known.has(item.id));
+        const merged = [...serverItems, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
+        localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
+        setNotifications(merged);
+        if (fresh.length) {
+          setToast(fresh[0]);
+          window.setTimeout(() => setToast((current) => current?.id === fresh[0].id ? null : current), 6500);
+        }
+      } catch { /* keep cached notifications available offline */ }
+    };
+    void syncNotifications();
+    const timer = window.setInterval(() => void syncNotifications(), 45000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [online]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       void pruneExpiredSnapshots().then(async () => {
         const entries: Array<[string, string]> = active === "Tous"
@@ -350,6 +388,41 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
+  const enablePushNotifications = async () => {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushState("Non pris en charge");
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushState(permission === "denied" ? "Autorisation refusée" : "À autoriser");
+        return;
+      }
+      const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyPayload = await keyResponse.json() as { publicKey?: string; error?: string };
+      if (!keyResponse.ok || !keyPayload.publicKey) throw new Error(keyPayload.error || "Clé push indisponible.");
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(keyPayload.publicKey) as BufferSource
+      });
+      const saved = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subscription.toJSON())
+      });
+      if (!saved.ok) {
+        const error = await saved.json() as { error?: string };
+        throw new Error(error.error || "Enregistrement push impossible.");
+      }
+      setPushState("Alertes activées");
+      await registration.showNotification("MYTECK SPORT", { body: "Les notifications sportives sont activées sur cet appareil.", icon: "/icons/icon-192.svg" });
+    } catch (error) {
+      setPushState(error instanceof Error ? error.message : "Activation impossible");
+    }
+  };
+
   const askMSport = async () => {
     if (!selectedMatch || !online) return;
     const teams = matchTeams(selectedMatch);
@@ -392,7 +465,7 @@ export default function App() {
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><a href="#classements" onClick={() => setActivePage("home")}>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}>M SPORT</a><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
         <div className="topbar-tools"><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>🔔{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
-      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>Activer</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
+      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.href = toast.href; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
         <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>

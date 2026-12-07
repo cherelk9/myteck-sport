@@ -33,20 +33,20 @@ function text(value: unknown, fallback = "—"): string {
 function normalizeMatches(data: MatchResponse): Match[] {
   const live = Array.isArray(data.matches) ? data.matches : [];
   const fixtures = Array.isArray(data.events) ? data.events : Array.isArray(data.data) ? data.data : [];
-  const seen = new Set(live.map((item) => {
-    const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
-    if (identity !== undefined && identity !== null) return String(identity).toLowerCase();
-    const teams = matchTeams(item);
-    return (teams.home + "|" + teams.away).toLowerCase();
-  }));
-  return [...live, ...fixtures.filter((item) => {
+  const seen = new Set<string>();
+  return [...live, ...fixtures].filter((item) => {
     const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
     const teams = matchTeams(item);
-    const key = identity !== undefined && identity !== null ? String(identity).toLowerCase() : (teams.home + "|" + teams.away).toLowerCase();
+    const kickoff = text(item.start_time ?? item.date ?? item.dateEvent ?? item.date_utc, "").slice(0, 10);
+    const competition = text(item.competition ?? item.league ?? item.strLeague, "").toLowerCase();
+    const teamKey = (teams.home + "|" + teams.away + "|" + kickoff + "|" + competition).toLowerCase();
+    const key = teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer"
+      ? teamKey
+      : identity !== undefined && identity !== null ? String(identity).toLowerCase() : teamKey;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
-  })];
+  });
 }
 function matchTeams(match: Match) {
   return {

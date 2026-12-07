@@ -29,12 +29,27 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/health") {
-      return Response.json({
-        status: "ok",
-        app: "MYTECK SPORT",
-        services: { database: Boolean(env.DB), cache: Boolean(env.CACHE) },
-        offline: "IndexedDB 48h on device"
-      }, { headers: JSON_HEADERS });
+      try {
+        const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>();
+        return Response.json({
+          status: "ok",
+          app: "MYTECK SPORT",
+          services: { database: "connected", cache: Boolean(env.CACHE) },
+          sportsCatalog: count?.count ?? 0,
+          offline: "IndexedDB with per-record 48h retention"
+        }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/sports") {
+      try {
+        const result = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all();
+        return Response.json({ sports: result.results ?? [] }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Le catalogue sportif est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
     }
 
     const detailRoutes: Record<string, { endpoint: string; cacheSeconds: number; needs: "slug" | "id" }> = {

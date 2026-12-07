@@ -50,6 +50,13 @@ async function verifyStoredPassword(password: string, salt: string, expected: st
   const actual = encodeBase64Url(new Uint8Array(bits));
   return actual.length === expected.length && actual === expected;
 }
+async function createStoredPassword(password: string): Promise<{ salt: string; hash: string }> {
+  const salt = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
+  return { salt, hash: encodeBase64Url(new Uint8Array(bits)) };
+}
+
 function sessionCookie(request: Request): string {
   const cookie = request.headers.get("Cookie") || "";
   const pair = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("myteck_sport_session="));
@@ -117,6 +124,38 @@ export default {
         return Response.json({ authenticated: Boolean(email), configured, email }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ authenticated: false, configured: false, error: "Service d'authentification indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/setup" && request.method === "POST") {
+      try {
+        if ((await configuredAccountCount(env)) > 0) return Response.json({ error: "La configuration initiale est déjà terminée." }, { status: 409, headers: JSON_HEADERS });
+        const body = await request.json() as { token?: string; emails?: string[]; password?: string };
+        const token = typeof body.token === "string" ? body.token : "";
+        const emails = Array.isArray(body.emails) ? body.emails.filter((value): value is string => typeof value === "string").map((value) => value.trim().toLowerCase()) : [];
+        const password = typeof body.password === "string" ? body.password : "";
+        const validEmail = (email: string) => email.length <= 254 && email.includes("@") && email.indexOf("@") > 0 && email.lastIndexOf(".") > email.indexOf("@") + 1;
+        if (token.length < 32 || token.length > 128 || emails.length !== 2 || !validEmail(emails[0]) || !validEmail(emails[1]) || emails[0] === emails[1] || password.length < 12 || password.length > 256) {
+          return Response.json({ error: "Deux e-mails distincts et un mot de passe d'au moins 12 caractères sont requis." }, { status: 400, headers: JSON_HEADERS });
+        }
+        const tokenHash = await sha256Base64Url(token);
+        const setup = await env.DB.prepare("SELECT token_hash FROM auth_setup_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? LIMIT 1")
+          .bind(tokenHash, Date.now()).first<{ token_hash: string }>();
+        if (!setup) return Response.json({ error: "Lien de configuration invalide ou expiré." }, { status: 401, headers: JSON_HEADERS });
+        const credentials = await Promise.all([createStoredPassword(password), createStoredPassword(password)]);
+        const marker = Date.now() + (crypto.getRandomValues(new Uint32Array(1))[0] % 1000000);
+        const results = await env.DB.batch([
+          env.DB.prepare("UPDATE auth_setup_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(marker, tokenHash, Date.now()),
+          env.DB.prepare("INSERT INTO auth_users (email, password_salt, password_hash, is_active) SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM auth_setup_tokens WHERE token_hash = ? AND used_at = ?)").bind(emails[0], credentials[0].salt, credentials[0].hash, tokenHash, marker),
+          env.DB.prepare("INSERT INTO auth_users (email, password_salt, password_hash, is_active) SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM auth_setup_tokens WHERE token_hash = ? AND used_at = ?)").bind(emails[1], credentials[1].salt, credentials[1].hash, tokenHash, marker)
+        ]);
+        const consumed = results[0]?.meta?.changes ?? 0;
+        const inserted = (results[1]?.meta?.changes ?? 0) + (results[2]?.meta?.changes ?? 0);
+        if (consumed !== 1 || inserted !== 2) return Response.json({ error: "Le lien de configuration a déjà été utilisé." }, { status: 409, headers: JSON_HEADERS });
+        return Response.json({ configured: true, accountsCreated: 2, message: "Les deux comptes privés sont prêts. Connecte-toi avec l'une des adresses configurées." }, { status: 201, headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Private account setup failed", error);
+        return Response.json({ error: "Configuration sécurisée impossible pour le moment." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

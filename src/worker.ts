@@ -30,7 +30,44 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> =
   motorsport: { sport: "racing", league: "f1" }
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
-const JSON_HEADERS = {
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+function decodeBase64Url(value: string): Uint8Array {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+async function sha256Base64Url(value: string): Promise<string> {
+  return encodeBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+async function verifyStoredPassword(password: string, salt: string, expected: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
+  const actual = encodeBase64Url(new Uint8Array(bits));
+  return actual.length === expected.length && actual === expected;
+}
+function sessionCookie(request: Request): string {
+  const cookie = request.headers.get("Cookie") || "";
+  const match = cookie.match(/(?:^|;\\s*)myteck_sport_session=([^;]+)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : "";
+}
+async function authenticatedEmail(request: Request, env: Env): Promise<string | null> {
+  const token = sessionCookie(request);
+  if (!token) return null;
+  const tokenHash = await sha256Base64Url(token);
+  const session = await env.DB.prepare("SELECT s.email FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
+    .bind(tokenHash, Date.now()).first<{ email: string }>();
+  return session?.email ?? null;
+}
+async function configuredAccountCount(env: Env): Promise<number> {
+  const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
+  return result?.count ?? 0;
+}
+\nconst JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
 };
@@ -69,6 +106,76 @@ export default {
         }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/session" && request.method === "GET") {
+      try {
+        const email = await authenticatedEmail(request, env);
+        const configured = (await configuredAccountCount(env)) > 0;
+        return Response.json({ authenticated: Boolean(email), configured, email }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ authenticated: false, configured: false, error: "Service d'authentification indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/login" && request.method === "POST") {
+      try {
+        const body = await request.json() as { email?: string; password?: string };
+        const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length < 8 || password.length > 256) {
+          return Response.json({ error: "Adresse e-mail ou mot de passe invalide." }, { status: 400, headers: JSON_HEADERS });
+        }
+        if ((await configuredAccountCount(env)) === 0) {
+          return Response.json({ error: "Les deux comptes privés ne sont pas encore configurés." }, { status: 503, headers: JSON_HEADERS });
+        }
+        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+        const ipHash = await sha256Base64Url(ip);
+        const attempts = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_login_attempts WHERE lower(email) = ? AND ip_hash = ? AND attempted_at >= datetime('now', '-15 minutes')")
+          .bind(email, ipHash).first<{ count: number }>();
+        if ((attempts?.count ?? 0) >= 5) return Response.json({ error: "Trop de tentatives. Réessaie dans 15 minutes." }, { status: 429, headers: JSON_HEADERS });
+        const user = await env.DB.prepare("SELECT email, password_salt, password_hash FROM auth_users WHERE lower(email) = ? AND is_active = 1 LIMIT 1")
+          .bind(email).first<{ email: string; password_salt: string; password_hash: string }>();
+        const valid = Boolean(user && await verifyStoredPassword(password, user.password_salt, user.password_hash));
+        if (!valid || !user) {
+          await env.DB.prepare("INSERT INTO auth_login_attempts (email, ip_hash) VALUES (?, ?)").bind(email, ipHash).run();
+          return Response.json({ error: "Identifiants incorrects." }, { status: 401, headers: JSON_HEADERS });
+        }
+        await env.DB.prepare("DELETE FROM auth_login_attempts WHERE lower(email) = ? AND ip_hash = ?").bind(email, ipHash).run();
+        await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").bind(Date.now()).run();
+        const token = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+        const tokenHash = await sha256Base64Url(token);
+        const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        await env.DB.prepare("INSERT INTO auth_sessions (token_hash, email, expires_at) VALUES (?, ?, ?)")
+          .bind(tokenHash, user.email, expiresAt).run();
+        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" };
+        return Response.json({ authenticated: true, email: user.email }, { headers });
+      } catch (error) {
+        console.error("Private login failed", error);
+        return Response.json({ error: "Connexion sécurisée momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+      try {
+        const token = sessionCookie(request);
+        if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sha256Base64Url(token)).run();
+        return new Response(JSON.stringify({ authenticated: false }), {
+          headers: { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" }
+        });
+      } catch {
+        return Response.json({ error: "Déconnexion momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health" && url.pathname !== "/api/scheduler/start" && !url.pathname.startsWith("/api/auth/")) {
+      try {
+        if ((await configuredAccountCount(env)) > 0 && !(await authenticatedEmail(request, env))) {
+          return Response.json({ error: "Connexion requise pour accéder à MYTECK SPORT." }, { status: 401, headers: JSON_HEADERS });
+        }
+      } catch {
+        return Response.json({ error: "Contrôle d'accès temporairement indisponible." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

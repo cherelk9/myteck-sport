@@ -429,13 +429,13 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
     }
   }));
 }
-async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores") {
+async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();
   const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(id, sport, eventKey, kind, title, message, targetUrl).run();
-  if ((inserted.meta?.changes ?? 0) > 0) {
-    await sendSportPush(env, { id, title, message, href: targetUrl });
-  }
+  const created = (inserted.meta?.changes ?? 0) > 0;
+  if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
+  return created;
 }
 function scoreAlertTitle(sport: string): string {
   const labels: Record<string, string> = {

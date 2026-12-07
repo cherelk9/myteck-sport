@@ -183,7 +183,7 @@ export default function App() {
   const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
   const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
   const [dailyAnalysisError, setDailyAnalysisError] = useState("");
-  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");
+  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");\n  const [newsSearchTerm, setNewsSearchTerm] = useState("football blessure joueur injury");
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState("");
@@ -328,7 +328,7 @@ export default function App() {
     let cancelled = false;
     setNewsLoading(true);
     setNewsError("");
-    fetch("/api/news?q=" + encodeURIComponent(newsQuery), { cache: "no-store" })
+    fetch("/api/news?q=" + encodeURIComponent(newsSearchTerm), { cache: "no-store" })
       .then(async (response) => {
         const payload = await response.json() as { articles?: NewsArticle[]; error?: string };
         if (!response.ok) throw new Error(payload.error || "Actualités indisponibles.");
@@ -338,7 +338,7 @@ export default function App() {
       .catch((error: unknown) => { if (!cancelled) setNewsError(error instanceof Error ? error.message : "Actualités indisponibles."); })
       .finally(() => { if (!cancelled) setNewsLoading(false); });
     return () => { cancelled = true; };
-  }, [activePage, newsQuery, online]);
+  }, [activePage, newsSearchTerm, online]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
@@ -550,8 +550,8 @@ export default function App() {
       })()}
       {activePage === "news" && <section className="news-page section" id="news">
         <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>
-        <form className="news-search" onSubmit={(event) => { event.preventDefault(); setNewsQuery(newsQuery.trim()); }}><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} aria-label="Rechercher une actualité, un joueur ou un club" placeholder="Ex. Manchester City blessure joueur…" /><button type="submit">Rechercher ↗</button></form>
-        <div className="news-presets"><button onClick={() => setNewsQuery("Manchester City injury OR blessure")}>Manchester City</button><button onClick={() => setNewsQuery("football injuries OR blessure football")}>Blessures football</button><button onClick={() => setNewsQuery("basketball NBA injury news")}>NBA</button><button onClick={() => setNewsQuery("tennis player injury news")}>Tennis</button></div>
+        <form className="news-search" onSubmit={(event) => { event.preventDefault(); setNewsSearchTerm(newsQuery.trim()); }}><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} aria-label="Rechercher une actualité, un joueur ou un club" placeholder="Ex. Manchester City blessure joueur…" /><button type="submit">Rechercher ↗</button></form>
+        <div className="news-presets"><button onClick={() => { setNewsQuery("Manchester City injury OR blessure"); setNewsSearchTerm("Manchester City injury OR blessure"); }}>Manchester City</button><button onClick={() => { setNewsQuery("football injuries OR blessure football"); setNewsSearchTerm("football injuries OR blessure football"); }}>Blessures football</button><button onClick={() => { setNewsQuery("basketball NBA injury news"); setNewsSearchTerm("basketball NBA injury news"); }}>NBA</button><button onClick={() => { setNewsQuery("tennis player injury news"); setNewsSearchTerm("tennis player injury news"); }}>Tennis</button></div>
         <div className="news-list-heading"><div><div className="eyebrow">DERNIÈRES PUBLICATIONS</div><h2>Informations sportives</h2></div><span>{newsArticles.length} article(s)</span></div>
         {newsLoading && <div className="empty-state">Recherche des dernières informations…</div>}
         {newsError && <div className="empty-state">{newsError}</div>}

@@ -450,6 +450,9 @@ async function syncLiveEvents(env: Env) {
             await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away);
           }
         }
+        if (!old && Object.keys(previous).length > 0 && /scheduled|pre|not started|fixture/i.test(current.status)) {
+          await storeSportNotification(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status);
+        }
         next[id] = current;
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });

@@ -288,6 +288,9 @@ export default {
     }
 
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(_controller: ScheduledController, env: Env) {
+    await syncLiveEvents(env);
   }
 };
 

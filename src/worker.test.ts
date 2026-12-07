@@ -99,3 +99,18 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect((prediction?.home ?? 0) + (prediction?.away ?? 0)).toBe(100);
   });
 });
+
+
+import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
+
+describe("MYTECK SPORT password derivation on Cloudflare Workers", () => {
+  it("creates independent salted hashes and verifies the correct password", async () => {
+    const first = await createStoredPassword("Test-password-2026!");
+    const second = await createStoredPassword("Test-password-2026!");
+
+    expect(first.salt).not.toBe(second.salt);
+    expect(first.hash).not.toBe(second.hash);
+    await expect(verifyStoredPassword("Test-password-2026!", first.salt, first.hash)).resolves.toBe(true);
+    await expect(verifyStoredPassword("incorrect-password", first.salt, first.hash)).resolves.toBe(false);
+  });
+});

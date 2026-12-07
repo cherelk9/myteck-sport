@@ -108,49 +108,6 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
-function isLiveStatus(value: string) { return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(value); }
-function notificationEvents(sport: string, payload: MatchResponse): SportNotification[] {
-  if (typeof window === "undefined") return [];
-  const storageKey = "myteck-sport-match-state-v1";
-  const notificationKey = "myteck-sport-notifications-v1";
-  let previous: Record<string, { score: string; status: string; home: string; away: string }> = {};
-  let notifications: SportNotification[] = [];
-  try { previous = JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { previous = {}; }
-  try { notifications = JSON.parse(localStorage.getItem(notificationKey) || "[]"); } catch { notifications = []; }
-  const next = { ...previous };
-  const baselineReady = localStorage.getItem(storageKey + ":ready:" + sport) === "1";
-  const events: SportNotification[] = [];
-  for (const match of normalizeMatches(payload)) {
-    const teams = matchTeams(match);
-    const id = String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? (teams.home + "-" + teams.away)).slice(0, 120);
-    const key = sport + ":" + id;
-    const current = { score: matchScore(match), status: matchStatus(match), home: teams.home, away: teams.away };
-    const old = previous[key];
-    if (old) {
-      if (!isLiveStatus(old.status) && isLiveStatus(current.status)) events.push({ id: key + ":live:" + Date.now(), title: "🔴 Le match a commencé", message: teams.home + " – " + teams.away + " est maintenant en direct.", href: "/#scores", kind: "live", createdAt: Date.now(), read: false });
-      if (isLiveStatus(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) events.push({ id: key + ":final:" + Date.now(), title: "Match terminé", message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
-      const oldGoals = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
-      const newGoals = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
-      if (oldGoals && newGoals) {
-        const homeChanged = Number(newGoals[1]) > Number(oldGoals[1]);
-        const awayChanged = Number(newGoals[2]) > Number(oldGoals[2]);
-        if (homeChanged || awayChanged) {
-          const scorer = homeChanged ? teams.home : teams.away;
-          events.push({ id: key + ":goal:" + Date.now(), title: "⚽ BUT ! " + scorer, message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "goal", createdAt: Date.now(), read: false });
-        }
-      }
-    } else if (baselineReady && !/finished|full time|ended|terminé/i.test(current.status)) {
-      events.push({ id: key + ":new:" + Date.now(), title: "Nouvelle rencontre détectée", message: teams.home + " – " + teams.away + " a été ajoutée au flux sportif.", href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
-    }
-    next[key] = current;
-  }
-  if (events.length) {
-    notifications = [...events, ...notifications].slice(0, 60);
-    try { localStorage.setItem(notificationKey, JSON.stringify(notifications)); } catch { /* storage may be full */ }
-  }
-  try { localStorage.setItem(storageKey, JSON.stringify(next)); localStorage.setItem(storageKey + ":ready:" + sport, "1"); } catch { /* storage may be unavailable */ }
-  return events;
-}
 function base64UrlToBytes(value: string): Uint8Array {
   const padded = value + "=".repeat((4 - value.length % 4) % 4);
   const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));

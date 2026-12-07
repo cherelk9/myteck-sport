@@ -911,6 +911,11 @@ export class SportsScheduler extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = new Date();
     try {
+      const initialSyncKey = "sports-scheduler:initial-fixtures";
+      if (!(await this.env.CACHE.get(initialSyncKey))) {
+        await syncScheduledFixtures(this.env);
+        await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
+      }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);

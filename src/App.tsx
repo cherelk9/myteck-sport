@@ -156,7 +156,7 @@ export default function App() {
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
-        <p className="attribution">Data from <a href="https://sportscore.com/" rel="dofollow">SportScore</a></p>
+        <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
       </section>
       <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Analyse des formes, statistiques et confrontations pour expliquer ses estimations. Les prédictions ne sont jamais des garanties.</p></div><span className="coming">EN PRÉPARATION</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>

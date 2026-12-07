@@ -905,3 +905,60 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 }
 
 .sport-toast.analysis:before{background:#5262df}
+
+
+/* Myteck Shop service-drawer treatment, adapted for sports navigation */
+.shell { display:block;max-width:1480px;padding-left:34px;padding-right:34px; }
+.topbar,.shell>.hero,.shell>.section,.shell>.sport-page,.shell>.tv-page,.shell>.analysis-panel,
+.shell>.standings-section,.shell>.insight,.shell>.mobile-nav,.shell>footer { grid-column:auto; }
+.sports-sidebar,.sports-sidebar.is-open {
+  position:fixed;z-index:40;inset:0 auto 0 0;width:min(370px,88vw);height:100dvh;
+  padding:26px 20px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;
+  background:rgba(250,251,255,.97);color:#20243a;border:0;border-right:1px solid rgba(40,50,90,.1);
+  border-radius:0;box-shadow:24px 0 70px rgba(20,27,58,.18);backdrop-filter:blur(28px);
+  -webkit-backdrop-filter:blur(28px);transform:translateX(-105%);visibility:hidden;
+  transition:transform .22s ease,visibility 0s linear .22s;
+}
+.sports-sidebar.is-open { transform:translateX(0);visibility:visible;transition:transform .22s ease,visibility 0s; }
+.sidebar-scrim { position:fixed;z-index:39;inset:0;display:block;border:0;background:rgba(15,20,38,.34);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px); }
+.menu-toggle { width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border:1px solid #e7eaf2;border-radius:50%;background:#fff;color:#20243a;font-size:18px;box-shadow:0 3px 12px rgba(24,31,55,.05); }
+.menu-toggle:hover { background:#eef0ff;border-color:#dce1ff;color:#4e5ed2; }
+.sidebar-drawer-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:5px 4px 24px;border-bottom:1px solid #e7eaf2;margin-bottom:15px; }
+.sidebar-drawer-brand { display:flex;align-items:center;gap:11px;min-width:0; }
+.sidebar-logo { width:42px;height:42px;flex:0 0 42px;object-fit:cover;border-radius:13px;background:#eef0ff; }
+.sidebar-drawer-brand>div { display:grid;gap:4px;min-width:0; }
+.sidebar-drawer-brand small { font-size:9px;letter-spacing:2px;color:#5362df;font-weight:800; }
+.sidebar-drawer-brand h2 { margin:0;font-size:27px;line-height:1.1;letter-spacing:-1px;color:#20243a; }
+.sidebar-drawer-brand p { margin:2px 0 0;font-size:10px;color:#777d90; }
+.sidebar-close { width:38px;height:38px;flex:0 0 38px;border:1px solid #e7eaf2;border-radius:50%;background:#fff;color:#20243a;font-size:23px;line-height:1; }
+.sidebar-install-card { display:flex;align-items:center;gap:10px;margin:13px 0 8px;padding:12px;border:1px solid #e7eaf2;border-radius:15px;background:#fff; }
+.sidebar-action-icon { width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;border-radius:12px;background:#eef0ff;color:#5362df;font-size:18px;font-weight:800; }
+.sidebar-install-card>div,.sidebar-push-action>div { flex:1;display:grid;gap:5px;min-width:0; }
+.sidebar-install-card b,.sidebar-push-action b { color:#20243a;font-size:11px; }
+.sidebar-install-card small,.sidebar-push-action small { color:#777d90;font-size:9px;line-height:1.4; }
+.sidebar-install-card>button { padding:8px 9px;border:0;border-radius:10px;background:#eef0ff;color:#5362df;font-size:9px;font-weight:850;white-space:nowrap; }
+.sidebar-install-card>button:disabled { opacity:.55; }
+.sidebar-push-action { width:100%;display:flex;align-items:center;gap:10px;margin:5px 0 12px;padding:11px 12px;border:1px solid transparent;border-radius:15px;background:transparent;text-align:left; }
+.sidebar-push-action:hover { background:#eef0ff;border-color:rgba(88,101,232,.12); }
+.sidebar-push-action>i { color:#5362df;font-size:8px;font-style:normal;font-weight:850;letter-spacing:.08em;white-space:nowrap; }
+.sidebar-group-label { margin:20px 8px 7px;color:#9297a8;font-size:9px;font-weight:800;letter-spacing:1.5px; }
+.sidebar-group { padding:0;margin:0; }
+.sidebar-group>span { display:block;margin:18px 8px 7px;color:#9297a8;font-size:9px;font-weight:800;letter-spacing:1.3px; }
+.sidebar-link { width:100%;display:flex;align-items:center;gap:12px;padding:10px;margin:5px 0;border:1px solid transparent;border-radius:14px;background:transparent;text-align:left;color:#20243a;cursor:pointer; }
+.sidebar-link:hover,.sidebar-link.selected { background:#eef0ff;border-color:rgba(88,101,232,.12);color:#29345d; }
+.sidebar-link.selected { box-shadow:inset 3px 0 #5965e8; }
+.sidebar-link>div { display:grid;gap:5px;flex:1;min-width:0; }
+.sidebar-link b { color:#20243a;font-size:13px;font-weight:750; }
+.sidebar-link small { display:block;overflow:hidden;color:#777d90;font-size:10px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap; }
+.drawer-icon { width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border-radius:13px;background:#f0f2ff;color:#5362df; }
+.drawer-icon svg { width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round; }
+.sidebar-link em { margin-left:auto;color:#5362df;font-size:7px;font-style:normal;font-weight:850;letter-spacing:.08em; }
+.sidebar-foot { display:flex;flex-direction:column;gap:5px;margin:22px 8px 4px;padding-top:15px;border-top:1px solid #e7eaf2;color:#5362df;font-size:9px;font-weight:800;letter-spacing:.12em; }
+.sidebar-foot span { color:#9297a8;font-size:9px;font-weight:500;letter-spacing:0; }
+@media(max-width:650px) {
+  .sports-sidebar,.sports-sidebar.is-open { width:min(370px,88vw);padding:22px 15px calc(22px + env(safe-area-inset-bottom)); }
+  .sidebar-drawer-brand h2 { font-size:24px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .sports-sidebar,.sports-sidebar.is-open { transition:none; }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
+import { formLabel, formPoints, recentForm } from "./analysis";
 
 type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
 const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
@@ -69,20 +70,6 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
-function recentForm(match: Match, side: "home" | "away"): string {
-  const candidates = side === "home"
-    ? [match.home_form, match.homeForm, match.form_home, match.formHome, match.home_last_5, match.homeLast5]
-    : [match.away_form, match.awayForm, match.form_away, match.formAway, match.away_last_5, match.awayLast5];
-  const value = candidates.find((item) => typeof item === "string" || Array.isArray(item));
-  if (Array.isArray(value)) return value.map((item) => text(item, "").toUpperCase()).join("").replace(/[^WDL]/g, "").slice(-5);
-  return typeof value === "string" ? value.toUpperCase().replace(/[^WDL]/g, "").slice(-5) : "";
-}
-function formPoints(form: string): number {
-  return [...form].reduce((total, result) => total + (result === "W" ? 3 : result === "D" ? 1 : 0), 0);
-}
-function formLabel(form: string): string {
-  return form ? [...form].map((result) => result === "W" ? "V" : result === "D" ? "N" : "D").join(" · ") : "Non communiqué";
-}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);

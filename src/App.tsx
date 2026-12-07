@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatAge, pruneExpiredSnapshots, readSnapshot, saveSnapshot } from "./offlineDb";
+import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 
 type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
 const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
@@ -84,11 +84,11 @@ export default function App() {
         const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
         if (!response.ok) throw new Error("Source indisponible");
         const payload = await response.json() as MatchResponse;
-        await saveSnapshot(storageKey, payload);
+        await saveDaySnapshot(key, day, payload);
         setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
       } catch {
-        const cached = await readSnapshot<MatchResponse>(storageKey).catch(() => null);
-        if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload, savedAt: cached.savedAt } }));
+        const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+        if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
         else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
       }
     }));
@@ -110,7 +110,7 @@ export default function App() {
         ? Object.entries(sportKeys)
         : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
       for (const [, key] of entries) {
-        const cached = await readSnapshot<MatchResponse>(key + ":" + day).catch(() => null);
+        const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
         if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload, savedAt: cached.savedAt } }));
       }
       if (!cancelled && navigator.onLine && dayOffset === 0) void refresh();

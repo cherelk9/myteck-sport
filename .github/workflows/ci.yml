@@ -79,3 +79,5 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+      - name: Start Durable Object scheduler
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused -X POST https://myteck-sport.cherel-ongouda.workers.dev/api/scheduler/start

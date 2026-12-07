@@ -4,9 +4,9 @@ import { formLabel, formPoints, recentForm } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
-type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
-const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
-const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis", Rugby: "rugby", Volleyball: "volleyball", Handball: "handball", Baseball: "baseball", Motorsport: "motorsport" };
+type Sport = "Tous" | string;
+const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
+const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };

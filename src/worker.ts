@@ -189,7 +189,7 @@ export default {
       const sport = (url.searchParams.get("sport") || "").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
       if (sport && !SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
       try {
         const query = sport
           ? await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()

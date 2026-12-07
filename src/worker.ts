@@ -135,8 +135,10 @@ export default {
         const emails = Array.isArray(body.emails) ? body.emails.filter((value): value is string => typeof value === "string").map((value) => value.trim().toLowerCase()) : [];
         const password = typeof body.password === "string" ? body.password : "";
         const validEmail = (email: string) => email.length <= 254 && email.includes("@") && email.indexOf("@") > 0 && email.lastIndexOf(".") > email.indexOf("@") + 1;
-        if (token.length < 32 || token.length > 128 || emails.length !== 2 || !validEmail(emails[0]) || !validEmail(emails[1]) || emails[0] === emails[1] || password.length < 8 || password.length > 256) {
-          return Response.json({ error: "Deux e-mails distincts et un mot de passe d'au moins 8 caractères sont requis." }, { status: 400, headers: JSON_HEADERS });
+        const allowedEmails = ["ongouda.lionel.cherel@gmail.com", "cherel.elembe@facsciences-uy1.cm"];
+        const exactAccounts = emails.length === 2 && allowedEmails.every((email) => emails.includes(email));
+        if (token.length < 32 || token.length > 128 || !exactAccounts || !validEmail(emails[0]) || !validEmail(emails[1]) || emails[0] === emails[1] || password.length < 8 || password.length > 256) {
+          return Response.json({ error: "Seuls les deux comptes autorisés et un mot de passe d'au moins 8 caractères sont acceptés." }, { status: 400, headers: JSON_HEADERS });
         }
         const tokenHash = await sha256Base64Url(token);
         const setup = await env.DB.prepare("SELECT token_hash FROM auth_setup_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? LIMIT 1")

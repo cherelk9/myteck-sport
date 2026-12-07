@@ -379,12 +379,12 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
     }
   }));
 }
-async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string) {
+async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores") {
   const id = crypto.randomUUID();
   const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, '/#scores')")
-    .bind(id, sport, eventKey, kind, title, message).run();
+    .bind(id, sport, eventKey, kind, title, message, targetUrl).run();
   if ((inserted.meta?.changes ?? 0) > 0) {
-    await sendSportPush(env, { id, title, message, href: "/#scores" });
+    await sendSportPush(env, { id, title, message, href: targetUrl });
   }
 }
 async function syncLiveEvents(env: Env) {
@@ -516,7 +516,7 @@ async function syncNewsEvents(env: Env) {
       const articles = parseNewsRss(xml).slice(0, 8);
       for (const article of articles) {
         const eventKey = "news:" + article.link;
-        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source);
+        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/#news");
       }
     } catch (error) {
       console.error("Sports news sync failed", item.sport, error);

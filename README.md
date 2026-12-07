@@ -6,33 +6,39 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - Le shell PWA et ses fichiers de démarrage sont mis en cache par le service worker.
 - Les rencontres du jour sont enregistrées sur l'appareil dans IndexedDB.
 - Chaque rencontre expire 48 heures après sa première observation. Les actualisations des scores ne repoussent pas son expiration.
-- Les entrées périmées sont nettoyées progressivement à l'ouverture et après chaque synchronisation.
+- Les entrées périmées sont nettoyées progressivement à l'ouverture et pendant que l'application reste ouverte.
 - Les données d'aujourd'hui et d'hier sont consultables hors ligne si elles ont été synchronisées auparavant.
 - Hors ligne, l'application affiche la dernière copie enregistrée avec son ancienneté. Aucun score n'est présenté comme live.
+- Les données locales ne dépendent pas d'une session de connexion. La suppression des données du navigateur ou leur éviction par iOS peut toutefois les effacer.
 
 ## Fournisseurs de données
 - SportScore : flux de matchs récents/en direct pour football, basketball, cricket et tennis. Offre développeur gratuite sans clé annoncée, environ 10 000 requêtes / 24 h / IP, attribution visible et lien dofollow requis.
-- TheSportsDB : calendriers journaliers limités ici à football, basketball et rugby. Sa documentation indique une limite gratuite de 3 appels par jour sur l'endpoint Schedule Day ; chaque calendrier est donc mis en cache 24 heures. Les autres disciplines attendent des fournisseurs gratuits adaptés.
-- Les réponses live SportScore sont mises en cache environ 60 secondes. Les trois calendriers TheSportsDB sont mis en cache 24 heures.
-- La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs.
+- TheSportsDB : calendriers journaliers pour football, basketball et rugby. L'application applique un plafond de 3 appels par jour via D1 et met chaque réponse en cache 24 heures.
+- Les réponses live SportScore sont mises en cache environ 60 secondes.
+- La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs. Volleyball, handball, baseball et motorsport sont au catalogue, mais attendent encore une source de calendrier/score connectée.
 - Aucune vidéo de match n'est diffusée sans autorisation explicite du détenteur des droits.
 
-## Fonctionnalités de données en ligne
-- Classements disponibles pour les compétitions présélectionnées : Premier League, La Liga, Ligue des champions et NBA.
-- API à la demande pour meilleurs buteurs, fiches équipes, fiches joueurs et détails de match.
-- Les statistiques détaillées nécessitent une connexion et ne sont pas annoncées comme disponibles hors ligne.
+## Statistiques et M SPORT
+- Classements pour les compétitions présélectionnées : Premier League, La Liga, Ligue des champions et NBA.
+- Tableau des meilleurs buteurs pour les compétitions de football présélectionnées.
+- API à la demande pour fiches équipes, fiches joueurs et détails de match.
+- M SPORT utilise Cloudflare Workers AI pour produire une analyse en français à partir des seules informations de la rencontre.
+- Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
+- Le quota applicatif est limité à 5 analyses par jour pour l'ensemble de l'application afin de protéger l'allocation gratuite Cloudflare Workers AI.
+- L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
 
 ## Base de données distante
 - Cloudflare D1 contient les tables sports, compétitions, équipes, rencontres, événements, prédictions et état de synchronisation des fournisseurs.
+- Des tables de quotas protègent l'utilisation quotidienne de TheSportsDB et Workers AI.
 - Le catalogue de neuf sports est initialisé dans la migration SQL.
 - L'endpoint de santé vérifie réellement l'accès à D1 ; le catalogue est exposé via `/api/sports`.
 
 ## Stack
 - React + TypeScript + Vite.
-- Cloudflare Workers + Static Assets.
+- Cloudflare Workers + Static Assets + Workers AI.
 - Cloudflare D1 et KV.
 - IndexedDB locale sur l'appareil.
-- GitHub Actions : cache npm, installation propre, vérification TypeScript, tests, build, puis migration D1 et déploiement uniquement après succès sur main.
+- GitHub Actions : cache npm, installation propre, vérification TypeScript, tests, build, puis migrations D1 et déploiement uniquement après succès sur main.
 
 ## Développement
 ```bash

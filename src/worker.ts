@@ -479,20 +479,23 @@ async function syncLiveEvents(env: Env) {
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
     try {
       let matches: FeedMatch[] = [];
+      let matchProvider = "ESPN";
       if (LIVE_SPORTS.has(sport)) {
         try {
           const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
           if (response.ok) {
             const payload = await response.json() as { matches?: FeedMatch[] };
             matches = Array.isArray(payload.matches) ? payload.matches : [];
+            if (matches.length) matchProvider = "SportScore";
           }
         } catch { /* try the ESPN fallback below */ }
       }
       if (!matches.length && ESPN_FEEDS[sport]) {
         matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10));
+        if (matches.length) matchProvider = "ESPN";
       }
       if (!matches.length) continue;
-      await persistProviderFixtures(env, sport, ESPN_FEEDS[sport] && !LIVE_SPORTS.has(sport) ? "ESPN" : LIVE_SPORTS.has(sport) ? "SportScore" : "ESPN", matches);
+      await persistProviderFixtures(env, sport, matchProvider, matches);
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
@@ -775,7 +778,7 @@ async function syncScheduledFixtures(env: Env) {
         events = await fetchEspnMatches(sport, date);
         if (events.length) provider = "ESPN";
       }
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 3600 });
       if (events.length) await persistProviderFixtures(env, sport, provider, events);
 
       const stateKey = "sport-schedule-state:" + sport + ":" + date;

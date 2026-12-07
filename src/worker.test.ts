@@ -55,7 +55,7 @@ describe("MYTECK SPORT multisport catalog and TV directory", () => {
 
   it("marks only the currently connected sports as data-ready", () => {
     const connected = SPORT_CATALOG.filter((sport) => sport.supported).map((sport) => sport.slug).sort();
-    expect(connected).toEqual(["basketball", "cricket", "football", "rugby", "tennis"]);
+    expect(connected).toEqual(["baseball", "basketball", "cricket", "football", "hockey", "motorsport", "rugby", "tennis"]);
     expect(SPORT_CATALOG.find((sport) => sport.slug === "volleyball")?.supported).toBe(false);
   });
 

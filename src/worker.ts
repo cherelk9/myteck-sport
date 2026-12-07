@@ -185,6 +185,25 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/news" && request.method === "GET") {
+      const query = (url.searchParams.get("q") || "sports latest news injuries").trim().slice(0, 120);
+      if (!query) return Response.json({ articles: [] }, { headers: JSON_HEADERS });
+      const cacheKey = "sports-news:" + encodeURIComponent(query.toLowerCase());
+      const cached = await env.CACHE.get(cacheKey);
+      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      try {
+        const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
+        if (!feed.ok) throw new Error("Flux d'actualités indisponible.");
+        const xml = await feed.text();
+        const articles = parseNewsRss(xml);
+        const body = JSON.stringify({ query, articles, fetchedAt: new Date().toISOString(), provider: "Google News RSS · sources éditoriales originales" });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 });
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Les actualités ne sont pas disponibles pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/analyses" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
@@ -450,6 +469,57 @@ async function generateDailyAnalyses(env: Env) {
         .bind(crypto.randomUUID(), analysisDate, sport, upcoming.length, analysis).run();
     } catch (error) {
       console.error("Daily M SPORT analysis failed", sport, error);
+    }
+  }
+}
+
+
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
+function decodeXml(value: string): string {
+  return value.replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1")
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&#(\\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim();
+}
+function rssTag(block: string, tag: string): string {
+  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag + ">","i"));
+  return match ? decodeXml(match[1]) : "";
+}
+function parseNewsRss(xml: string): NewsArticle[] {
+  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0, 20).map((match) => {
+    const block = match[1];
+    const image = block.match(/<(?:media:content|media:thumbnail)[^>]*url=["']([^"']+)["']/i)?.[1];
+    const source = block.match(/<source[^>]*>([\\s\\S]*?)<\\/source>/i)?.[1] ?? "";
+    return {
+      title: rssTag(block, "title"),
+      link: rssTag(block, "link"),
+      description: rssTag(block, "description"),
+      source: decodeXml(source) || "Source éditoriale",
+      publishedAt: rssTag(block, "pubDate"),
+      ...(image ? { image } : {})
+    };
+  }).filter((article) => article.title && article.link.startsWith("http"));
+}
+async function syncNewsEvents(env: Env) {
+  const queries = [
+    { sport: "football", query: "football blessure joueur injury injured" },
+    { sport: "basketball", query: "basketball injury injured player" },
+    { sport: "cricket", query: "cricket injury player injured" },
+    { sport: "tennis", query: "tennis injury player injured" }
+  ];
+  for (const item of queries) {
+    try {
+      const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
+      if (!feed.ok) continue;
+      const xml = await feed.text();
+      const articles = parseNewsRss(xml).slice(0, 8);
+      for (const article of articles) {
+        const eventKey = "news:" + article.link;
+        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source);
+      }
+    } catch (error) {
+      console.error("Sports news sync failed", item.sport, error);
     }
   }
 }

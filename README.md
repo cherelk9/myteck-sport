@@ -22,7 +22,7 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - Classements pour les compétitions présélectionnées : Premier League, La Liga, Ligue des champions et NBA.
 - Tableau des meilleurs buteurs pour les compétitions de football présélectionnées.
 - API à la demande pour fiches équipes, fiches joueurs et détails de match.
-- M SPORT utilise Cloudflare Workers AI pour produire une analyse en français à partir des seules informations de la rencontre.
+- M SPORT utilise Cloudflare Workers AI (GLM-4.7-Flash) pour produire une analyse en français à partir des seules informations de la rencontre.
 - Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
 - Le quota applicatif est limité à 5 analyses par jour pour l'ensemble de l'application afin de protéger l'allocation gratuite Cloudflare Workers AI.
 - L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.

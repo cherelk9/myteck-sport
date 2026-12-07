@@ -17,7 +17,7 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs. Un sport peut avoir un calendrier sans flux live.
 - Aucune vidéo de match n'est diffusée sans autorisation explicite du détenteur des droits.
 
-## Stack
+## Fonctionnalités de données en ligne\n- Classements disponibles pour les compétitions présélectionnées (Premier League, La Liga, Ligue des champions, NBA).\n- API à la demande prévue pour meilleurs buteurs, fiches équipes, fiches joueurs et détails de match.\n- Les statistiques détaillées ne sont pas annoncées comme disponibles hors ligne tant qu’elles n’ont pas été enregistrées localement.\n\n## Stack
 - React + TypeScript + Vite.
 - Cloudflare Workers + Static Assets.
 - Cloudflare D1 et KV.

@@ -23,3 +23,10 @@ CREATE TABLE IF NOT EXISTS auth_login_attempts (
   attempted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_auth_login_attempts_lookup ON auth_login_attempts(email, ip_hash, attempted_at);
+
+CREATE TABLE IF NOT EXISTS auth_setup_tokens (
+  token_hash TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_auth_setup_expiry ON auth_setup_tokens(expires_at);

@@ -135,8 +135,6 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
           events.push({ id: key + ":goal:" + Date.now(), title: "⚽ BUT ! " + scorer, message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "goal", createdAt: Date.now(), read: false });
         }
       }
-    }
-
     } else if (baselineReady && !/finished|full time|ended|terminé/i.test(current.status)) {
       events.push({ id: key + ":new:" + Date.now(), title: "Nouvelle rencontre détectée", message: teams.home + " – " + teams.away + " a été ajoutée au flux sportif.", href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
     }

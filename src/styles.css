@@ -820,3 +820,9 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 .stats-ai-entry p{margin:0;color:#7d859a;font-size:10px;line-height:1.6}
 .stats-ai-entry button{flex:0 0 auto;border:0;border-radius:11px;padding:12px 15px;background:#5262df;color:#fff;font-size:10px;font-weight:850}
 @media(max-width:560px){.m-sport-chat-heading{flex-direction:column}.m-sport-chat-form button{padding:0 10px}.stats-ai-entry{align-items:flex-start;flex-direction:column}.stats-ai-entry button{width:100%}}
+
+/* Selected Myteck Sport emblem */
+.brand-logo{width:38px;height:38px;flex:0 0 38px;display:block;border-radius:10px;object-fit:contain;background:#fff}
+.sidebar-heading:before{display:none;content:none}
+.sidebar-heading{grid-template-columns:42px minmax(0,1fr)}
+.sidebar-logo{grid-row:1/3;width:42px;height:42px;display:block;border-radius:12px;object-fit:contain;background:#fff}

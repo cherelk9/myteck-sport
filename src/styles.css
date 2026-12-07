@@ -264,3 +264,16 @@ footer{padding-bottom:30px}
 @media(min-width:1024px){.sports-sidebar{transform:translateX(0);top:76px;width:250px;box-shadow:none;border-right:1px solid #292c49}.shell{margin-left:270px;max-width:calc(100vw - 270px)}.menu-toggle{display:none}.sidebar-scrim{display:none}}
 @media(max-width:760px){.top-nav{gap:2px;margin-right:0}.top-nav a{padding:8px 7px;font-size:9px}.top-nav button{padding:8px 9px;font-size:9px}.brand{font-size:11px;gap:7px}.brand-mark{width:32px;height:32px}.sports-sidebar{width:min(290px,84vw)}.sport-page{padding:19px 15px}.sport-page-title{align-items:flex-start;flex-wrap:wrap}.sport-page-title>span{width:52px;height:52px;font-size:25px}.coverage-badge{margin-left:0}.sport-filter-grid{grid-template-columns:1fr}.sport-live-preview{align-items:flex-start;flex-direction:column}.tv-toolbar{align-items:stretch;flex-direction:column}.tv-toolbar input{width:100%}.tv-grid{grid-template-columns:1fr}.tv-card p{min-height:0}}
 @media(prefers-reduced-motion:reduce){.sports-sidebar{transition:none}}
+
+
+/* Automatic M SPORT forecast card */
+.prediction-card{margin:13px 0 2px;padding:13px 14px;border:1px solid #e6e3ff;border-radius:15px;background:linear-gradient(135deg,#f8f7ff,#fff);box-shadow:0 5px 18px #6258dc0b}
+.prediction-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#6258dc;font-size:9px;font-weight:850;letter-spacing:.07em}
+.prediction-heading b{color:#88849e;font-size:8px;font-weight:700;letter-spacing:0}
+.prediction-probabilities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 9px}
+.prediction-probabilities>span{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:10px;background:#fff;border:1px solid #eeecfa}
+.prediction-probabilities b{color:#292747;font-size:18px;letter-spacing:-.04em}
+.prediction-probabilities small{color:#89869b;font-size:8px;font-weight:750}
+.prediction-card>p{margin:6px 0 4px;color:#5148bb;font-size:11px;font-weight:850}
+.prediction-card>small{display:block;color:#858196;font-size:9px;line-height:1.55}
+@media(max-width:480px){.prediction-heading{align-items:flex-start;flex-direction:column;gap:4px}.prediction-probabilities b{font-size:16px}}

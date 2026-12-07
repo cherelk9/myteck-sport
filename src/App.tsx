@@ -137,7 +137,7 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
       }
     }
 
-    } else if (Object.keys(previous).length > 0 && !/finished|full time|ended|terminé/i.test(current.status)) {
+    } else if (baselineReady && !/finished|full time|ended|terminé/i.test(current.status)) {
       events.push({ id: key + ":new:" + Date.now(), title: "Nouvelle rencontre détectée", message: teams.home + " – " + teams.away + " a été ajoutée au flux sportif.", href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
     }
     next[key] = current;
@@ -146,7 +146,7 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
     notifications = [...events, ...notifications].slice(0, 60);
     try { localStorage.setItem(notificationKey, JSON.stringify(notifications)); } catch { /* storage may be full */ }
   }
-  try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+  try { localStorage.setItem(storageKey, JSON.stringify(next)); localStorage.setItem(storageKey + ":ready:" + sport, "1"); } catch { /* storage may be unavailable */ }
   return events;
 }
 function dateKey(offset = 0, timestamp = Date.now()) {

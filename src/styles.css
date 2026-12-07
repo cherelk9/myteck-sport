@@ -528,3 +528,14 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .setup-access-foot span{color:#26935b;font-size:10px}
 .setup-pending-card .login-form-area{justify-content:center}
 @media(max-width:520px){.setup-access-panel{padding:16px;border-radius:16px}.setup-account-details b{font-size:10px}.setup-access-heading h3{font-size:16px}}
+
+
+.entity-detail-panel{margin:22px 0;padding:20px;border:1px solid rgba(23,107,82,.2);border-radius:18px;background:linear-gradient(145deg,#fff,#f4faf7);box-shadow:0 12px 30px rgba(18,55,42,.06)}
+.entity-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}
+.entity-detail-heading h3{margin:5px 0;font-size:1.2rem}
+.entity-detail-heading small{color:#64748b}
+.entity-detail-heading button{border:0;border-radius:10px;padding:9px 12px;background:#e8f1ed;color:#176b52;font-weight:700}
+.entity-detail-link{border:0;background:transparent;color:#176b52;font:inherit;font-weight:700;text-align:left;cursor:pointer}
+.entity-detail-link:disabled{color:inherit;opacity:.75;cursor:default}
+.entity-detail-error{color:#a33b3b}
+.entity-detail-data{max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:14px;border-radius:12px;background:#f2f5f4;color:#24332d;font-size:.78rem;line-height:1.5}

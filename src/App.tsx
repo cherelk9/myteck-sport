@@ -463,14 +463,14 @@ export default function App() {
       return;
     }
     try {
+      const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyPayload = await keyResponse.json() as { publicKey?: string; error?: string };
+      if (!keyResponse.ok || !keyPayload.publicKey) throw new Error(keyPayload.error || "Configuration push serveur en attente.");
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setPushState(permission === "denied" ? "Autorisation refusée" : "À autoriser");
         return;
       }
-      const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
-      const keyPayload = await keyResponse.json() as { publicKey?: string; error?: string };
-      if (!keyResponse.ok || !keyPayload.publicKey) throw new Error(keyPayload.error || "Clé push indisponible.");
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
         userVisibleOnly: true,

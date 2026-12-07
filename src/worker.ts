@@ -557,7 +557,7 @@ export default {
 
     if (url.pathname === "/api/stats/history" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const days = Math.min(14, Math.max(7, Number(url.searchParams.get("days") || 7)));
+      const days = Math.min(90, Math.max(7, Number(url.searchParams.get("days") || 7)));
       if (!SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
       const end = new Date();
       const start = new Date(end.getTime() - (days - 1) * 86400000);
@@ -574,7 +574,7 @@ export default {
           if (matches.length) provider = "ESPN · flux public";
         }
         if (!matches.length) {
-          const dates = Array.from({ length: days }, (_, index) => new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10));
+          const fallbackDays = Math.min(days, 14);\n          const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);\n          const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
           const daily = await Promise.all(dates.map(async (date) => {
             try {
               const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });

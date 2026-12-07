@@ -1,33 +1,191 @@
+import { buildPushPayload, type PushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
+
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
   AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const SPORTS: Record<string, string> = {
-  football: "Soccer",
-  basketball: "Basketball",
-  cricket: "Cricket",
-  tennis: "Tennis",
-  rugby: "Rugby",
-  volleyball: "Volleyball",
-  handball: "Handball",
-  baseball: "Baseball",
-  motorsport: "Motorsport"
+  football: "Soccer", basketball: "Basketball", cricket: "Cricket", tennis: "Tennis",
+  rugby: "Rugby", volleyball: "Volleyball", handball: "Handball", baseball: "Baseball",
+  motorsport: "Motorsport", boxing: "Fighting", mma: "Fighting", cycling: "Cycling",
+  athletics: "Athletics", swimming: "Swimming", golf: "Golf", hockey: "Ice Hockey",
+  "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
-// TheSportsDB free Schedule Day endpoint allows only 3 calls per day.
-// Restrict it to three priority sports and cache each daily result for 24h.
-const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);
+// TheSportsDB's free V1 tier allows 30 requests/minute; Schedule Day returns at most
+// three events per request. We therefore sync all mapped sports once daily, not every minute.
+const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
 };
 
+type SportEvent = Record<string, unknown>;
+type PushBody = { title: string; body: string; url: string; tag: string; icon: string };
+
+function eventText(event: SportEvent, keys: string[], fallback = ""): string {
+  for (const key of keys) {
+    const value = event[key];
+    if (typeof value === "string" || typeof value === "number") return String(value);
+  }
+  return fallback;
+}
+function eventSnapshot(event: SportEvent) {
+  const home = eventText(event, ["strHomeTeam", "home_team", "homeTeam", "team1"], "Équipe à confirmer");
+  const away = eventText(event, ["strAwayTeam", "away_team", "awayTeam", "team2"], "Équipe à confirmer");
+  const homeRaw = eventText(event, ["intHomeScore", "home_score", "homeScore", "score_home"]);
+  const awayRaw = eventText(event, ["intAwayScore", "away_score", "awayScore", "score_away"]);
+  const status = eventText(event, ["strStatus", "status", "state", "status_short"], "Programmé");
+  const id = eventText(event, ["idEvent", "id", "eventId", "fixture_id"], [home, away, eventText(event, ["dateEvent", "date"], "")].join(":"));
+  return { id, home, away, homeScore: homeRaw, awayScore: awayRaw, status, score: homeRaw !== "" || awayRaw !== "" ? (homeRaw || "0") + "–" + (awayRaw || "0") : "" };
+}
+function isLiveStatus(status: string) {
+  return /live|in progress|1st half|2nd half|first half|second half|quarter|period|en cours|mi-temps|playing/i.test(status);
+}
+function isFinishedStatus(status: string) {
+  return /finished|complete|full.?time|after.?extra|final|terminé|match.?ended|ended/i.test(status);
+}
+async function sendSportsPush(env: Env, body: PushBody) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return;
+  const rows = await env.DB.prepare("SELECT id, endpoint, subscription_json FROM sports_push_subscriptions").all<{id:string;endpoint:string;subscription_json:string}>();
+  const vapid: VapidKeys = { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
+  const data = JSON.stringify(body);
+  await Promise.all((rows.results ?? []).map(async (row) => {
+    try {
+      const subscription = JSON.parse(row.subscription_json) as PushSubscription;
+      const payload = await buildPushPayload({ data, options: { ttl: 3600, urgency: "high" } }, subscription, vapid);
+      const response = await fetch(row.endpoint, payload);
+      if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare("DELETE FROM sports_push_subscriptions WHERE id=?").bind(row.id).run();
+      }
+    } catch { /* A stale device must not block notifications to other devices. */ }
+  }));
+}
+async function publishSportsNotification(env: Env, input: {
+  key: string; type: string; title: string; body: string; href: string; sport?: string;
+}) {
+  const id = crypto.randomUUID();
+  const result = await env.DB.prepare(
+    "INSERT OR IGNORE INTO sports_notifications (id,event_key,notification_type,title,body,href,sport) VALUES (?,?,?,?,?,?,?)"
+  ).bind(id, input.key, input.type, input.title, input.body, input.href, input.sport ?? null).run();
+  if ((result.meta?.changes ?? 0) > 0) {
+    await sendSportsPush(env, { title: input.title, body: input.body, url: input.href, tag: input.key, icon: "/icons/icon-192.svg" });
+  }
+}
+async function observeSportEvent(env: Env, sport: string, event: SportEvent, source: string, date: string) {
+  const current = eventSnapshot(event);
+  if (!current.id || !current.home || !current.away) return;
+  const key = "sports:event:" + sport + ":" + current.id;
+  const raw = await env.CACHE.get(key);
+  const previous = raw ? JSON.parse(raw) as ReturnType<typeof eventSnapshot> : null;
+  const href = "/?sport=" + encodeURIComponent(sport) + "#scores";
+  const eventDate = eventText(event, ["dateEvent", "date", "start_time"], date).slice(0, 10);
+  if (!previous && eventDate >= date && !isFinishedStatus(current.status)) {
+    await publishSportsNotification(env, {
+      key: "fixture:new:" + sport + ":" + current.id, type: "new_match",
+      title: "Nouveau rendez-vous sportif",
+      body: current.home + " – " + current.away + " · " + sport.toUpperCase(),
+      href, sport
+    });
+  }
+  if (previous && !isLiveStatus(previous.status) && isLiveStatus(current.status)) {
+    await publishSportsNotification(env, {
+      key: "fixture:start:" + sport + ":" + current.id, type: "match_start",
+      title: "🔴 Le match commence",
+      body: current.home + " – " + current.away + " vient de commencer.",
+      href, sport
+    });
+  }
+  if (previous && current.score && previous.score && current.score !== previous.score) {
+    const homeNow = Number(current.homeScore), homeBefore = Number(previous.homeScore);
+    const awayNow = Number(current.awayScore), awayBefore = Number(previous.awayScore);
+    const scorer = Number.isFinite(homeNow) && homeNow > homeBefore ? current.home
+      : Number.isFinite(awayNow) && awayNow > awayBefore ? current.away : "Une équipe";
+    await publishSportsNotification(env, {
+      key: "fixture:score:" + sport + ":" + current.id + ":" + current.score,
+      type: "goal", title: "⚽ BUT ! " + scorer + " marque",
+      body: current.home + " " + current.score + " " + current.away,
+      href, sport
+    });
+  }
+  if (previous && !isFinishedStatus(previous.status) && isFinishedStatus(current.status)) {
+    await publishSportsNotification(env, {
+      key: "fixture:end:" + sport + ":" + current.id, type: "match_end",
+      title: "Fin du match",
+      body: current.home + " " + (current.score || "–") + " " + current.away,
+      href, sport
+    });
+  }
+  await env.CACHE.put(key, JSON.stringify(current), { expirationTtl: 4 * 86400 });
+}
+async function syncSports(env: Env) {
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10);
+  const dailyKey = "sports:daily-schedule:" + date;
+  if (!await env.CACHE.get(dailyKey)) {
+    await Promise.all([...DAILY_SCHEDULE_SPORTS].map(async (sport) => {
+      try {
+        const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+        const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        if (!response.ok) return;
+        const payload = await response.json() as { events?: SportEvent[] | null };
+        for (const event of (payload.events ?? []).slice(0, 3)) await observeSportEvent(env, sport, event, "TheSportsDB", date);
+      } catch { /* Continue syncing other sports if one provider request fails. */ }
+    }));
+    await env.CACHE.put(dailyKey, "1", { expirationTtl: 86400 });
+  }
+  await Promise.all([...LIVE_SPORTS].map(async (sport) => {
+    try {
+      const endpoint = "https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport";
+      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      const payload = await response.json() as { matches?: SportEvent[] };
+      for (const event of (payload.matches ?? []).slice(0, 50)) await observeSportEvent(env, sport, event, "SportScore", date);
+    } catch { /* Keep the scheduled task resilient to provider outages. */ }
+  }));
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/notifications" && request.method === "GET") {
+      const rows = await env.DB.prepare("SELECT id,notification_type AS type,title,body,href,sport,created_at,read_at FROM sports_notifications ORDER BY created_at DESC LIMIT 60").all();
+      return Response.json({ notifications: rows.results ?? [] }, { headers: JSON_HEADERS });
+    }
+    if (url.pathname === "/api/notifications" && request.method === "PATCH") {
+      const body = await request.json() as { id?: string; all?: boolean };
+      if (body.all) await env.DB.prepare("UPDATE sports_notifications SET read_at=CURRENT_TIMESTAMP WHERE read_at IS NULL").run();
+      else if (body.id) await env.DB.prepare("UPDATE sports_notifications SET read_at=CURRENT_TIMESTAMP WHERE id=?").bind(body.id).run();
+      else return Response.json({ error: "Notification manquante." }, { status: 400, headers: JSON_HEADERS });
+      return Response.json({ updated: true }, { headers: JSON_HEADERS });
+    }
+    if (url.pathname === "/api/push/public-key" && request.method === "GET") {
+      const enabled = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
+      return Response.json({ enabled, publicKey: enabled ? env.VAPID_PUBLIC_KEY : "" }, { headers: JSON_HEADERS });
+    }
+    if (url.pathname === "/api/push/subscribe" && request.method === "POST") {
+      const body = await request.json() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+      if (!body.endpoint?.startsWith("https://") || !body.keys?.p256dh || !body.keys?.auth) {
+        return Response.json({ error: "Abonnement Push invalide." }, { status: 400, headers: JSON_HEADERS });
+      }
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO sports_push_subscriptions (id,endpoint,subscription_json) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription_json=excluded.subscription_json,updated_at=CURRENT_TIMESTAMP")
+        .bind(id, body.endpoint, JSON.stringify(body)).run();
+      return Response.json({ subscribed: true }, { headers: JSON_HEADERS });
+    }
+    if (url.pathname === "/api/push/subscribe" && request.method === "DELETE") {
+      const body = await request.json() as { endpoint?: string };
+      if (!body.endpoint) return Response.json({ error: "Abonnement manquant." }, { status: 400, headers: JSON_HEADERS });
+      await env.DB.prepare("DELETE FROM sports_push_subscriptions WHERE endpoint=?").bind(body.endpoint).run();
+      return Response.json({ unsubscribed: true }, { headers: JSON_HEADERS });
+    }
 
     if (url.pathname === "/api/health") {
       try {
@@ -248,5 +406,8 @@ export default {
     }
 
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(syncSports(env));
   }
 };

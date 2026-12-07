@@ -726,9 +726,11 @@ async function syncNewsEvents(env: Env) {
 
 type PersistableFixture = Record<string, unknown>;
 
-async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: PersistableFixture[]) {
+async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: unknown[]) {
   const statements: D1PreparedStatement[] = [];
-  for (const fixture of fixtures) {
+  for (const item of fixtures) {
+    if (!item || typeof item !== "object") continue;
+    const fixture = item as PersistableFixture;
     const fixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
     const teams = feedTeams(fixture);
     if (!fixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;

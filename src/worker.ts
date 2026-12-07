@@ -307,6 +307,8 @@ export default {
       const scheduleCacheKey = "thesportsdb:day:" + sport + ":" + date;
       let liveMatches: unknown[] = [];
       let dayEvents: unknown[] = [];
+      let liveDataFresh = false;
+      let scheduleDataFresh = false;
       let liveSource = "aucun flux live configuré";
       let scheduleSource = "TheSportsDB · jusqu’à 3 événements gratuits par requête";
 
@@ -324,6 +326,7 @@ export default {
             const payload = await upstream.json() as { matches?: unknown[] };
             liveMatches = Array.isArray(payload.matches) ? payload.matches : [];
             liveSource = "SportScore";
+            liveDataFresh = true;
             await env.CACHE.put(liveCacheKey, JSON.stringify({ matches: liveMatches }), { expirationTtl: 60 }).catch(() => undefined);
           }
         } catch {
@@ -342,6 +345,7 @@ export default {
             liveMatches = await fetchEspnMatches(sport, date);
             if (liveMatches.length) {
               liveSource = "ESPN · source secondaire";
+              liveDataFresh = true;
               await env.CACHE.put(espnCacheKey, JSON.stringify(liveMatches), { expirationTtl: 120 }).catch(() => undefined);
             }
           }
@@ -364,11 +368,19 @@ export default {
             const payload = await upstream.json() as { events?: unknown[] | null };
             dayEvents = Array.isArray(payload.events) ? payload.events : [];
             scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
+            scheduleDataFresh = true;
             await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 3600 }).catch(() => undefined);
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";
         }
+      }
+
+      if (liveDataFresh && liveMatches.length) {
+        await persistProviderFixtures(env, sport, liveSource.includes("ESPN") ? "ESPN" : "SportScore", liveMatches).catch((error) => console.error("Live fixture persistence failed", error));
+      }
+      if (scheduleDataFresh && dayEvents.length) {
+        await persistProviderFixtures(env, sport, "TheSportsDB", dayEvents).catch((error) => console.error("Schedule fixture persistence failed", error));
       }
 
       if (!liveMatches.length && !dayEvents.length) {
@@ -714,9 +726,11 @@ async function syncNewsEvents(env: Env) {
 
 type PersistableFixture = Record<string, unknown>;
 
-async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: PersistableFixture[]) {
+async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: unknown[]) {
   const statements: D1PreparedStatement[] = [];
-  for (const fixture of fixtures) {
+  for (const item of fixtures) {
+    if (!item || typeof item !== "object") continue;
+    const fixture = item as PersistableFixture;
     const fixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
     const teams = feedTeams(fixture);
     if (!fixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;

@@ -751,3 +751,51 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
     };
   });
 }
+
+let schedulerBootstrapPromise: Promise<void> | null = null;
+async function ensureSportsScheduler(env: Env): Promise<void> {
+  if (!schedulerBootstrapPromise) {
+    schedulerBootstrapPromise = (async () => {
+      const bootKey = "sports-scheduler:bootstrapped";
+      if (await env.CACHE.get(bootKey)) return;
+      await env.SPORTS_SCHEDULER.getByName("myteck-sport-global").start();
+      await env.CACHE.put(bootKey, "1", { expirationTtl: 7 * 86400 });
+    })();
+  }
+  try {
+    await schedulerBootstrapPromise;
+  } catch (error) {
+    schedulerBootstrapPromise = null;
+    throw error;
+  }
+}
+
+export class SportsScheduler extends DurableObject<Env> {
+  async start(): Promise<number> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current !== null) return current;
+    const next = Math.floor(Date.now() / 60000 + 1) * 60000;
+    await this.ctx.storage.setAlarm(next);
+    return next;
+  }
+
+  async status(): Promise<number | null> {
+    return this.ctx.storage.getAlarm();
+  }
+
+  async alarm(): Promise<void> {
+    const now = new Date();
+    try {
+      const minute = now.getUTCMinutes();
+      if (minute % 5 === 0) await syncLiveEvents(this.env);
+      else if (minute === 1) await syncScheduledFixtures(this.env);
+      else if (minute === 16) await syncNewsEvents(this.env);
+      else if (now.getUTCHours() === 5 && minute === 6) await generateDailyAnalyses(this.env);
+    } catch (error) {
+      console.error("Myteck Sport scheduler alarm failed", error);
+    } finally {
+      const next = Math.floor(Date.now() / 60000 + 1) * 60000;
+      await this.ctx.storage.setAlarm(next);
+    }
+  }
+}

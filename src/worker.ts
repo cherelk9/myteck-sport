@@ -26,6 +26,7 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string }> = {
   hockey: { sport: "hockey", league: "nhl" },
   motorsport: { sport: "racing", league: "f1" }
 };
+const DAILY_ANALYSIS_SPORTS = new Set([...LIVE_SPORTS, "baseball", "hockey", "motorsport"]);
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
@@ -461,14 +462,22 @@ async function syncLiveEvents(env: Env) {
 
 async function generateDailyAnalyses(env: Env) {
   const analysisDate = new Date().toISOString().slice(0, 10);
-  for (const sport of LIVE_SPORTS) {
+  for (const sport of DAILY_ANALYSIS_SPORTS) {
     try {
       const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
       if (existing) continue;
-      const feed = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
-      if (!feed.ok) continue;
-      const payload = await feed.json() as { matches?: FeedMatch[] };
-      const upcoming = (Array.isArray(payload.matches) ? payload.matches : []).filter((match) => {
+      let sourceMatches: FeedMatch[] = [];
+      if (LIVE_SPORTS.has(sport)) {
+        const feed = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+        if (feed.ok) {
+          const payload = await feed.json() as { matches?: FeedMatch[] };
+          sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
+        }
+      }
+      if (!sourceMatches.length && ESPN_FEEDS[sport]) {
+        sourceMatches = await fetchEspnMatches(sport, analysisDate);
+      }
+      const upcoming = sourceMatches.filter((match) => {
         const status = feedStatus(match);
         if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
         const score = feedScore(match);

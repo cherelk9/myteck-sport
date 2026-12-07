@@ -24,7 +24,7 @@ const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
-  football: { sport: "soccer", league: ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions"] },
+  football: { sport: "soccer", league: ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores", "fifa.cwc", "uefa.euro", "concacaf.gold", "afc.asian.cup"] },
   basketball: { sport: "basketball", league: "nba" },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
@@ -536,20 +536,24 @@ export default {
         }
       }
 
-      if (!liveMatches.length && ESPN_FEEDS[sport]) {
+      if (ESPN_FEEDS[sport]) {
         try {
           const espnCacheKey = "espn:matches:" + sport + ":" + date;
           const cached = await env.CACHE.get(espnCacheKey);
+          let espnMatches: unknown[] = [];
           if (cached) {
-            liveMatches = JSON.parse(cached) as unknown[];
-            liveSource = "ESPN · cache";
+            espnMatches = JSON.parse(cached) as unknown[];
           } else {
-            liveMatches = await fetchEspnMatches(sport, date);
-            if (liveMatches.length) {
-              liveSource = "ESPN · source secondaire";
+            espnMatches = await fetchEspnMatches(sport, date);
+            if (espnMatches.length) {
               liveDataFresh = true;
-              await env.CACHE.put(espnCacheKey, JSON.stringify(liveMatches), { expirationTtl: 120 }).catch(() => undefined);
+              await env.CACHE.put(espnCacheKey, JSON.stringify(espnMatches), { expirationTtl: 120 }).catch(() => undefined);
             }
+          }
+          if (espnMatches.length) {
+            const hasSportScore = liveMatches.length > 0;
+            liveMatches = [...liveMatches, ...espnMatches];
+            liveSource = hasSportScore ? "SportScore + ESPN" : "ESPN · source secondaire";
           }
         } catch {
           liveSource = liveSource + " · ESPN indisponible";

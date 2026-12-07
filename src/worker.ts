@@ -22,8 +22,8 @@ const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
 // Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
-const ESPN_FEEDS: Record<string, { sport: string; league: string }> = {
-  football: { sport: "soccer", league: "eng.1" },
+const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
+  football: { sport: "soccer", league: ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions"] },
   basketball: { sport: "basketball", league: "nba" },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
@@ -48,12 +48,23 @@ export default {
 
     if (url.pathname === "/api/health") {
       try {
-        const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>();
+        const [sports, fixtures, competitions, teams] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>(),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM fixtures WHERE starts_at >= ?").bind(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()).first<{ count: number }>(),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM competitions").first<{ count: number }>(),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM teams").first<{ count: number }>()
+        ]);
         return Response.json({
           status: "ok",
           app: "MYTECK SPORT",
-          services: { database: "connected", cache: Boolean(env.CACHE) },
-          sportsCatalog: count?.count ?? 0,
+          services: {
+            database: "connected",
+            cache: Boolean(env.CACHE),
+            workersAI: Boolean(env.AI),
+            pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT)
+          },
+          sportsCatalog: sports?.count ?? 0,
+          data: { fixtures: fixtures?.count ?? 0, competitions: competitions?.count ?? 0, teams: teams?.count ?? 0 },
           offline: "IndexedDB with per-record 48h retention"
         }, { headers: JSON_HEADERS });
       } catch {
@@ -360,6 +371,22 @@ export default {
         }
       }
 
+      if (!liveMatches.length && !dayEvents.length) {
+        const tomorrow = new Date(parsedDate.getTime() + 86400000).toISOString().slice(0, 10);
+        const stored = await env.DB.prepare(
+          "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
+        ).bind(sport, date + "T00:00:00", tomorrow + "T00:00:00").all<FeedMatch>();
+        liveMatches = (stored.results ?? []).map((row) => ({
+          ...row,
+          id: row.provider_fixture_id ?? row.id,
+          start_time: row.starts_at,
+          status: row.status,
+          home_score: row.home_score,
+          away_score: row.away_score
+        }));
+        if (liveMatches.length) liveSource = "Cloudflare D1 · instantané sauvegardé";
+      }
+
       const provider = [
         LIVE_SPORTS.has(sport) ? "SportScore" : null,
         liveSource.includes("ESPN") ? "ESPN (flux public non officiel)" : null,
@@ -452,19 +479,23 @@ async function syncLiveEvents(env: Env) {
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
     try {
       let matches: FeedMatch[] = [];
+      let matchProvider = "ESPN";
       if (LIVE_SPORTS.has(sport)) {
         try {
           const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
           if (response.ok) {
             const payload = await response.json() as { matches?: FeedMatch[] };
             matches = Array.isArray(payload.matches) ? payload.matches : [];
+            if (matches.length) matchProvider = "SportScore";
           }
         } catch { /* try the ESPN fallback below */ }
       }
       if (!matches.length && ESPN_FEEDS[sport]) {
         matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10));
+        if (matches.length) matchProvider = "ESPN";
       }
       if (!matches.length) continue;
+      await persistProviderFixtures(env, sport, matchProvider, matches);
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
@@ -681,16 +712,75 @@ async function syncNewsEvents(env: Env) {
   }
 }
 
+type PersistableFixture = Record<string, unknown>;
+
+async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: PersistableFixture[]) {
+  const statements: D1PreparedStatement[] = [];
+  for (const fixture of fixtures) {
+    const fixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
+    const teams = feedTeams(fixture);
+    if (!fixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+
+    const competitionName = feedText(fixture.competition ?? fixture.strLeague ?? fixture.league, "Compétition non précisée").slice(0, 160);
+    const competitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
+    const competitionId = sport + ":" + provider + ":competition:" + competitionProviderId;
+    const homeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
+    const awayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
+    const homeId = sport + ":" + provider + ":team:" + homeProviderId;
+    const awayId = sport + ":" + provider + ":team:" + awayProviderId;
+    const dateValue = feedText(fixture.start_time ?? fixture.dateEvent ?? fixture.date ?? fixture.date_utc, "");
+    const timeValue = feedText(fixture.strTime ?? fixture.time, "");
+    const startsAt = dateValue.includes("T")
+      ? dateValue
+      : dateValue
+        ? dateValue.slice(0, 10) + "T" + (/^\d{2}:\d{2}/.test(timeValue) ? timeValue : "00:00:00") + "Z"
+        : new Date().toISOString();
+    const rawStatus = feedStatus(fixture);
+    const status = feedIsLive(rawStatus) ? "live" : /finished|full time|ended|match terminé|terminé|final|ft/i.test(rawStatus) ? "finished" : "scheduled";
+    const scoreNumber = (value: unknown) => {
+      const parsed = Number(value);
+      return value === null || value === undefined || value === "" || !Number.isFinite(parsed) ? null : parsed;
+    };
+    const homeScore = scoreNumber(fixture.home_score ?? fixture.intHomeScore ?? fixture.score_home);
+    const awayScore = scoreNumber(fixture.away_score ?? fixture.intAwayScore ?? fixture.score_away);
+    const homeLogo = feedText(fixture.home_team_logo ?? fixture.strHomeTeamBadge ?? fixture.homeLogo, "");
+    const awayLogo = feedText(fixture.away_team_logo ?? fixture.strAwayTeamBadge ?? fixture.awayLogo, "");
+    const country = feedText(fixture.country ?? fixture.strCountry, "");
+    statements.push(
+      env.DB.prepare("INSERT INTO competitions (id, sport_id, name, country, provider, provider_competition_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_competition_id) DO UPDATE SET name = excluded.name, country = excluded.country")
+        .bind(competitionId, sport, competitionName, country || null, provider, competitionProviderId),
+      env.DB.prepare("INSERT INTO teams (id, sport_id, name, short_name, logo_url, provider, provider_team_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_team_id) DO UPDATE SET name = excluded.name, logo_url = COALESCE(excluded.logo_url, teams.logo_url)")
+        .bind(homeId, sport, teams.home.slice(0, 120), feedText(fixture.home_team_short, "").slice(0, 30) || null, homeLogo || null, provider, homeProviderId),
+      env.DB.prepare("INSERT INTO teams (id, sport_id, name, short_name, logo_url, provider, provider_team_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_team_id) DO UPDATE SET name = excluded.name, logo_url = COALESCE(excluded.logo_url, teams.logo_url)")
+        .bind(awayId, sport, teams.away.slice(0, 120), feedText(fixture.away_team_short, "").slice(0, 30) || null, awayLogo || null, provider, awayProviderId),
+      env.DB.prepare("INSERT INTO fixtures (id, competition_id, sport_id, home_team_id, away_team_id, starts_at, status, home_score, away_score, provider, provider_fixture_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(provider, provider_fixture_id) DO UPDATE SET competition_id = excluded.competition_id, home_team_id = excluded.home_team_id, away_team_id = excluded.away_team_id, starts_at = excluded.starts_at, status = excluded.status, home_score = excluded.home_score, away_score = excluded.away_score, updated_at = CURRENT_TIMESTAMP")
+        .bind(sport + ":" + provider + ":fixture:" + fixtureId, competitionId, sport, homeId, awayId, startsAt, status, homeScore, awayScore, provider, fixtureId)
+    );
+  }
+  for (let index = 0; index < statements.length; index += 80) {
+    await env.DB.batch(statements.slice(index, index + 80));
+  }
+}
+
 async function syncScheduledFixtures(env: Env) {
   const date = new Date().toISOString().slice(0, 10);
   for (const sport of DAILY_SCHEDULE_SPORTS) {
+    let provider = "TheSportsDB";
     try {
+      let events: FeedMatch[] = [];
       const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
       const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
-      if (!response.ok) continue;
-      const payload = await response.json() as { events?: FeedMatch[] | null };
-      const events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
+      if (response.ok) {
+        const payload = await response.json() as { events?: FeedMatch[] | null };
+        events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+      }
+      if (!events.length && ESPN_FEEDS[sport]) {
+        events = await fetchEspnMatches(sport, date);
+        if (events.length) provider = "ESPN";
+      }
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 3600 });
+      if (events.length) await persistProviderFixtures(env, sport, provider, events);
+
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
       const next: Record<string, boolean> = {};
@@ -699,7 +789,7 @@ async function syncScheduledFixtures(env: Env) {
         const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);
         if (!id || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
         const status = feedStatus(event);
-        const eventDate = feedText(event.dateEvent ?? event.date, date).slice(0, 10);
+        const eventDate = feedText(event.dateEvent ?? event.date ?? event.start_time, date).slice(0, 10);
         if (previous[id] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
           await storeSportNotification(
             env, sport, "schedule:" + sport + ":" + id, "fixture",
@@ -711,8 +801,12 @@ async function syncScheduledFixtures(env: Env) {
         next[id] = true;
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
+      await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
+        .bind(provider).run();
     } catch (error) {
       console.error("Scheduled fixture sync failed", sport, error);
+      await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message")
+        .bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
     }
   }
 }
@@ -721,34 +815,51 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];
   const compactDate = date.replace(/-/g, "");
-  const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + mapping.league + "/scoreboard?dates=" + compactDate;
-  const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error("ESPN HTTP " + response.status);
-  const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
-  const leagueName = payload.leagues?.[0]?.name ?? mapping.league.toUpperCase();
-  return (payload.events ?? []).map((event) => {
-    const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
-    const competition = competitions[0] ?? {};
-    const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];
-    const home = competitors.find((item) => item.homeAway === "home") ?? {};
-    const away = competitors.find((item) => item.homeAway === "away") ?? {};
-    const homeTeam = home.team && typeof home.team === "object" ? home.team as Record<string, unknown> : {};
-    const awayTeam = away.team && typeof away.team === "object" ? away.team as Record<string, unknown> : {};
-    const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
-    const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
-    return {
-      id: event.id,
-      home_team: feedText(homeTeam.displayName ?? homeTeam.name, "Équipe à confirmer"),
-      away_team: feedText(awayTeam.displayName ?? awayTeam.name, "Équipe à confirmer"),
-      home_score: statusType.state === "pre" ? null : home.score ?? null,
-      away_score: statusType.state === "pre" ? null : away.score ?? null,
-      home_team_logo: feedText(homeTeam.logo, ""),
-      away_team_logo: feedText(awayTeam.logo, ""),
-      competition: leagueName,
-      status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
-      start_time: feedText(event.date, ""),
-      provider: "ESPN"
-    };
+  const leagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
+  const results = await Promise.all(leagues.map(async (league) => {
+    try {
+      const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + league + "/scoreboard?dates=" + compactDate;
+      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      if (!response.ok) return [];
+      const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
+      const leagueName = payload.leagues?.[0]?.name ?? league.toUpperCase();
+      return (payload.events ?? []).map((event) => {
+        const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
+        const competition = competitions[0] ?? {};
+        const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];
+        const home = competitors.find((item) => item.homeAway === "home") ?? {};
+        const away = competitors.find((item) => item.homeAway === "away") ?? {};
+        const homeTeam = home.team && typeof home.team === "object" ? home.team as Record<string, unknown> : {};
+        const awayTeam = away.team && typeof away.team === "object" ? away.team as Record<string, unknown> : {};
+        const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
+        const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
+        return {
+          id: event.id,
+          home_team: feedText(homeTeam.displayName ?? homeTeam.name, "Équipe à confirmer"),
+          away_team: feedText(awayTeam.displayName ?? awayTeam.name, "Équipe à confirmer"),
+          home_team_id: feedText(homeTeam.id, ""),
+          away_team_id: feedText(awayTeam.id, ""),
+          home_score: statusType.state === "pre" ? null : home.score ?? null,
+          away_score: statusType.state === "pre" ? null : away.score ?? null,
+          home_team_logo: feedText(homeTeam.logo, ""),
+          away_team_logo: feedText(awayTeam.logo, ""),
+          competition: leagueName,
+          competition_id: league,
+          status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
+          start_time: feedText(event.date, ""),
+          provider: "ESPN"
+        };
+      });
+    } catch {
+      return [];
+    }
+  }));
+  const seen = new Set<string>();
+  return results.flat().filter((event) => {
+    const id = feedText(event.id, "");
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
   });
 }
 

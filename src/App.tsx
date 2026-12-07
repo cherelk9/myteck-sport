@@ -126,7 +126,14 @@ export default function App() {
         if (!response.ok) throw new Error("Source indisponible");
         const payload = await response.json() as MatchResponse;
         await saveDaySnapshot(key, day, payload);
-        setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+        const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
+        if (hasFreshRecords) {
+          setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+        } else {
+          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+          if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+          else setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+        }
       } catch {
         const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
         if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
@@ -301,6 +308,7 @@ export default function App() {
         <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
         <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>
         <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
+        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Rugby"].includes(active) && <div className="empty-state">Le catalogue {active} est prêt, mais aucune source gratuite de calendrier ou de scores n'est encore connectée pour cette discipline.</div>}
         {message && <div className="empty-state">{message}</div>}
         {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
         <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {
@@ -370,7 +378,7 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Analyse des formes, statistiques et confrontations pour expliquer ses estimations. Les prédictions ne sont jamais des garanties.</p></div><span className="coming">EN PRÉPARATION</span></section>
+      <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

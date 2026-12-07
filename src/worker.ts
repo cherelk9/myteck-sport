@@ -3,7 +3,10 @@ interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
-  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };\n  VAPID_PUBLIC_KEY?: string;\n  VAPID_PRIVATE_KEY?: string;\n  VAPID_SUBJECT?: string;
+  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const SPORTS: Record<string, string> = {

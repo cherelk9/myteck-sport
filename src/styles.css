@@ -58,3 +58,10 @@ button:focus-visible,a:focus-visible{outline:3px solid #8178ed;outline-offset:3p
 .analysis-disclaimer{padding:15px 17px;border-radius:15px;background:#f0efff;color:#6258a8;font-size:11px;line-height:1.65}
 .analysis-disclaimer p{margin:6px 0 0}
 @media(max-width:680px){.toolbar-actions{width:100%}.toolbar-actions input{flex:1;min-width:140px}.form-analysis{grid-template-columns:1fr}.data-toolbar{align-items:flex-start;flex-direction:column;gap:12px}}
+
+.ai-assistant{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}
+.ai-assistant>span{font-size:10px;color:#9295a7}
+.ai-analysis-button{border:0;border-radius:14px;padding:13px 17px;background:linear-gradient(135deg,#7b70ed,#5046c5);color:#fff;font:750 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;box-shadow:0 6px 18px #6258dc30}
+.ai-analysis-button:disabled{opacity:.48;cursor:not-allowed}
+.ai-error{width:100%;margin:0;color:#a84c55;font-size:11px}
+.ai-answer{width:100%;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0;padding:18px;border:1px solid #e7e5ff;border-radius:16px;background:#fff;color:#42445a;font:12px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}

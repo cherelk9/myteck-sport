@@ -502,7 +502,17 @@ async function syncLiveEvents(env: Env) {
 
 async function generateDailyAnalyses(env: Env) {
   const analysisDate = new Date().toISOString().slice(0, 10);
+  const upcomingFrom = (matches: FeedMatch[]) => matches.filter((match) => {
+    const status = feedStatus(match);
+    if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
+    const score = feedScore(match);
+    if (score !== "VS" && !/^0\s*[–-]\s*0$/.test(score)) return false;
+    const teams = feedTeams(match);
+    return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
+  }).slice(0, 4);
+
   for (const sport of DAILY_ANALYSIS_SPORTS) {
+    let analysisProvider = "Sources gratuites";
     try {
       const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
       if (existing) continue;
@@ -512,29 +522,38 @@ async function generateDailyAnalyses(env: Env) {
         if (feed.ok) {
           const payload = await feed.json() as { matches?: FeedMatch[] };
           sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
+          if (sourceMatches.length) analysisProvider = "SportScore";
         }
       }
-      let analysisProvider = sourceMatches.length ? "SportScore" : "Sources gratuites";
-      if (!sourceMatches.length && ESPN_FEEDS[sport]) {
-        sourceMatches = await fetchEspnMatches(sport, analysisDate);
-        if (sourceMatches.length) analysisProvider = "ESPN · flux public non officiel";
-      }
-      if (!sourceMatches.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
-        const schedule = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
-        if (schedule.ok) {
-          const payload = await schedule.json() as { events?: FeedMatch[] | null };
-          sourceMatches = Array.isArray(payload.events) ? payload.events : [];
-          analysisProvider = "TheSportsDB (3 événements max.)";
+      let upcoming = upcomingFrom(sourceMatches);
+      if (!upcoming.length && ESPN_FEEDS[sport]) {
+        const espnMatches = await fetchEspnMatches(sport, analysisDate);
+        const espnUpcoming = upcomingFrom(espnMatches);
+        if (espnUpcoming.length) {
+          sourceMatches = espnMatches;
+          upcoming = espnUpcoming;
+          analysisProvider = "ESPN · flux public non officiel";
         }
       }
-      const upcoming = sourceMatches.filter((match) => {
-        const status = feedStatus(match);
-        if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
-        const score = feedScore(match);
-        if (score !== "VS" && !/^0\s*[–-]\s*0$/.test(score)) return false;
-        const teams = feedTeams(match);
-        return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
-      }).slice(0, 4);
+      if (!upcoming.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
+        let scheduleMatches: FeedMatch[] = [];
+        const cachedSchedule = await env.CACHE.get("thesportsdb:day:" + sport + ":" + analysisDate);
+        if (cachedSchedule) {
+          const cachedPayload = JSON.parse(cachedSchedule) as { events?: FeedMatch[] };
+          scheduleMatches = Array.isArray(cachedPayload.events) ? cachedPayload.events : [];
+        } else {
+          const schedule = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+          if (schedule.ok) {
+            const payload = await schedule.json() as { events?: FeedMatch[] | null };
+            scheduleMatches = Array.isArray(payload.events) ? payload.events : [];
+          }
+        }
+        if (scheduleMatches.length) {
+          sourceMatches = scheduleMatches;
+          analysisProvider = "TheSportsDB · 3 événements maximum par requête";
+          upcoming = upcomingFrom(scheduleMatches);
+        }
+      }
       if (!upcoming.length) {
         const status = sourceMatches.length
           ? "Aucune rencontre future vérifiée n'a été transmise pour cette discipline aujourd'hui."
@@ -563,7 +582,11 @@ async function generateDailyAnalyses(env: Env) {
       });
       const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
       const analysis = response.choices?.[0]?.message?.content ?? response.response ?? "";
-      if (!analysis.trim()) continue;
+      if (!analysis.trim()) {
+        await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
+          .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.").run();
+        continue;
+      }
       await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
         .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI", upcoming.length, analysis).run();
       await storeSportNotification(
@@ -574,10 +597,11 @@ async function generateDailyAnalyses(env: Env) {
       );
     } catch (error) {
       console.error("Daily M SPORT analysis failed", sport, error);
+      await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
+        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "L'analyse automatique n'a pas pu être terminée aujourd'hui. Réessaie plus tard.").run().catch(() => undefined);
     }
   }
 }
-
 
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 function decodeXml(value: string): string {

@@ -1,5 +1,5 @@
 const CACHE_NAME = "myteck-sport-shell-v6";
-const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/myteck-sport-emblem.svg", "/icons/icon-192.svg", "/icons/icon-512.svg", "/icons/myteck-sport-emblem.svg"];
+const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/myteck-sport-emblem.svg", "/icons/icon-192.svg", "/icons/icon-512.svg"];
 async function precacheShell() {
   const cache = await caches.open(CACHE_NAME);
   const response = await fetch("/");

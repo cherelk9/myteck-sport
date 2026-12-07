@@ -93,7 +93,7 @@ export default {
         const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
         const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
         if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
@@ -127,7 +127,7 @@ export default {
         if (!env.AI) return Response.json({ error: "Le service IA n'est pas encore activé sur ce Worker." }, { status: 503, headers: JSON_HEADERS });
         const usageDay = new Date().toISOString().slice(0, 10);
         const reservation = await env.DB.prepare(
-          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
+          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
         ).bind(usageDay).first<{ request_count: number }>();
         if (!reservation) {
           return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
@@ -149,7 +149,7 @@ export default {
         const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
         const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
         if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -471,20 +471,20 @@ async function syncLiveEvents(env: Env) {
         const old = previous[id];
         if (old) {
           if (!feedIsLive(old.status) && feedIsLive(current.status)) {
-            await storeSportNotification(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.");
+            await storeSportNotification(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.", "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
           const oldScore = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           const newScore = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           if (oldScore && newScore) {
-            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away);
-            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away);
+            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
           if (feedIsLive(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) {
-            await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away);
+            await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
         }
         if (!old && Object.keys(previous).length > 0 && /scheduled|pre|not started|fixture/i.test(current.status)) {
-          await storeSportNotification(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status);
+          await storeSportNotification(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
         }
         next[id] = current;
       }
@@ -510,9 +510,10 @@ async function generateDailyAnalyses(env: Env) {
           sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
         }
       }
-      let analysisProvider = LIVE_SPORTS.has(sport) ? "SportScore" : "ESPN";
+      let analysisProvider = sourceMatches.length ? "SportScore" : "Sources gratuites";
       if (!sourceMatches.length && ESPN_FEEDS[sport]) {
         sourceMatches = await fetchEspnMatches(sport, analysisDate);
+        if (sourceMatches.length) analysisProvider = "ESPN · flux public non officiel";
       }
       if (!sourceMatches.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
         const schedule = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
@@ -561,6 +562,12 @@ async function generateDailyAnalyses(env: Env) {
       if (!analysis.trim()) continue;
       await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
         .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI", upcoming.length, analysis).run();
+      await storeSportNotification(
+        env, sport, "analysis:" + analysisDate + ":" + sport, "analysis",
+        "Nouvelle analyse M SPORT",
+        "Le rapport quotidien " + sport.toUpperCase() + " est prêt (" + upcoming.length + " rencontre(s) examinée(s)).",
+        "/?page=analysis&sport=" + encodeURIComponent(sport)
+      );
     } catch (error) {
       console.error("Daily M SPORT analysis failed", sport, error);
     }

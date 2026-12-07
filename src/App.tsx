@@ -47,8 +47,8 @@ function matchScore(match: Match) {
 function matchTime(match: Match) {
   return text(match.start_time ?? match.date ?? match.dateEvent ?? match.time ?? match.strTime, "Horaire à confirmer");
 }
-function dateKey(offset = 0) {
-  const now = new Date();
+function dateKey(offset = 0, timestamp = Date.now()) {
+  const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
   return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
 }
@@ -59,9 +59,11 @@ export default function App() {
   const [items, setItems] = useState<Record<string, Saved>>({});
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const day = dateKey(dayOffset);
+  const [clock, setClock] = useState(() => Date.now());
+  const day = dateKey(dayOffset, clock);
 
   useEffect(() => {
+    const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);

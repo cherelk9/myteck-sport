@@ -123,7 +123,8 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
     const current = { score: matchScore(match), status: matchStatus(match), home: teams.home, away: teams.away };
     const old = previous[key];
     if (old) {
-      if (!isLiveStatus(old.status) && isLiveStatus(current.status)) events.push({ id: key + ":live:" + Date.now(), title: "Le match a commencé", message: teams.home + " – " + teams.away + " est maintenant en direct.", href: "/#scores", kind: "live", createdAt: Date.now(), read: false });
+      if (!isLiveStatus(old.status) && isLiveStatus(current.status)) events.push({ id: key + ":live:" + Date.now(), title: "🔴 Le match a commencé", message: teams.home + " – " + teams.away + " est maintenant en direct.", href: "/#scores", kind: "live", createdAt: Date.now(), read: false });
+      if (isLiveStatus(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) events.push({ id: key + ":final:" + Date.now(), title: "Match terminé", message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
       const oldGoals = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
       const newGoals = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
       if (oldGoals && newGoals) {
@@ -134,6 +135,10 @@ function notificationEvents(sport: string, payload: MatchResponse): SportNotific
           events.push({ id: key + ":goal:" + Date.now(), title: "⚽ BUT ! " + scorer, message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "goal", createdAt: Date.now(), read: false });
         }
       }
+    }
+
+    } else if (Object.keys(previous).length > 0 && !/finished|full time|ended|terminé/i.test(current.status)) {
+      events.push({ id: key + ":new:" + Date.now(), title: "Nouvelle rencontre détectée", message: teams.home + " – " + teams.away + " a été ajoutée au flux sportif.", href: "/#scores", kind: "fixture", createdAt: Date.now(), read: false });
     }
     next[key] = current;
   }

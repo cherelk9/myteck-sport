@@ -12,6 +12,7 @@ type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetc
 type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
+type ChatMessage = { role: "user" | "assistant"; content: string };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -183,6 +184,10 @@ export default function App() {
   const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
   const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
   const [dailyAnalysisError, setDailyAnalysisError] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
   const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");
   const [newsSearchTerm, setNewsSearchTerm] = useState("football blessure joueur injury");
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
@@ -482,6 +487,32 @@ export default function App() {
     }
   };
 
+  const sendMChat = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const question = chatInput.trim();
+    if (!question || chatLoading || !online) return;
+    const userMessage: ChatMessage = { role: "user", content: question };
+    const previousMessages = chatMessages.slice(-8);
+    setChatMessages((current) => [...current, userMessage]);
+    setChatInput("");
+    setChatError("");
+    setChatLoading(true);
+    try {
+      const response = await fetch("/api/m-sport/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, sport: analysisSport, context: dailyAnalysis?.analysis ?? "", history: previousMessages })
+      });
+      const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
+      if (!response.ok) throw new Error(payload.error || "M SPORT ne peut pas répondre.");
+      setChatMessages((current) => [...current, { role: "assistant", content: (payload.answer || "Je n'ai pas de réponse pour le moment.") + (payload.quota ? "\n\nQuota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " requêtes aujourd'hui." : "") }]);
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : "Connexion à M SPORT impossible.");
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
   const askMSport = async () => {
     if (!selectedMatch || !online) return;
     const teams = matchTeams(selectedMatch);
@@ -570,6 +601,13 @@ export default function App() {
           {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport disponible pour aujourd'hui. Le rapport est généré à 05:00 UTC lorsque le fournisseur transmet des rencontres futures. Il n'y aura pas de pronostic inventé si les données sont absentes.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
+        <section className="m-sport-chat">
+          <div className="m-sport-chat-heading"><div><div className="eyebrow">ASSISTANT SPORTIF INTERACTIF</div><h2>Parler avec M SPORT</h2><p>Pose une question sur les règles, les performances ou le rapport du sport sélectionné.</p></div><span>IA · GRATUIT</span></div>
+          <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>
+          {chatError && <p className="ai-error">{chatError}</p>}
+          <form className="m-sport-chat-form" onSubmit={(event) => void sendMChat(event)}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Pose ta question à M SPORT…" aria-label="Question à M SPORT" maxLength={1200} /><button type="submit" disabled={!online || chatLoading || !chatInput.trim()}>{chatLoading ? "Analyse…" : "Envoyer ↗"}</button></form>
+          <small className="m-sport-chat-quota">5 requêtes IA gratuites par jour, partagées entre tous les utilisateurs et les analyses manuelles.</small>
+        </section>
         <div className="analysis-data-note">Couverture actuelle de l'analyse automatique : football, basketball, cricket et tennis via SportScore ; baseball, hockey et sports automobiles via ESPN. Les autres sports restent visibles dans le catalogue mais ne reçoivent pas encore de rapport quotidien faute de flux gratuit suffisamment fiable.</div>
       </section>}
       {activePage === "tv" && <section className="tv-page section">
@@ -644,6 +682,7 @@ export default function App() {
         </div>
       </section>}
       <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" || activePage === "news" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+        {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Analyse IA M SPORT</h2><p>Consulte les rapports quotidiens par discipline avant de parcourir les classements et les statistiques disponibles.</p></div><button onClick={() => setActivePage("analysis")}>Ouvrir les analyses IA ↗</button></div>}
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}

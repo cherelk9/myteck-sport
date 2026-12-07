@@ -216,6 +216,9 @@ export default function App() {
   const [scorersPayload, setScorersPayload] = useState<unknown>(null);
   const [scorersLoading, setScorersLoading] = useState(false);
   const [scorersError, setScorersError] = useState("");
+  const [entityDetail, setEntityDetail] = useState<{ kind: "team" | "player"; slug: string; payload: unknown } | null>(null);
+  const [entityDetailLoading, setEntityDetailLoading] = useState(false);
+  const [entityDetailError, setEntityDetailError] = useState("");
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
@@ -706,6 +709,24 @@ export default function App() {
     }
   };
 
+  const loadEntityDetails = async (kind: "team" | "player", slug: string) => {
+    if (!online || !slug) return;
+    setEntityDetailLoading(true);
+    setEntityDetailError("");
+    setEntityDetail(null);
+    try {
+      const sport = competitions[competitionIndex].sport;
+      const response = await fetch("/api/" + kind + "?sport=" + encodeURIComponent(sport) + "&slug=" + encodeURIComponent(slug), { cache: "no-store" });
+      const payload = await response.json() as Record<string, unknown>;
+      if (!response.ok) throw new Error(text(payload.error, "Fiche indisponible auprès de la source."));
+      setEntityDetail({ kind, slug, payload });
+    } catch (error) {
+      setEntityDetailError(error instanceof Error ? error.message : "Fiche indisponible.");
+    } finally {
+      setEntityDetailLoading(false);
+    }
+  };
+
   const sendMChat = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = chatInput.trim();
@@ -1009,7 +1030,7 @@ export default function App() {
           <thead><tr><th>#</th><th>Équipe</th><th>MJ</th><th>V</th><th>N</th><th>D</th><th>Pts</th></tr></thead>
           <tbody>{standingsRows.slice(0, 20).map((row, index) => <tr key={rowField(row, ["id", "team_id", "name"], String(index))}>
             <td>{rowField(row, ["position", "rank", "place"], String(index + 1))}</td>
-            <td>{rowField(row, ["team", "name", "club", "participant", "team_name", "strTeam"], "Équipe")}</td>
+            <td><button type="button" className="entity-detail-link" disabled={!rowField(row, ["slug", "team_slug", "teamSlug", "id", "team_id"], "") || !online} onClick={() => void loadEntityDetails("team", rowField(row, ["slug", "team_slug", "teamSlug", "id", "team_id"], ""))}>{rowField(row, ["team", "name", "club", "participant", "team_name", "strTeam"], "Équipe")} ↗</button></td>
             <td>{rowField(row, ["played", "matches_played", "games_played", "mp"])}</td>
             <td>{rowField(row, ["won", "wins", "w"])}</td>
             <td>{rowField(row, ["drawn", "draws", "d"])}</td>
@@ -1017,6 +1038,12 @@ export default function App() {
             <td><b>{rowField(row, ["points", "pts", "score"])}</b></td>
           </tr>)}</tbody>
         </table></div>}
+        {(entityDetailLoading || entityDetailError || entityDetail) && <section className="entity-detail-panel" aria-live="polite">
+          <div className="entity-detail-heading"><div><div className="eyebrow">PROFIL SPORTIF · SOURCE CONNECTÉE</div><h3>{entityDetail?.kind === "team" ? "Fiche du club" : "Fiche du joueur"}</h3><small>{entityDetail?.slug || "Chargement…"}</small></div><button type="button" onClick={() => { setEntityDetail(null); setEntityDetailError(""); }}>Fermer ×</button></div>
+          {entityDetailLoading && <p>Chargement de la fiche…</p>}
+          {entityDetailError && <p className="entity-detail-error">{entityDetailError}</p>}
+          {entityDetail && <pre className="entity-detail-data">{JSON.stringify(entityDetail.payload, null, 2)}</pre>}
+        </section>}
         <div className="scorers-block">
           <div className="scorers-heading"><div><div className="eyebrow">PERFORMANCE INDIVIDUELLE</div><h3>Meilleurs buteurs</h3></div><span>TOP 10</span></div>
           {scorersLoading && <div className="empty-state">Chargement des buteurs…</div>}
@@ -1026,7 +1053,7 @@ export default function App() {
             <thead><tr><th>#</th><th>Joueur</th><th>Club</th><th>Buts</th><th>Passes</th></tr></thead>
             <tbody>{scorerRows.slice(0, 10).map((row, index) => <tr key={rowField(row, ["id", "player_id", "name"], String(index))}>
               <td>{rowField(row, ["rank", "position"], String(index + 1))}</td>
-              <td>{rowField(row, ["player", "name", "strPlayer"], "Joueur")}</td>
+              <td><button type="button" className="entity-detail-link" disabled={!rowField(row, ["slug", "player_slug", "playerSlug", "id", "player_id"], "") || !online} onClick={() => void loadEntityDetails("player", rowField(row, ["slug", "player_slug", "playerSlug", "id", "player_id"], ""))}>{rowField(row, ["player", "name", "strPlayer"], "Joueur")} ↗</button></td>
               <td>{rowField(row, ["team", "club", "team_name"], "—")}</td>
               <td><b>{rowField(row, ["goals", "total", "value"])}</b></td>
               <td>{rowField(row, ["assists", "goal_assist"])}</td>

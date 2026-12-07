@@ -33,7 +33,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node22-npm-
       - name: Install dependencies
-        run: npm install --prefer-offline --no-audit --no-fund
+        run: npm install --package-lock-only --ignore-scripts --prefer-offline --no-audit --no-fund\n      - name: Install locked dependencies\n        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Type check
         run: npm run check
       - name: Tests

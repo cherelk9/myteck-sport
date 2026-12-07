@@ -42,3 +42,26 @@ describe("M SPORT transparent recent-form analysis", () => {
     expect(formLabel("")).toBe("Non communiqué");
   });
 });
+
+
+import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
+
+describe("MYTECK SPORT multisport catalog and TV directory", () => {
+  it("provides dedicated entries for a broad multisport catalog", () => {
+    expect(SPORT_CATALOG.length).toBeGreaterThanOrEqual(20);
+    expect(new Set(SPORT_CATALOG.map((sport) => sport.slug)).size).toBe(SPORT_CATALOG.length);
+    expect(SPORT_CATALOG.every((sport) => sport.name && sport.icon && sport.group)).toBe(true);
+  });
+
+  it("marks only the currently connected sports as data-ready", () => {
+    const connected = SPORT_CATALOG.filter((sport) => sport.supported).map((sport) => sport.slug).sort();
+    expect(connected).toEqual(["basketball", "cricket", "football", "motorsport", "rugby", "tennis"].filter((slug) => connected.includes(slug)).sort());
+    expect(SPORT_CATALOG.find((sport) => sport.slug === "volleyball")?.supported).toBe(false);
+  });
+
+  it("references only official HTTPS sports broadcasters and federations", () => {
+    expect(TV_SOURCES.length).toBeGreaterThanOrEqual(3);
+    expect(TV_SOURCES.every((source) => source.url.startsWith("https://"))).toBe(true);
+    expect(new Set(TV_SOURCES.map((source) => source.name)).size).toBe(TV_SOURCES.length);
+  });
+});

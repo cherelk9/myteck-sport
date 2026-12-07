@@ -5,7 +5,7 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 ## Offline-first
 - Le PWA shell et ses fichiers de démarrage sont mis en cache par le service worker.
 - Les informations sportives du jour sont enregistrées sur l'appareil dans IndexedDB.
-- Chaque copie locale expire 48 heures après sa dernière synchronisation.
+- Chaque rencontre enregistrée expire 48 heures après sa première observation. Les actualisations des scores ne repoussent pas son expiration.
 - Les entrées périmées sont nettoyées progressivement à l'ouverture et après chaque synchronisation.
 - Les données d'aujourd'hui et d'hier sont consultables hors ligne si elles ont été synchronisées auparavant.
 - Hors ligne, l'application affiche la dernière copie enregistrée avec son ancienneté. Aucun score n'est présenté comme live.

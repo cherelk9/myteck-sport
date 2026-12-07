@@ -10,7 +10,7 @@ const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
-type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news"; createdAt: number; read: boolean };
+type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
@@ -281,12 +281,6 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "analysis") return;
-    const supportedDaily = ["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport"].includes(analysisSport);
-    if (!supportedDaily) {
-      setDailyAnalysis(null);
-      setDailyAnalysisError("La source de données de cette discipline n'est pas encore connectée à l'analyse quotidienne.");
-      return;
-    }
     let cancelled = false;
     setDailyAnalysisLoading(true);
     setDailyAnalysisError("");
@@ -321,10 +315,20 @@ export default function App() {
   useEffect(() => {
     const syncHashRoute = () => {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("page") === "news") {
+      const page = params.get("page");
+      const sport = params.get("sport");
+      if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
+      } else if (page === "analysis") {
+        setActivePage("analysis");
+        if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setAnalysisSport(sport);
+      } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
+        const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
+        setSelectedCatalogSport(sport);
+        setActive(selected.name);
+        setActivePage("sport");
       } else if (window.location.hash === "#news") setActivePage("news");
       else if (window.location.hash === "#scores") setActivePage("home");
     };
@@ -387,7 +391,7 @@ export default function App() {
         if (cancelled || !Array.isArray(payload.notifications)) return;
         const serverItems: SportNotification[] = payload.notifications.map((item) => ({
           id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
-          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" ? item.kind : "fixture",
+          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" ? item.kind : "fixture",
           createdAt: Date.parse(item.createdAt) || Date.now(), read: false
         }));
         let localItems: SportNotification[] = [];
@@ -443,6 +447,17 @@ export default function App() {
     }));
   }), [items, active, activePage, selectedCatalogSport]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("match");
+    if (!targetId) return;
+    const found = shown.find(({ match }) => String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? "") === targetId);
+    if (found) {
+      setSelectedSport(sportKeys[found.sportLabel] || "football");
+      setSelectedMatch(found.match);
+    }
+  }, [shown]);
+
   const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
     const teams = matchTeams(match);
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
@@ -477,6 +492,13 @@ export default function App() {
       const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
       const keyPayload = await keyResponse.json() as { publicKey?: string; error?: string };
       if (!keyResponse.ok || !keyPayload.publicKey) throw new Error(keyPayload.error || "Configuration push serveur en attente.");
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const installed = Boolean((navigator as Navigator & { standalone?: boolean }).standalone) || window.matchMedia("(display-mode: standalone)").matches;
+      if (isIOS && !installed) {
+        setPushState("Installe l’application pour activer les alertes");
+        setInstallHelpOpen(true);
+        return;
+      }
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setPushState(permission === "denied" ? "Autorisation refusée" : "À autoriser");
@@ -617,12 +639,12 @@ export default function App() {
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
-        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{["football","basketball","cricket","tennis","baseball","hockey","motorsport"].includes(sport.slug) ? <b>IA</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}<b>AUTO</b></button>)}</div>
         <div className="daily-analysis-content">
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
           {dailyAnalysisError && <div className="empty-state">{dailyAnalysisError}</div>}
-          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport disponible pour aujourd'hui. Le rapport est généré à 05:00 UTC lorsque le fournisseur transmet des rencontres futures. Il n'y aura pas de pronostic inventé si les données sont absentes.</div>}
+          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Le contrôle quotidien a été effectué. Aucune rencontre future vérifiée n’a été transmise pour cette discipline aujourd’hui ; M SPORT n’invente ni match ni pronostic.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
         <section className="m-sport-chat">
@@ -630,9 +652,9 @@ export default function App() {
           <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>
           {chatError && <p className="ai-error">{chatError}</p>}
           <form className="m-sport-chat-form" onSubmit={(event) => void sendMChat(event)}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Pose ta question à M SPORT…" aria-label="Question à M SPORT" maxLength={1200} /><button type="submit" disabled={!online || chatLoading || !chatInput.trim()}>{chatLoading ? "Analyse…" : "Envoyer ↗"}</button></form>
-          <small className="m-sport-chat-quota">5 requêtes IA gratuites par jour, partagées entre tous les utilisateurs et les analyses manuelles.</small>
+          <small className="m-sport-chat-quota">Jusqu’à 40 échanges IA interactifs par jour, partagés entre les utilisateurs. Les rapports automatiques quotidiens sont traités séparément, dans la limite gratuite de Workers AI.</small>
         </section>
-        <div className="analysis-data-note">Couverture actuelle de l'analyse automatique : football, basketball, cricket et tennis via SportScore ; baseball, hockey et sports automobiles via ESPN. Les autres sports restent visibles dans le catalogue mais ne reçoivent pas encore de rapport quotidien faute de flux gratuit suffisamment fiable.</div>
+        <div className="analysis-data-note">M SPORT vérifie quotidiennement les 20 disciplines. Les données viennent de SportScore, des tableaux ESPN publics et de TheSportsDB (offre gratuite limitée à 3 événements par requête). Les rapports indiquent la source utilisée ; lorsqu’aucune rencontre fiable n’est fournie, aucun pronostic n’est fabriqué. Le direct et les alertes de score restent disponibles uniquement pour les disciplines disposant d’un flux live vérifié.</div>
       </section>}
       {activePage === "tv" && <section className="tv-page section">
         <div className="tv-hero"><div className="eyebrow">DIFFUSIONS ET CONTENUS AUTORISÉS</div><h1>SPORT <span>TV</span></h1><p>Retrouve les plateformes officielles qui proposent des événements, directs ou replays sportifs. La disponibilité dépend des droits de diffusion dans ton pays.</p><div className="tv-status">● SOURCES OFFICIELLES · AUCUN FLUX PIRATE</div></div>
@@ -699,7 +721,7 @@ export default function App() {
         <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
         <div className="ai-assistant">
           <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M SPORT analyse…" : "✳ Lancer l'analyse IA"}</button>
-          <span>Jusqu'à 5 analyses gratuites par jour pour toute l'application.</span>
+          <span>Jusqu’à 40 analyses interactives gratuites par jour, partagées entre les utilisateurs.</span>
           {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
           {aiError && <p className="ai-error">{aiError}</p>}
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
@@ -740,7 +762,7 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
+      <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 40 / JOUR</span></section>
       <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("news")}><span>▧</span>Infos</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>

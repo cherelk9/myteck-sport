@@ -462,11 +462,11 @@ export default {
         const feed = await fetch("https://www.youtube.com/feeds/videos.xml?channel_id=UCQk7fWv15ChjMJLCRVmtApw", { headers: { Accept: "application/atom+xml, application/xml" } });
         if (!feed.ok) throw new Error("Official video feed HTTP " + feed.status);
         const xml = await feed.text();
-        const videos = [...xml.matchAll(/<entry>([\\s\\S]*?)<\\/entry>/g)].slice(0, 12).map((match) => {
+        const videos = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 12).map((match) => {
           const entry = match[1];
-          const id = entry.match(/<yt:videoId>([^<]+)<\\/yt:videoId>/)?.[1] ?? "";
-          const title = entry.match(/<title>([\\s\\S]*?)<\\/title>/)?.[1]?.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">") ?? "Vidéo officielle";
-          const published = entry.match(/<published>([^<]+)<\\/published>/)?.[1] ?? "";
+          const id = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1] ?? "";
+          const title = entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">") ?? "Vidéo officielle";
+          const published = entry.match(/<published>([^<]+)<\/published>/)?.[1] ?? "";
           return { id, title, published, embedUrl: id ? "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=0&rel=0" : "" };
         }).filter((video) => /^[a-zA-Z0-9_-]{11}$/.test(video.id));
         const payload = JSON.stringify({ provider: "World Athletics · chaîne officielle", videos, updatedAt: new Date().toISOString(), live: false });

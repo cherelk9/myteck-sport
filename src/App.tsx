@@ -131,6 +131,25 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
+function playSportNotificationSound() {
+  try {
+    const AudioContextConstructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextConstructor) return;
+    const context = new AudioContextConstructor();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(880, context.currentTime);
+    oscillator.frequency.setValueAtTime(1174, context.currentTime + 0.11);
+    gain.gain.setValueAtTime(0.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.32);
+    oscillator.connect(gain); gain.connect(context.destination);
+    oscillator.start(); oscillator.stop(context.currentTime + 0.34);
+    oscillator.onended = () => { void context.close(); };
+  } catch { /* audio can be blocked until the user interacts with the page */ }
+}
+
 function base64UrlToBytes(value: string): Uint8Array {
   const padded = value + "=".repeat((4 - value.length % 4) % 4);
   const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
@@ -398,7 +417,7 @@ export default function App() {
   useEffect(() => {
     if (!tvSelectedMatch || !online) { setTvDetails(null); return; }
     const id = text(tvSelectedMatch.id ?? tvSelectedMatch.eventId ?? tvSelectedMatch.idEvent ?? tvSelectedMatch.fixture_id, "");
-    const sport = text(tvSelectedMatch.sport ?? tvSelectedMatch.sport_id, "football").toLowerCase();
+    const sport = selectedSport;
     if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); return; }
     let cancelled = false;
     setTvDetailsLoading(true);
@@ -408,7 +427,7 @@ export default function App() {
       .catch(() => { if (!cancelled) setTvDetails(null); })
       .finally(() => { if (!cancelled) setTvDetailsLoading(false); });
     return () => { cancelled = true; };
-  }, [tvSelectedMatch, online]);
+  }, [tvSelectedMatch, online, selectedSport]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
@@ -459,6 +478,7 @@ export default function App() {
         localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
         setNotifications(merged);
         if (fresh.length) {
+          playSportNotificationSound();
           setToast(fresh[0]);
           window.setTimeout(() => setToast((current) => current?.id === fresh[0].id ? null : current), 6500);
         }

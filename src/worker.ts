@@ -8,6 +8,9 @@ const SPORTS: Record<string, string> = {
   rugby: "Rugby", volleyball: "Volleyball", handball: "Handball", baseball: "Baseball", motorsport: "Motorsport"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
+// TheSportsDB free Schedule Day endpoint is limited to 3 requests/day.
+// Cache each allowed sport/day for 24h to stay inside that quota.
+const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 
 export default {
@@ -60,9 +63,9 @@ export default {
           const payload = await upstream.json() as { events?: unknown[] | null };
           dayEvents = Array.isArray(payload.events) ? payload.events : [];
           scheduleSource = "TheSportsDB";
-          await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 1800 }).catch(() => undefined);
+          await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 86400 }).catch(() => undefined);
         }
-      } catch { scheduleSource = "TheSportsDB indisponible"; }
+      } catch { scheduleSource = "TheSportsDB indisponible"; }\n      else scheduleSource = "non inclus dans les 3 calendriers gratuits quotidiens";
 
       if (!liveMatches.length && !dayEvents.length) {
         return Response.json({ error: "Aucune donnée sportive n’a pu être récupérée pour le moment.", sport, date, matches: [], events: [], sources: { live: liveSource, schedule: scheduleSource } }, { status: 502, headers: JSON_HEADERS });
@@ -70,7 +73,7 @@ export default {
       return Response.json({
         sport, date, matches: liveMatches, events: dayEvents,
         provider: LIVE_SPORTS.has(sport) ? "SportScore + TheSportsDB" : "TheSportsDB",
-        sources: { live: liveSource, schedule: scheduleSource },
+        sources: { live: liveSource, schedule: scheduleSource },\n        notice: !liveMatches.length && !dayEvents.length ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée." : undefined,
         fetchedAt: new Date().toISOString(), stale: false
       }, { headers: JSON_HEADERS });
     }

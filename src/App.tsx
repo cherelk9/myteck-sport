@@ -262,8 +262,14 @@ export default function App() {
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
     const status = matchStatus(match).toLocaleLowerCase();
     const isLive = /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/.test(status);
-    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive);
-  }), [shown, query, liveOnly]);
+    const competition = text(match.competition ?? match.league ?? match.strLeague, sportLabel).toLocaleLowerCase();
+    const gender = text(match.gender ?? match.sex ?? match.category_gender, "").toLocaleLowerCase();
+    const age = text(match.age_group ?? match.ageCategory ?? match.category_age, "").toLocaleLowerCase();
+    const genderMatch = sportGender === "Tous" || !gender || gender.includes(sportGender.toLocaleLowerCase());
+    const ageMatch = sportAge === "Tous" || !age || age.includes(sportAge.toLocaleLowerCase());
+    const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
+  }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
   const askMSport = async () => {
     if (!selectedMatch || !online) return;
@@ -366,7 +372,7 @@ export default function App() {
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
         <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
       </section>
-      {selectedMatch && <section className="section analysis-panel" aria-live="polite">
+      {selectedMatch && <section className={activePage === "tv" ? "section analysis-panel page-hidden" : "section analysis-panel"} aria-live="polite">
         <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
         <p className="data-note">État du match : {matchStatus(selectedMatch)} · Score observé : {matchScore(selectedMatch)}. M SPORT n'invente pas de données manquantes.</p>
         {(() => {

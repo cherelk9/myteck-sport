@@ -7,6 +7,13 @@ const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football"
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
+type Competition = { sport: string; slug: string; name: string };
+const competitions: Competition[] = [
+  { sport: "football", slug: "premier-league", name: "Premier League" },
+  { sport: "football", slug: "la-liga", name: "La Liga" },
+  { sport: "football", slug: "uefa-champions-league", name: "Ligue des champions" },
+  { sport: "basketball", slug: "nba", name: "NBA" }
+];
 function text(value: unknown, fallback = "—"): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
   if (value && typeof value === "object") {
@@ -47,6 +54,20 @@ function matchScore(match: Match) {
 function matchTime(match: Match) {
   return text(match.start_time ?? match.date ?? match.dateEvent ?? match.time ?? match.strTime, "Horaire à confirmer");
 }
+function findRows(value: unknown, depth = 0): Match[] {
+  if (depth > 4 || !value || typeof value !== "object") return [];
+  if (Array.isArray(value)) return value.filter((row): row is Match => Boolean(row) && typeof row === "object" && !Array.isArray(row));
+  const record = value as Record<string, unknown>;
+  for (const key of ["standings", "table", "rows", "data", "results", "entries", "response"]) {
+    const found = findRows(record[key], depth + 1);
+    if (found.length) return found;
+  }
+  return [];
+}
+function rowField(row: Match, keys: string[], fallback = "—"): string {
+  for (const key of keys) if (row[key] !== undefined && row[key] !== null) return text(row[key], fallback);
+  return fallback;
+}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
@@ -60,6 +81,10 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
+  const [competitionIndex, setCompetitionIndex] = useState(0);
+  const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
+  const [standingsLoading, setStandingsLoading] = useState(false);
+  const [standingsError, setStandingsError] = useState("");
   const day = dateKey(dayOffset, clock);
 
   useEffect(() => {
@@ -120,6 +145,30 @@ export default function App() {
     return () => { cancelled = true; };
   }, [active, day, dayOffset, online]);
 
+  useEffect(() => {
+    if (!online) {
+      setStandingsError("Les classements détaillés nécessitent une connexion. Les rencontres déjà enregistrées restent accessibles hors ligne.");
+      setStandingsPayload(null);
+      return;
+    }
+    let cancelled = false;
+    const selected = competitions[competitionIndex];
+    setStandingsLoading(true);
+    setStandingsError("");
+    fetch("/api/standings?sport=" + selected.sport + "&slug=" + selected.slug, { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new Error(text(payload.error, "Classement indisponible."));
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setStandingsPayload(payload); })
+      .catch((error: unknown) => { if (!cancelled) setStandingsError(error instanceof Error ? error.message : "Classement indisponible."); })
+      .finally(() => { if (!cancelled) setStandingsLoading(false); });
+    return () => { cancelled = true; };
+  }, [competitionIndex, online]);
+
+  const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
+
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
     if (active !== "Tous" && sportLabel !== active) return [];
@@ -159,6 +208,31 @@ export default function App() {
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
         <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
+      </section>
+      <section className="section standings-section" id="classements">
+        <div className="section-heading"><div><div className="eyebrow">STATISTIQUES & COMPÉTITIONS</div><h2>Classements</h2></div><span className="storage-label">DONNÉES EN LIGNE</span></div>
+        <div className="standings-toolbar">
+          <label htmlFor="competition-select">Compétition</label>
+          <select id="competition-select" value={competitionIndex} onChange={(event) => setCompetitionIndex(Number(event.target.value))}>
+            {competitions.map((item, index) => <option key={item.slug} value={index}>{item.name}</option>)}
+          </select>
+        </div>
+        {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
+        {standingsError && <div className="empty-state">{standingsError}</div>}
+        {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}
+        {!!standingsRows.length && <div className="standings-table-wrap"><table className="standings-table">
+          <thead><tr><th>#</th><th>Équipe</th><th>MJ</th><th>V</th><th>N</th><th>D</th><th>Pts</th></tr></thead>
+          <tbody>{standingsRows.slice(0, 20).map((row, index) => <tr key={rowField(row, ["id", "team_id", "name"], String(index))}>
+            <td>{rowField(row, ["position", "rank", "place"], String(index + 1))}</td>
+            <td>{rowField(row, ["team", "name", "club", "participant", "team_name", "strTeam"], "Équipe")}</td>
+            <td>{rowField(row, ["played", "matches_played", "games_played", "mp"])}</td>
+            <td>{rowField(row, ["won", "wins", "w"])}</td>
+            <td>{rowField(row, ["drawn", "draws", "d"])}</td>
+            <td>{rowField(row, ["lost", "losses", "l"])}</td>
+            <td><b>{rowField(row, ["points", "pts", "score"])}</b></td>
+          </tr>)}</tbody>
+        </table></div>}
+        <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
       <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Analyse des formes, statistiques et confrontations pour expliquer ses estimations. Les prédictions ne sont jamais des garanties.</p></div><span className="coming">EN PRÉPARATION</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>

@@ -632,7 +632,7 @@ export default function App() {
             <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Classements</button>
             <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Statistiques</button>
           </div>
-          <div className="sport-data-banner"><b>{sport.supported ? "Scores en direct et calendrier selon les données du fournisseur." : "Le calendrier gratuit est interrogé ; aucun flux live fiable n’est encore connecté pour cette discipline."}</b><span>"Les événements, scores, classements et statistiques ne s’affichent que si les sources les transmettent réellement. TheSportsDB gratuit renvoie au maximum trois événements par requête."</span></div>
+          <div className="sport-data-banner"><b>{sport.supported ? "Scores en direct et calendrier selon les données du fournisseur." : "Le calendrier gratuit est interrogé ; aucun flux live fiable n’est encore connecté pour cette discipline."}</b><span>Les événements, scores, classements et statistiques ne s’affichent que si les sources les transmettent réellement. TheSportsDB gratuit renvoie au maximum trois événements par requête.</span></div>
           <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>
         </section>;
       })()}

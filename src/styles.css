@@ -843,3 +843,8 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 .install-help-panel small{display:block;margin-top:14px;padding-top:12px;border-top:1px solid #edf0f5;color:#9298a8;font-size:9px;line-height:1.6}
 .install-help-close{position:absolute;right:12px;top:12px;width:28px;height:28px;border:0;border-radius:9px;background:#f1f2f7;color:#72798d;font-size:18px}
 @media(max-width:560px){.install-app-button{height:34px;padding:0 9px;font-size:9px}.install-help-panel{top:calc(72px + env(safe-area-inset-top));right:10px;width:calc(100vw - 20px)}}
+
+.sport-tabs button{white-space:nowrap;padding:10px 13px;border:0;border-radius:30px;background:#f1f2f8;color:#596076;font-size:10px;font-weight:750}
+.sport-tabs button.active,.sport-tabs button:hover:not(:disabled){background:#5262df;color:#fff}
+.sport-tabs button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:560px){.status{display:none}.topbar{gap:8px}.brand-logo{width:32px;height:32px;flex-basis:32px}}

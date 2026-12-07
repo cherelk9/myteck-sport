@@ -13,6 +13,7 @@ type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
+type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -168,6 +169,9 @@ export default function App() {
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [pushState, setPushState] = useState("Activer");
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
   const [toast, setToast] = useState<SportNotification | null>(null);
   const [sportGender, setSportGender] = useState("Tous");
   const [sportAge, setSportAge] = useState("Tous");
@@ -457,6 +461,17 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
+  const installApp = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setIsInstalled(true);
+      setInstallPrompt(null);
+      return;
+    }
+    setInstallHelpOpen(true);
+  };
+
   const enablePushNotifications = async () => {
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
       setPushState("Non pris en charge");
@@ -558,8 +573,9 @@ export default function App() {
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.png" alt="" /><span>MYTECK <b>SPORT</b></span></a>
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("news")}>Informations</button><button onClick={() => setActivePage("analysis")}>M SPORT IA</button><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
-        <div className="topbar-tools"><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>🔔{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
+        <div className="topbar-tools">{!isInstalled && <button className="install-app-button" onClick={() => void installApp()}>⇩ Installer</button>}<button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>🔔{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
+      {installHelpOpen && <section className="install-help-panel" role="dialog" aria-label="Installer MYTECK SPORT"><button className="install-help-close" onClick={() => setInstallHelpOpen(false)} aria-label="Fermer">×</button><div className="eyebrow">APPLICATION MYTECK SPORT</div><h2>Installer sur cet appareil</h2><p><b>iPhone / iPad :</b> ouvre le menu Partager de Safari, puis choisis « Sur l’écran d’accueil » et « Ajouter ».</p><p><b>Android :</b> ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».</p><p><b>Ordinateur :</b> utilise l’icône d’installation affichée dans la barre d’adresse, si ton navigateur la propose.</p><small>Une fois installée, l’application peut fonctionner hors ligne et recevoir les alertes si les notifications sont autorisées et configurées.</small></section>}
       {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.href = toast.href; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">

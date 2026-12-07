@@ -500,3 +500,9 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
  .football-loader,.button-ball,.login-hero-ball{animation:none!important}
  .page-loading-overlay{animation:none}
 }
+
+.setup-account-list{display:grid;gap:6px;padding:15px;border:1px solid #e7eee9;border-radius:13px;background:#f8fbf9}
+.setup-account-list span{color:#8b9a91;font-size:9px;font-weight:750;text-transform:uppercase;letter-spacing:.08em}
+.setup-account-list b{margin-bottom:8px;color:#244735;font-size:11px;overflow-wrap:anywhere}
+.setup-account-list b:last-child{margin-bottom:0}
+.setup-pending-card .login-form-area{justify-content:center}

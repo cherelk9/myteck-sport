@@ -370,9 +370,10 @@ export default function App() {
         }));
         let localItems: SportNotification[] = [];
         try { localItems = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]"); } catch { localItems = []; }
-        const known = new Set(localItems.map((item) => item.id));
-        const fresh = serverItems.filter((item) => !known.has(item.id));
-        const merged = [...serverItems, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
+        const localById = new Map(localItems.map((item) => [item.id, item]));
+        const fresh = serverItems.filter((item) => !localById.has(item.id));
+        const mergedServer = serverItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
+        const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
         localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
         setNotifications(merged);
         if (fresh.length) {

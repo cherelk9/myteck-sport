@@ -52,6 +52,61 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/m-sport") {
+      if (request.method !== "POST") {
+        return Response.json({ error: "Méthode non autorisée." }, { status: 405, headers: JSON_HEADERS });
+      }
+      const length = Number(request.headers.get("content-length") || 0);
+      if (length > 5000) return Response.json({ error: "Données d'analyse trop volumineuses." }, { status: 413, headers: JSON_HEADERS });
+      try {
+        const body = await request.json() as { match?: Record<string, unknown> };
+        const input = body.match ?? {};
+        const safe = (value: unknown, max = 100) => typeof value === "string" ? value.slice(0, max) : "";
+        const matchData = {
+          sport: safe(input.sport, 30),
+          competition: safe(input.competition, 100),
+          homeTeam: safe(input.homeTeam, 80),
+          awayTeam: safe(input.awayTeam, 80),
+          status: safe(input.status, 50),
+          score: safe(input.score, 30),
+          startTime: safe(input.startTime, 50),
+          homeRecentForm: safe(input.homeRecentForm, 5),
+          awayRecentForm: safe(input.awayRecentForm, 5)
+        };
+        if (!matchData.homeTeam || !matchData.awayTeam) {
+          return Response.json({ error: "Les deux équipes sont nécessaires pour lancer une analyse." }, { status: 400, headers: JSON_HEADERS });
+        }
+        if (!env.AI) return Response.json({ error: "Le service IA n'est pas encore activé sur ce Worker." }, { status: 503, headers: JSON_HEADERS });
+        const usageDay = new Date().toISOString().slice(0, 10);
+        const reservation = await env.DB.prepare(
+          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
+        ).bind(usageDay).first<{ request_count: number }>();
+        if (!reservation) {
+          return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
+        }
+        const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+          messages: [
+            {
+              role: "system",
+              content: "Tu es M SPORT, analyste sportif prudent et pédagogique. Analyse uniquement les données structurées fournies. N'invente jamais blessures, compositions, statistiques, cotes, résultats, forme ou probabilités. Si les données sont insuffisantes, dis-le clairement. Distingue faits, hypothèses et inconnues. Ne donne aucun conseil de pari et ne présente jamais une estimation comme une certitude. Réponds en français, de façon concise, avec les rubriques : Contexte, Ce que disent les données, Limites, Conclusion prudente."
+            },
+            {
+              role: "user",
+              content: "Analyse cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData)
+            }
+          ],
+          max_tokens: 300,
+          temperature: 0.2
+        });
+        const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
+        if (!answer) throw new Error("Réponse IA vide");
+        return Response.json({ answer, model: "@cf/meta/llama-3.1-8b-instruct", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     const detailRoutes: Record<string, { endpoint: string; cacheSeconds: number; needs: "slug" | "id" }> = {
       "/api/standings": { endpoint: "standings", cacheSeconds: 1800, needs: "slug" },
       "/api/topscorers": { endpoint: "topscorers", cacheSeconds: 1800, needs: "slug" },

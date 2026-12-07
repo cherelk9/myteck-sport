@@ -796,3 +796,27 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 .news-disclaimer{margin:16px 2px;color:#8a91a2;font-size:9px;line-height:1.7}
 .sport-toast.news:before{background:#8b65d9}
 @media(max-width:640px){.news-grid{grid-template-columns:1fr}.news-card>img{height:190px}.news-hero{padding:22px 18px;border-radius:19px}.news-search button{padding:0 11px}}
+
+/* Interactive M SPORT assistant and stats entry */
+.m-sport-chat{margin-top:17px;padding:clamp(17px,3vw,24px);border:1px solid #e5e8f2;border-radius:20px;background:#fff;box-shadow:0 9px 26px rgba(30,40,80,.05)}
+.m-sport-chat-heading{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.m-sport-chat-heading h2{margin:5px 0;font-size:22px;letter-spacing:-.05em}
+.m-sport-chat-heading p{margin:0;color:#81889a;font-size:10px;line-height:1.6}
+.m-sport-chat-heading>span{padding:7px 9px;border-radius:20px;background:#eef0ff;color:#5262d8;font-size:8px;font-weight:850}
+.m-sport-chat-messages{display:flex;flex-direction:column;gap:9px;max-height:350px;overflow:auto;margin:17px 0;padding:4px}
+.m-sport-chat-message{max-width:88%;padding:12px 14px;border-radius:14px;background:#f3f4fa;color:#30364e}
+.m-sport-chat-message.user{align-self:flex-end;background:#e9edff;color:#3446bd}
+.m-sport-chat-message.assistant{align-self:flex-start;border:1px solid #e9ebf2;background:#fff}
+.m-sport-chat-message b{font-size:9px;color:#5262d8}
+.m-sport-chat-message p{margin:5px 0 0;white-space:pre-wrap;font-size:11px;line-height:1.65}
+.m-sport-chat-empty{padding:16px;border:1px dashed #dce1f2;border-radius:13px;color:#7c8498;font-size:11px;line-height:1.7}
+.m-sport-chat-form{display:flex;gap:8px;padding:6px;border:1px solid #e3e7f0;border-radius:13px;background:#fafbfe}
+.m-sport-chat-form input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:9px;color:#30364e;font-size:11px}
+.m-sport-chat-form button{border:0;border-radius:10px;padding:0 15px;background:#5262df;color:#fff;font-size:10px;font-weight:850}
+.m-sport-chat-form button:disabled{opacity:.45}
+.m-sport-chat-quota{display:block;margin-top:9px;color:#949aab;font-size:8px}
+.stats-ai-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;padding:20px;border:1px solid #dfe4ff;border-radius:17px;background:linear-gradient(115deg,#f0f2ff,#fbfbff)}
+.stats-ai-entry h2{margin:5px 0;font-size:20px;letter-spacing:-.04em;color:#26315b}
+.stats-ai-entry p{margin:0;color:#7d859a;font-size:10px;line-height:1.6}
+.stats-ai-entry button{flex:0 0 auto;border:0;border-radius:11px;padding:12px 15px;background:#5262df;color:#fff;font-size:10px;font-weight:850}
+@media(max-width:560px){.m-sport-chat-heading{flex-direction:column}.m-sport-chat-form button{padding:0 10px}.stats-ai-entry{align-items:flex-start;flex-direction:column}.stats-ai-entry button{width:100%}}

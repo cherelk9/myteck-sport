@@ -288,7 +288,7 @@ export default {
       let liveMatches: unknown[] = [];
       let dayEvents: unknown[] = [];
       let liveSource = "aucun flux live configuré";
-      let scheduleSource = "non inclus dans les 3 calendriers gratuits quotidiens";
+      let scheduleSource = "TheSportsDB · jusqu’à 3 événements gratuits par requête";
 
       if (LIVE_SPORTS.has(sport)) {
         try {
@@ -663,7 +663,7 @@ async function syncScheduledFixtures(env: Env) {
       if (!response.ok) continue;
       const payload = await response.json() as { events?: FeedMatch[] | null };
       const events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
-      await env.CACHE.put("matches:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
       const next: Record<string, boolean> = {};

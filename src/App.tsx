@@ -218,6 +218,9 @@ export default function App() {
   const [picks, setPicks] = useState<Array<{ game: string; gameTimeUtc: string | null; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; confidence: string; verdict: string; leanOnly: boolean }>>([]);
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksError, setPicksError] = useState("");
+  const [pickAiAnswers, setPickAiAnswers] = useState<Record<string,string>>({});
+  const [pickAiLoading, setPickAiLoading] = useState<string | null>(null);
+  const [pickAiError, setPickAiError] = useState<Record<string,string>>({});
   const [profile, setProfile] = useState({ fullName: "", bio: "", city: "", phone: "", betPowerPhone: "", favoriteSports: "Football" });
   const [profileSaved, setProfileSaved] = useState(false);
   const day = dateKey(dayOffset, clock);
@@ -601,6 +604,30 @@ export default function App() {
     }
   };
 
+  const analyzePickWithAI = async (pick: (typeof picks)[number], key: string) => {
+    if (!online || pickAiLoading) return;
+    setPickAiLoading(key);
+    setPickAiError((current) => ({ ...current, [key]: "" }));
+    try {
+      const response = await fetch("/api/m-sport/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sport: picksSport,
+          question: "Explique cette estimation de façon prudente. Distingue la probabilité du modèle, la cote équitable et la cote bookmaker qui n'est pas fournie. Explique les limites, sans conseiller de mise ni garantir le résultat.",
+          context: JSON.stringify({ competition: picksLeague, game: pick.game, kickoff: pick.gameTimeUtc, market: pick.market, selection: pick.selection, modelProbabilityPct: pick.modelProbabilityPct, fairOdds: pick.fairOdds, confidence: pick.confidence, verdict: pick.verdict })
+        })
+      });
+      const payload = await response.json() as { answer?: string; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Analyse IA indisponible.");
+      setPickAiAnswers((current) => ({ ...current, [key]: payload.answer || "Aucune analyse retournée." }));
+    } catch (error) {
+      setPickAiError((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Analyse IA indisponible." }));
+    } finally {
+      setPickAiLoading(null);
+    }
+  };
+
   const sendMChat = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = chatInput.trim();
@@ -741,6 +768,9 @@ export default function App() {
           <div className="pick-values"><span className={"pick-confidence "+(pick.confidence==="HIGH"?"high":pick.confidence==="LONG-SHOT"?"low":"lean")}><i/>{pick.confidence==="HIGH"?"Confiance élevée":pick.confidence==="LONG-SHOT"?"Faible confiance":"Tendance"}</span><b>{pick.modelProbabilityPct === null ? "—" : pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div>
           <div className="pick-odds"><b>{pick.fairOdds === null ? "—" : pick.fairOdds.toFixed(2)}</b><small>Cote équitable IA</small></div>
           <p>{pick.verdict || "Estimation publiée par le fournisseur."}</p>
+          <div className="pick-ai-actions"><button onClick={()=>void analyzePickWithAI(pick,pick.game+"|"+pick.market+"|"+pick.selection)} disabled={!online || pickAiLoading!==null}>{pickAiLoading===pick.game+"|"+pick.market+"|"+pick.selection?"M SPORT analyse…":"✳ Expliquer avec M SPORT"}</button></div>
+          {pickAiError[pick.game+"|"+pick.market+"|"+pick.selection] && <p className="pick-ai-error">{pickAiError[pick.game+"|"+pick.market+"|"+pick.selection]}</p>}
+          {pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection] && <pre className="pick-ai-answer">{pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection]}</pre>}
         </article>)}</div>
         <p className="picks-disclaimer">Source : <a href="https://betbetter.world/api/" target="_blank" rel="noreferrer">Bet Better</a> · Licence CC BY 4.0. Les cotes équitables sont calculées à partir des probabilités du modèle : elles ne sont pas des cotes proposées par BetPower ou un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
       </section>}

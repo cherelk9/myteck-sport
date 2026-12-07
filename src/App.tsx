@@ -327,7 +327,7 @@ export default function App() {
       } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
         const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
         setSelectedCatalogSport(sport);
-        setActive(selected.name);
+        setActive(selected.name as Sport);
         setActivePage("sport");
       } else if (window.location.hash === "#news") setActivePage("news");
       else if (window.location.hash === "#scores") setActivePage("home");
@@ -644,7 +644,7 @@ export default function App() {
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
           {dailyAnalysisError && <div className="empty-state">{dailyAnalysisError}</div>}
-          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Le contrôle quotidien a été effectué. Aucune rencontre future vérifiée n’a été transmise pour cette discipline aujourd’hui ; M SPORT n’invente ni match ni pronostic.</div>}
+          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport fiable n’est disponible pour cette discipline aujourd’hui. Cela peut venir d’une absence de rencontres futures ou d’une source momentanément indisponible ; M SPORT n’invente ni match ni pronostic.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
         <section className="m-sport-chat">

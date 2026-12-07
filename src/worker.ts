@@ -436,6 +436,14 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
     await sendSportPush(env, { id, title, message, href: targetUrl });
   }
 }
+function scoreAlertTitle(sport: string): string {
+  const labels: Record<string, string> = {
+    football: "⚽ BUT !", hockey: "🏒 BUT !", basketball: "🏀 PANIER !",
+    cricket: "🏏 RUN !", baseball: "⚾ RUN !", tennis: "🎾 POINT !",
+    "table-tennis": "🏓 POINT !", badminton: "🏸 POINT !"
+  };
+  return labels[sport] ?? "🏆 SCORE !";
+}
 async function syncLiveEvents(env: Env) {
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
     try {
@@ -468,8 +476,8 @@ async function syncLiveEvents(env: Env) {
           const oldScore = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           const newScore = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           if (oldScore && newScore) {
-            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", "⚽ BUT ! " + teams.home, teams.home + " " + current.score + " " + teams.away);
-            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", "⚽ BUT ! " + teams.away, teams.home + " " + current.score + " " + teams.away);
+            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away);
+            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away);
           }
           if (feedIsLive(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) {
             await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away);

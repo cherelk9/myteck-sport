@@ -158,7 +158,8 @@ export default {
       if (!SPORTS[sport]) {
         return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
       }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const parsedDate = new Date(date + "T00:00:00Z");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) {
         return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
       }
 

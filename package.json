@@ -14,7 +14,8 @@
     "@vitejs/plugin-react": "4.3.4",
     "vite": "6.0.7",
     "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "react-dom": "19.0.0",
+    "@block65/webcrypto-web-push": "2.0.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20241230.0",

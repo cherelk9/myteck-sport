@@ -619,7 +619,7 @@ export default function App() {
         const sport = SPORT_CATALOG.find((item) => item.slug === selectedCatalogSport) ?? SPORT_CATALOG[0];
         return <section className="sport-page section">
           <div className="sport-page-kicker">ESPACE SPORTIF DÉDIÉ · MYTECK SPORT</div>
-          <div className="sport-page-title"><span>{sport.icon}</span><div><div className="eyebrow">{sport.group.toUpperCase()}</div><h1>{sport.name}</h1><p>{sport.description}</p></div><span className={sport.supported ? "coverage-badge connected" : "coverage-badge"}>{sport.supported ? "SOURCE CONNECTÉE" : "SOURCE À CONNECTER"}</span></div>
+          <div className="sport-page-title"><span>{sport.icon}</span><div><div className="eyebrow">{sport.group.toUpperCase()}</div><h1>{sport.name}</h1><p>{sport.description}</p></div><span className={sport.supported ? "coverage-badge connected" : "coverage-badge"}>{sport.supported ? "LIVE + CALENDRIER" : "CALENDRIER · LIVE NON DISPONIBLE"}</span></div>
           <div className="sport-filter-grid">
             <label>Championnat<select value={sportCompetition} onChange={(event) => setSportCompetition(event.target.value)}>{["Toutes", ...sport.competitions].map((value) => <option key={value}>{value}</option>)}</select></label>
             <label>Catégorie<select value={sportGender} onChange={(event) => setSportGender(event.target.value)}>{["Tous", ...sport.genders].map((value) => <option key={value}>{value}</option>)}</select></label>
@@ -631,10 +631,9 @@ export default function App() {
             <button onClick={() => { setActivePage("sport"); setDayOffset(-1); setLiveOnly(false); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>Résultats</button>
             <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Classements</button>
             <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Statistiques</button>
-            <button disabled title="Les fiches équipes et athlètes seront activées lorsque la source de cette discipline les fournira.">Équipes & athlètes</button>
           </div>
-          <div className="sport-data-banner"><b>{sport.supported ? "Données sportives disponibles selon la couverture du fournisseur" : "Cette discipline est au catalogue, mais son flux de données n'est pas encore connecté."}</b><span>{sport.supported ? "Les filtres de catégorie sont prêts ; les compétitions et statistiques apparaissent uniquement lorsque la source les fournit." : "Aucun score, classement ou événement fictif ne sera affiché. La connexion d'une source gratuite est nécessaire."}</span></div>
-          {sport.supported && <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>}
+          <div className="sport-data-banner"><b>{sport.supported ? "Scores en direct et calendrier selon les données du fournisseur." : "Le calendrier gratuit est interrogé ; aucun flux live fiable n’est encore connecté pour cette discipline."}</b><span>"Les événements, scores, classements et statistiques ne s’affichent que si les sources les transmettent réellement. TheSportsDB gratuit renvoie au maximum trois événements par requête."</span></div>
+          <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>
         </section>;
       })()}
       {activePage === "news" && <section className="news-page section" id="news">
@@ -689,7 +688,7 @@ export default function App() {
         {activePage === "home" && <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>}
         {activePage === "sport" && <div className="sport-filter-summary"><span>Filtrer</span><span>{sportGender === "Tous" ? "Toutes catégories" : sportGender}</span><span>{sportAge === "Tous" ? "Tous âges" : sportAge}</span><span>{sportCompetition}</span></div>}
         <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
-        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Rugby"].includes(active) && <div className="empty-state">Le catalogue {active} est prêt, mais aucune source gratuite de calendrier ou de scores n'est encore connectée pour cette discipline.</div>}
+        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Baseball", "Hockey", "Motorsport"].includes(active) && <div className="empty-state">Le calendrier gratuit de {active} est interrogé, mais aucun flux de scores en direct fiable n’est connecté pour cette discipline. Les rencontres s’affichent uniquement lorsque le fournisseur en retourne.</div>}
         {message && <div className="empty-state">{message}</div>}
         {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
         <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {

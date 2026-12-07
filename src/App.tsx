@@ -45,9 +45,30 @@ function normalizeMatches(data: MatchResponse): Match[] {
 }
 function matchTeams(match: Match) {
   return {
-    home: text(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe 1"),
-    away: text(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe 2")
+    home: text(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe à confirmer"),
+    away: text(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe à confirmer")
   };
+}
+function teamLogo(match: Match, side: "home" | "away"): string {
+  const keys = side === "home"
+    ? ["home_team_logo", "homeTeamLogo", "home_logo", "homeLogo", "strHomeTeamBadge", "homeBadge", "home_team_badge", "team1Badge", "team1Logo"]
+    : ["away_team_logo", "awayTeamLogo", "away_logo", "awayLogo", "strAwayTeamBadge", "awayBadge", "away_team_badge", "team2Badge", "team2Logo"];
+  for (const key of keys) {
+    const value = match[key];
+    if (typeof value === "string" && /^https?:\/\//i.test(value)) return value;
+    if (value && typeof value === "object") {
+      const item = value as Record<string, unknown>;
+      const url = item.url ?? item.logo ?? item.image ?? item.badge;
+      if (typeof url === "string" && /^https?:\/\//i.test(url)) return url;
+    }
+  }
+  return "";
+}
+function TeamBadge({ src, sport }: { src: string; sport: string }) {
+  const [failed, setFailed] = useState(false);
+  return <span className="team-badge" aria-hidden="true">
+    {src && !failed ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="team-crest-fallback">{sport === "football" ? "⚽" : sport === "basketball" ? "🏀" : "🏅"}</span>}
+  </span>;
 }
 function matchStatus(match: Match) {
   return text(match.status ?? match.state ?? match.strStatus ?? match.status_short, "Programmé");
@@ -351,13 +372,13 @@ export default function App() {
           <p>Les scores, les compétitions et l’analyse intelligente réunis dans une seule expérience sportive.</p>
           <div className="hero-actions"><a href="#scores" className="primary">Voir les rencontres <span>↗</span></a><span className="free-pill">Gratuit · Multisport · Hors ligne</span></div>
         </div>
-        <div className="hero-visual" aria-hidden="true"><div className="visual-ring ring-a" /><div className="visual-ring ring-b" /><div className="visual-core"><span className="visual-mark">M</span><span className="visual-caption">MYTECK<br /><b>SPORT</b></span></div><span className="visual-orbit-label label-top">LIVE CENTER</span><span className="visual-orbit-label label-bottom">MULTISPORT</span></div>
+        <div className="hero-visual" aria-hidden="true"><div className="hero-score-preview"><span className="live-dot">● EN DIRECT</span><div className="preview-teams"><span>⚽</span><b>LE MATCH<br />COMMENCE ICI</b><span>🏆</span></div><small>SCORES · STATS · ANALYSES</small></div></div>
       </section>
       <section className={activePage === "tv" ? "section page-hidden" : "section"} id="scores">
         <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{activePage === "sport" ? (SPORT_CATALOG.find((item) => item.slug === selectedCatalogSport)?.name + " · rencontres") : dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
         <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
         {activePage === "home" && <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>}
-        {activePage === "sport" && <div className="sport-filter-summary">Filtres sélectionnés : {sportGender === "Tous" ? "toutes catégories" : sportGender} · {sportAge === "Tous" ? "tous âges" : sportAge} · {sportCompetition}</div>}
+        {activePage === "sport" && <div className="sport-filter-summary"><span>Filtrer</span><span>{sportGender === "Tous" ? "Toutes catégories" : sportGender}</span><span>{sportAge === "Tous" ? "Tous âges" : sportAge}</span><span>{sportCompetition}</span></div>}
         <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
         {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Rugby"].includes(active) && <div className="empty-state">Le catalogue {active} est prêt, mais aucune source gratuite de calendrier ou de scores n'est encore connectée pour cette discipline.</div>}
         {message && <div className="empty-state">{message}</div>}
@@ -366,7 +387,7 @@ export default function App() {
           const teams = matchTeams(match);
           return <article className="match-card" key={key}>
             <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className={/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) ? "match-state is-live" : "match-state"}>{/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) && <i />} {matchStatus(match)}</span></div>
-            <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
+            <div className="teams"><div className="team-side"><TeamBadge src={teamLogo(match, "home")} sport={sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"} /><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div className="team-side"><TeamBadge src={teamLogo(match, "away")} sport={sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"} /><b>{teams.away}</b></div></div>
             <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div>
             {(() => {
               const prediction = buildPrediction(match, sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football");

@@ -1,8 +1,9 @@
+import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
-  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };\n  VAPID_PUBLIC_KEY?: string;\n  VAPID_PRIVATE_KEY?: string;\n  VAPID_SUBJECT?: string;
 }
 
 const SPORTS: Record<string, string> = {
@@ -151,6 +152,45 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/push/public-key" && request.method === "GET") {
+      if (!env.VAPID_PUBLIC_KEY) return Response.json({ error: "Notifications push non configurées." }, { status: 503, headers: JSON_HEADERS });
+      return Response.json({ publicKey: env.VAPID_PUBLIC_KEY }, { headers: JSON_HEADERS });
+    }
+
+    if (url.pathname === "/api/push/subscribe" && request.method === "POST") {
+      try {
+        const subscription = await request.json() as WebPushSubscription;
+        if (!subscription?.endpoint?.startsWith("https://") || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+          return Response.json({ error: "Abonnement push invalide." }, { status: 400, headers: JSON_HEADERS });
+        }
+        await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
+          .bind(subscription.endpoint, JSON.stringify(subscription)).run();
+        return Response.json({ ok: true }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Impossible d'enregistrer cet appareil." }, { status: 400, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/push/unsubscribe" && request.method === "POST") {
+      try {
+        const body = await request.json() as { endpoint?: string };
+        if (!body.endpoint?.startsWith("https://")) return Response.json({ error: "Abonnement invalide." }, { status: 400, headers: JSON_HEADERS });
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+        return Response.json({ ok: true }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Impossible de désactiver cet appareil." }, { status: 400, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/notifications" && request.method === "GET") {
+      try {
+        const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
+        return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/matches") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
@@ -250,3 +290,96 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
+type LiveState = { status: string; score: string; home: string; away: string };
+type FeedMatch = Record<string, unknown>;
+function feedText(value: unknown, fallback = ""): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    return feedText(item.name ?? item.title ?? item.displayName, fallback);
+  }
+  return fallback;
+}
+function feedStatus(match: FeedMatch): string {
+  return feedText(match.status ?? match.state ?? match.strStatus ?? match.status_short, "scheduled");
+}
+function feedScore(match: FeedMatch): string {
+  const home = match.home_score ?? match.homeScore ?? match.intHomeScore ?? match.score_home;
+  const away = match.away_score ?? match.awayScore ?? match.intAwayScore ?? match.score_away;
+  return home == null && away == null ? "VS" : feedText(home, "0") + " – " + feedText(away, "0");
+}
+function feedTeams(match: FeedMatch) {
+  return {
+    home: feedText(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe à confirmer"),
+    away: feedText(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe à confirmer")
+  };
+}
+function feedIsLive(status: string): boolean {
+  return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status);
+}
+async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return;
+  const vapid: VapidKeys = { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
+  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+  await Promise.all((rows.results ?? []).map(async (row) => {
+    try {
+      const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
+      const payload = await buildPushPayload({
+        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/icon-192.svg" },
+        options: { ttl: 300, urgency: "high", topic: notification.id.slice(0, 32) }
+      }, subscription, vapid);
+      const response = await fetch(subscription.endpoint, payload);
+      if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(row.endpoint).run();
+      }
+    } catch (error) {
+      console.error("Push delivery failed", error);
+    }
+  }));
+}
+async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string) {
+  const id = crypto.randomUUID();
+  const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, '/#scores')")
+    .bind(id, sport, eventKey, kind, title, message).run();
+  if ((inserted.meta?.changes ?? 0) > 0) {
+    await sendSportPush(env, { id, title, message, href: "/#scores" });
+  }
+}
+async function syncLiveEvents(env: Env) {
+  for (const sport of LIVE_SPORTS) {
+    try {
+      const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+      if (!response.ok) continue;
+      const payload = await response.json() as { matches?: FeedMatch[] };
+      const matches = Array.isArray(payload.matches) ? payload.matches : [];
+      const stateKey = "sport-notify-state:" + sport;
+      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
+      const next: Record<string, LiveState> = {};
+      for (const match of matches) {
+        const teams = feedTeams(match);
+        const id = String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? (teams.home + "-" + teams.away)).slice(0, 120);
+        const current = { status: feedStatus(match), score: feedScore(match), ...teams };
+        const old = previous[id];
+        if (old) {
+          if (!feedIsLive(old.status) && feedIsLive(current.status)) {
+            await storeSportNotification(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.");
+          }
+          const oldScore = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+          const newScore = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+          if (oldScore && newScore) {
+            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", "⚽ BUT ! " + teams.home, teams.home + " " + current.score + " " + teams.away);
+            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", "⚽ BUT ! " + teams.away, teams.home + " " + current.score + " " + teams.away);
+          }
+          if (feedIsLive(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) {
+            await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away);
+          }
+        }
+        next[id] = current;
+      }
+      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
+    } catch (error) {
+      console.error("Sports event sync failed", sport, error);
+    }
+  }
+}

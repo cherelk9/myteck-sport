@@ -60,6 +60,45 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/m-sport/chat" && request.method === "POST") {
+      const length = Number(request.headers.get("content-length") || 0);
+      if (length > 12000) return Response.json({ error: "Conversation trop volumineuse." }, { status: 413, headers: JSON_HEADERS });
+      try {
+        const body = await request.json() as { question?: string; sport?: string; context?: string; history?: Array<{ role: string; content: string }> };
+        const question = typeof body.question === "string" ? body.question.trim().slice(0, 1200) : "";
+        const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
+        const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
+        if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
+        if (!env.AI) return Response.json({ error: "Le service IA n'est pas activé." }, { status: 503, headers: JSON_HEADERS });
+        const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
+          role: message.role === "assistant" ? "assistant" : "user",
+          content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
+        })).filter((message) => message.content) : [];
+        const usageDay = new Date().toISOString().slice(0, 10);
+        const reservation = await env.DB.prepare(
+          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
+        ).bind(usageDay).first<{ request_count: number }>();
+        if (!reservation) return Response.json({ error: "Le quota gratuit partagé de M SPORT (5 requêtes par jour) est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
+        const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+          messages: [
+            { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Utilise les informations de contexte fournies, mais n'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Tu peux expliquer les règles, comparer des performances fournies et commenter les rapports quotidiens. Aucun conseil de pari, aucune certitude de résultat." },
+            { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
+            ...history,
+            { role: "user", content: question }
+          ],
+          max_tokens: 350,
+          temperature: 0.25
+        });
+        const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
+        if (!answer) throw new Error("Réponse IA vide");
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("M SPORT chat failed", error);
+        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/m-sport") {
       if (request.method !== "POST") {
         return Response.json({ error: "Méthode non autorisée." }, { status: 405, headers: JSON_HEADERS });

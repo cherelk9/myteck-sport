@@ -37,6 +37,48 @@ export default {
       }, { headers: JSON_HEADERS });
     }
 
+    const detailRoutes: Record<string, { endpoint: string; cacheSeconds: number; needs: "slug" | "id" }> = {
+      "/api/standings": { endpoint: "standings", cacheSeconds: 1800, needs: "slug" },
+      "/api/topscorers": { endpoint: "topscorers", cacheSeconds: 1800, needs: "slug" },
+      "/api/team": { endpoint: "team", cacheSeconds: 900, needs: "slug" },
+      "/api/player": { endpoint: "player", cacheSeconds: 3600, needs: "slug" },
+      "/api/match": { endpoint: "match", cacheSeconds: 60, needs: "id" }
+    };
+    const detail = detailRoutes[url.pathname];
+    if (detail) {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const identifier = (url.searchParams.get(detail.needs) || "").trim().toLowerCase();
+      if (!LIVE_SPORTS.has(sport)) {
+        return Response.json({ error: "Cette source détaillée ne couvre pas encore cette discipline." }, { status: 400, headers: JSON_HEADERS });
+      }
+      if (!/^[a-z0-9-]{2,80}$/.test(identifier)) {
+        return Response.json({ error: "Identifiant de compétition, équipe, joueur ou match invalide." }, { status: 400, headers: JSON_HEADERS });
+      }
+      const stat = url.searchParams.get("stat") === "assists" ? "assists" : "goals";
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+      const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat : "");
+      try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const upstreamUrl = new URL("https://sportscore.com/api/widget/" + detail.endpoint + "/");
+        upstreamUrl.searchParams.set("sport", sport);
+        upstreamUrl.searchParams.set(detail.needs, identifier);
+        upstreamUrl.searchParams.set("src", "myteck-sport");
+        if (detail.endpoint === "topscorers") {
+          upstreamUrl.searchParams.set("stat", stat);
+          upstreamUrl.searchParams.set("limit", String(limit));
+        }
+        if (detail.endpoint === "team") upstreamUrl.searchParams.set("limit", String(Math.min(30, limit)));
+        const upstream = await fetch(upstreamUrl.toString(), { headers: { Accept: "application/json" } });
+        if (!upstream.ok) throw new Error("SportScore HTTP " + upstream.status);
+        const body = await upstream.text();
+        await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Les données détaillées sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/matches") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);

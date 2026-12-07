@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm } from "./analysis";
+import { buildPrediction } from "./predictions";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
 type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
@@ -366,7 +367,20 @@ export default function App() {
           return <article className="match-card" key={key}>
             <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className={/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) ? "match-state is-live" : "match-state"}>{/live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(matchStatus(match)) && <i />} {matchStatus(match)}</span></div>
             <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
-            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
+            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div>
+            {(() => {
+              const prediction = buildPrediction(match, sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football");
+              return prediction ? <div className="prediction-card" aria-label="Pronostic indicatif M SPORT">
+                <div className="prediction-heading"><span>✳ M SPORT · PRONOSTIC</span><b>Fiabilité des données : {prediction.confidence}</b></div>
+                <div className="prediction-probabilities">
+                  <span><b>{prediction.home}%</b><small>1 · Domicile</small></span>
+                  {prediction.draw !== null && <span><b>{prediction.draw}%</b><small>N · Nul</small></span>}
+                  <span><b>{prediction.away}%</b><small>2 · Extérieur</small></span>
+                </div>
+                <p>{prediction.label}</p>
+                <small>{prediction.explanation}</small>
+              </div> : null;
+            })()}<button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>

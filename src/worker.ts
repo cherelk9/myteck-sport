@@ -31,6 +31,30 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> =
   motorsport: { sport: "racing", league: "f1" }
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
+const M_SPORT_AI_MODELS = [
+  "@cf/zai-org/glm-4.7-flash",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/qwen/qwen3-30b-a3b-fp8",
+  "@cf/meta/llama-3.1-8b-instruct-fp8"
+] as const;
+
+async function runMSportAI(env: Env, messages: Array<{ role: string; content: string }>, maxTokens: number, temperature: number) {
+  let lastError: unknown;
+  for (const model of M_SPORT_AI_MODELS) {
+    try {
+      const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature });
+      const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+      const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
+      if (answer.trim()) return { answer: answer.trim(), model };
+      lastError = new Error("Réponse IA vide pour " + model);
+    } catch (error) {
+      lastError = error;
+      console.warn("M SPORT provider fallback", model, error);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Aucun modèle Workers AI disponible");
+}
+
 
 function encodeBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -248,20 +272,13 @@ export default {
           "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
         ).bind(usageDay).first<{ request_count: number }>();
         if (!reservation) return Response.json({ error: "Le quota gratuit partagé de M SPORT (40 requêtes par jour) est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
-        const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-          messages: [
-            { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Utilise les informations de contexte fournies, mais n'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Tu peux expliquer les règles, comparer des performances fournies et commenter les rapports quotidiens. Aucun conseil de pari, aucune certitude de résultat." },
-            { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
-            ...history,
-            { role: "user", content: question }
-          ],
-          max_tokens: 350,
-          temperature: 0.25
-        });
-        const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-        const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
-        if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        const completion = await runMSportAI(env, [
+          { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Un autre modèle peut reprendre la conversation : conserve exactement le même rôle, le ton et les consignes. L'historique fourni est ta mémoire de travail ; résume mentalement les faits utiles avant de répondre, sans annoncer un changement de modèle. N'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Aucun conseil de pari, aucune certitude de résultat." },
+          { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
+          ...history,
+          { role: "user", content: question }
+        ], 350, 0.25);
+        return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
@@ -300,24 +317,11 @@ export default {
         if (!reservation) {
           return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
         }
-        const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-          messages: [
-            {
-              role: "system",
-              content: "Tu es M SPORT, analyste sportif multisport. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites."
-            },
-            {
-              role: "user",
-              content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData)
-            }
-          ],
-          max_tokens: 300,
-          temperature: 0.2
-        });
-        const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-        const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
-        if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        const completion = await runMSportAI(env, [
+          { role: "system", content: "Tu es M SPORT, analyste sportif multisport. Un autre modèle peut reprendre cette tâche : applique les mêmes consignes sans annoncer de changement. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites." },
+          { role: "user", content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData) }
+        ], 300, 0.2);
+        return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -447,6 +451,30 @@ export default {
       } catch (error) {
         console.error("Bet Better picks unavailable", error);
         return Response.json({ error: "Le flux de pronostics est momentanément indisponible. Réessaie plus tard." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/tv/videos" && request.method === "GET") {
+      const cacheKey = "tv:world-athletics:official-feed";
+      try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const feed = await fetch("https://www.youtube.com/feeds/videos.xml?channel_id=UCQk7fWv15ChjMJLCRVmtApw", { headers: { Accept: "application/atom+xml, application/xml" } });
+        if (!feed.ok) throw new Error("Official video feed HTTP " + feed.status);
+        const xml = await feed.text();
+        const videos = [...xml.matchAll(/<entry>([\\s\\S]*?)<\\/entry>/g)].slice(0, 12).map((match) => {
+          const entry = match[1];
+          const id = entry.match(/<yt:videoId>([^<]+)<\\/yt:videoId>/)?.[1] ?? "";
+          const title = entry.match(/<title>([\\s\\S]*?)<\\/title>/)?.[1]?.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">") ?? "Vidéo officielle";
+          const published = entry.match(/<published>([^<]+)<\\/published>/)?.[1] ?? "";
+          return { id, title, published, embedUrl: id ? "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=0&rel=0" : "" };
+        }).filter((video) => /^[a-zA-Z0-9_-]{11}$/.test(video.id));
+        const payload = JSON.stringify({ provider: "World Athletics · chaîne officielle", videos, updatedAt: new Date().toISOString(), live: false });
+        await env.CACHE.put(cacheKey, payload, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(payload, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Official TV video feed unavailable", error);
+        return Response.json({ error: "Les vidéos officielles sont momentanément indisponibles.", videos: [] }, { status: 502, headers: JSON_HEADERS });
       }
     }
 

@@ -223,6 +223,12 @@ export default function App() {
   const [pickAiError, setPickAiError] = useState<Record<string,string>>({});
   const [profile, setProfile] = useState({ fullName: "", bio: "", city: "", phone: "", betPowerPhone: "", favoriteSports: "Football" });
   const [profileSaved, setProfileSaved] = useState(false);
+  const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "anonymous" | "unconfigured">("loading");
+  const [authEmail, setAuthEmail] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const day = dateKey(dayOffset, clock);
 
@@ -396,6 +402,20 @@ export default function App() {
   }, [activePage, newsSearchTerm, online]);
 
   useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then(async response => {
+        const payload = await response.json() as { authenticated?: boolean; configured?: boolean; email?: string };
+        if (!response.ok) throw new Error("Auth status unavailable");
+        if (cancelled) return;
+        if (payload.authenticated) { setAuthEmail(payload.email || ""); setAuthStatus("authenticated"); }
+        else setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
+      })
+      .catch(() => { if (!cancelled) setAuthStatus("unconfigured"); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     try {
       const saved = localStorage.getItem("myteck-sport-profile-v1");
       if (saved) setProfile((current) => ({ ...current, ...JSON.parse(saved) }));
@@ -553,6 +573,27 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
+  const submitLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loginLoading) return;
+    setLoginLoading(true); setLoginError("");
+    try {
+      const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }) });
+      const payload = await response.json() as { authenticated?: boolean; email?: string; error?: string };
+      if (!response.ok || !payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
+      setAuthEmail(payload.email || loginEmail.trim());
+      setLoginPassword("");
+      window.location.reload();
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Connexion impossible.");
+    } finally { setLoginLoading(false); }
+  };
+
+  const logout = async () => {
+    try { await fetch("/api/auth/logout", { method: "POST" }); } catch { /* cookie expires on server if the request reaches it */ }
+    window.location.reload();
+  };
+
   const installApp = async () => {
     if (installPrompt) {
       await installPrompt.prompt();
@@ -690,6 +731,9 @@ export default function App() {
     }
   };
 
+  if (authStatus === "loading") return <main className="auth-shell"><div className="auth-loading"><img src="/icons/myteck-sport-emblem.svg" alt="" /><span>Préparation de ton espace MYTECK SPORT…</span></div></main>;
+  if (authStatus === "anonymous") return <main className="auth-shell"><section className="auth-card"><img src="/icons/myteck-sport-emblem.svg" alt="MYTECK SPORT" /><div className="eyebrow">ESPACE PRIVÉ · ACCÈS RESTREINT</div><h1>Bienvenue sur <span>MYTECK SPORT</span></h1><p>Connecte-toi avec l'une des deux adresses autorisées.</p><form onSubmit={(event)=>void submitLogin(event)}><label>Adresse e-mail<input type="email" autoComplete="username" value={loginEmail} onChange={event=>setLoginEmail(event.target.value)} required /></label><label>Mot de passe<input type="password" autoComplete="current-password" value={loginPassword} onChange={event=>setLoginPassword(event.target.value)} required /></label><button type="submit" disabled={loginLoading}>{loginLoading?"Connexion…":"Se connecter"}</button>{loginError&&<small className="auth-error">{loginError}</small>}</form><small className="auth-foot">Accès réservé aux deux comptes personnels configurés par le propriétaire.</small></section></main>;
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -788,7 +832,7 @@ export default function App() {
           <label>Sport préféré<input value={profile.favoriteSports} onChange={e=>setProfile({...profile,favoriteSports:e.target.value})} placeholder="Football, basketball…"/></label>
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}
         </form>
-        <div className="profile-security-note">Accès privé à deux comptes : en attente des deux adresses e-mail et du mot de passe commun que tu as annoncé. Aucun mot de passe ne sera enregistré dans le code source.</div>
+        <div className="profile-security-note">{authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
       </section>}
       {activePage === "news" && <section className="news-page section" id="news">
         <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>

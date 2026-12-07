@@ -1,9 +1,11 @@
+import { DurableObject } from "cloudflare:workers";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
   AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  SPORTS_SCHEDULER: DurableObjectNamespace<SportsScheduler>;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
@@ -34,8 +36,15 @@ const JSON_HEADERS = {
 };
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    ctx.waitUntil(ensureSportsScheduler(env).catch((error) => console.error("Sports scheduler bootstrap failed", error)));
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/scheduler/start" && request.method === "POST") {
+      await ensureSportsScheduler(env);
+      const nextAlarm = await env.SPORTS_SCHEDULER.getByName("myteck-sport-global").status();
+      return Response.json({ started: nextAlarm !== null, nextAlarm: nextAlarm ? new Date(nextAlarm).toISOString() : null }, { headers: JSON_HEADERS });
+    }
 
     if (url.pathname === "/api/health") {
       try {
@@ -373,12 +382,6 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-  async scheduled(controller: ScheduledController, env: Env) {
-    if (controller.cron === "0 5 * * *") await generateDailyAnalyses(env);
-    else if (controller.cron === "0 * * * *") await syncScheduledFixtures(env);
-    else if (controller.cron === "15 * * * *") await syncNewsEvents(env);
-    else await syncLiveEvents(env);
-  }
 };
 
 type LiveState = { status: string; score: string; home: string; away: string };

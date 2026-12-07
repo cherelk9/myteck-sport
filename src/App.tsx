@@ -157,6 +157,10 @@ export default function App() {
   const [sportAge, setSportAge] = useState("Tous");
   const [sportCompetition, setSportCompetition] = useState("Toutes");
   const [tvQuery, setTvQuery] = useState("");
+  const [tvMode, setTvMode] = useState<"live" | "replay">("live");
+  const [tvSelectedMatch, setTvSelectedMatch] = useState<Match | null>(null);
+  const [tvDetails, setTvDetails] = useState<unknown>(null);
+  const [tvDetailsLoading, setTvDetailsLoading] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
@@ -390,6 +394,21 @@ export default function App() {
       .finally(() => { if (!cancelled) setPicksLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);
+
+  useEffect(() => {
+    if (!tvSelectedMatch || !online) { setTvDetails(null); return; }
+    const id = text(tvSelectedMatch.id ?? tvSelectedMatch.eventId ?? tvSelectedMatch.idEvent ?? tvSelectedMatch.fixture_id, "");
+    const sport = text(tvSelectedMatch.sport ?? tvSelectedMatch.sport_id, "football").toLowerCase();
+    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); return; }
+    let cancelled = false;
+    setTvDetailsLoading(true);
+    fetch("/api/match?sport=" + encodeURIComponent(sport) + "&id=" + encodeURIComponent(id), { cache: "no-store" })
+      .then(async response => { const payload = await response.json() as Record<string, unknown>; if (!response.ok) throw new Error("Détails du match indisponibles"); return payload; })
+      .then(payload => { if (!cancelled) setTvDetails(payload); })
+      .catch(() => { if (!cancelled) setTvDetails(null); })
+      .finally(() => { if (!cancelled) setTvDetailsLoading(false); });
+    return () => { cancelled = true; };
+  }, [tvSelectedMatch, online]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
@@ -750,10 +769,17 @@ Quota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLim
         <div className="analysis-data-note">M SPORT vérifie quotidiennement les 20 disciplines. Les données viennent de SportScore, des tableaux ESPN publics et de TheSportsDB (offre gratuite limitée à 3 événements par requête). Les rapports indiquent la source utilisée ; lorsqu’aucune rencontre fiable n’est fournie, aucun pronostic n’est fabriqué. Le direct et les alertes de score restent disponibles uniquement pour les disciplines disposant d’un flux live vérifié.</div>
       </section>}
       {activePage === "tv" && <section className="tv-page section">
-        <div className="tv-hero"><div className="eyebrow">DIFFUSIONS ET CONTENUS AUTORISÉS</div><h1>SPORT <span>TV</span></h1><p>Retrouve les plateformes officielles qui proposent des événements, directs ou replays sportifs. La disponibilité dépend des droits de diffusion dans ton pays.</p><div className="tv-status">● SOURCES OFFICIELLES · AUCUN FLUX PIRATE</div></div>
-        <div className="tv-toolbar"><div><div className="eyebrow">GUIDE DES DIFFUSEURS</div><h2>Regarder le sport</h2></div><input value={tvQuery} onChange={(event) => setTvQuery(event.target.value)} placeholder="Rechercher un sport ou une chaîne…" aria-label="Rechercher une chaîne ou un sport" /></div>
-        <div className="tv-grid">{TV_SOURCES.filter((source) => (source.name + " " + source.category + " " + source.description).toLowerCase().includes(tvQuery.toLowerCase())).map((source) => <article className="tv-card" key={source.name}><div className="tv-card-icon">▶</div><div className="eyebrow">{source.category.toUpperCase()}</div><h3>{source.name}</h3><p>{source.description}</p><span>{source.availability}</span><a href={source.url} target="_blank" rel="noreferrer">Visiter la plateforme officielle ↗</a></article>)}</div>
-        <div className="tv-legal-note"><b>À savoir</b><p>MYTECK SPORT ne retransmet pas et n'héberge pas les vidéos. Cette rubrique référence des plateformes officielles. Un lien externe ne garantit pas qu'un match précis soit gratuit ou accessible au Cameroun : les droits et restrictions géographiques restent ceux du diffuseur.</p></div>
+        <div className="tv-hero"><div className="eyebrow">MYTECK SPORT · CENTRE VIDÉO & TACTIQUE</div><h1>SPORT <span>TV</span></h1><p>Retrouve les rencontres en cours, consulte leur centre tactique et accède aux directs et replays proposés par les diffuseurs officiels.</p><div className="tv-status">● DIRECTS & REPLAYS · SOURCES AUTORISÉES</div></div>
+        <div className="tv-mode-switch"><button className={tvMode==="live"?"active":""} onClick={()=>{setTvMode("live");setTvSelectedMatch(null);}}>● En direct</button><button className={tvMode==="replay"?"active":""} onClick={()=>{setTvMode("replay");setTvSelectedMatch(null);}}>↺ Rediffusions</button></div>
+        {tvMode==="live" && <div className="tv-live-board"><div className="tv-toolbar"><div><div className="eyebrow">RENCONTRES EN COURS</div><h2>Centre tactique</h2></div><span>{shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).length} direct(s) détecté(s)</span></div>
+          {shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).map(({match,key,sportLabel})=><article className="tv-live-match" key={key}><div><small>{text(match.competition ?? match.league,sportLabel)} · {matchStatus(match)}</small><b>{matchTeams(match).home} <span>{matchScore(match)}</span> {matchTeams(match).away}</b></div><button onClick={()=>{setTvSelectedMatch(match);setSelectedSport(sportKeys[sportLabel as Exclude<Sport,"Tous">]||"football");}}>Ouvrir le centre ↗</button></article>)}
+          {!shown.some(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))) && <div className="empty-state">Aucun direct détecté dans les flux connectés à cet instant. Les rencontres seront listées dès qu'une source fiable signale leur démarrage.</div>}
+          {tvSelectedMatch && <div className="tv-tactical-screen"><div className="tv-tactical-head"><div><div className="eyebrow">ÉCRAN DE SUIVI</div><h3>{matchTeams(tvSelectedMatch).home} – {matchTeams(tvSelectedMatch).away}</h3></div><button onClick={()=>setTvSelectedMatch(null)}>Fermer ×</button></div><div className="tv-scoreboard"><b>{matchTeams(tvSelectedMatch).home}</b><strong>{matchScore(tvSelectedMatch)}</strong><b>{matchTeams(tvSelectedMatch).away}</b><small>{matchStatus(tvSelectedMatch)} · {matchTime(tvSelectedMatch)}</small></div><div className="tv-event-feed"><b>Actions & statistiques transmises</b>{tvDetailsLoading&&<p>Chargement des détails du match…</p>}{findRows(tvDetails).length>0?findRows(tvDetails).slice(0,16).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed"],"•")}′ · {rowField(event,["type","event","detail","description","name"],"Événement communiqué par la source")}</p>):!tvDetailsLoading&&<p>Le fournisseur ne transmet pas encore de chronologie détaillée pour cette rencontre. Le score et le statut restent affichés ; aucune action ni trajectoire n'est simulée.</p>}</div></div>}
+        </div>}
+        {tvMode==="replay" && <div className="tv-replay-board"><div className="eyebrow">REDIFFUSIONS OFFICIELLES</div><h2>Revoir les temps forts</h2><p>Les replays dépendent du diffuseur et des droits dans ton pays. MYTECK SPORT ne copie ni n'héberge de flux vidéo.</p></div>}
+        <div className="tv-toolbar"><div><div className="eyebrow">PLATEFORMES OFFICIELLES</div><h2>{tvMode==="live"?"Regarder en direct":"Voir les rediffusions"}</h2></div><input value={tvQuery} onChange={(event) => setTvQuery(event.target.value)} placeholder="Rechercher un sport ou une chaîne…" aria-label="Rechercher une chaîne ou un sport" /></div>
+        <div className="tv-grid">{TV_SOURCES.filter((source) => (source.name + " " + source.category + " " + source.description).toLowerCase().includes(tvQuery.toLowerCase())).map((source) => <article className="tv-card" key={source.name}><div className="tv-card-icon">▶</div><div className="eyebrow">{source.category.toUpperCase()}</div><h3>{source.name}</h3><p>{source.description}</p><div className="tv-availability"><span className="tv-live-star">★ Direct selon droits</span><span className="tv-replay-star">★ Replay selon droits</span></div><span>{source.availability}</span><a href={source.url} target="_blank" rel="noreferrer">Ouvrir la plateforme officielle ↗</a></article>)}</div>
+        <div className="tv-legal-note"><b>Transparence</b><p>Les indicateurs signalent que la plateforme propose parfois ces formats, pas qu'un match précis est disponible gratuitement au Cameroun. Le centre tactique affiche uniquement les données de match effectivement fournies par les API. La vidéo intégrée dépend des droits et des lecteurs officiels.</p></div>
       </section>}
       <section className="hero" style={{ display: activePage === "home" ? undefined : "none" }}>
         <div className="hero-copy">

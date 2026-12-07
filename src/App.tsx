@@ -131,6 +131,16 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
+function pickOutcomeLabel(pick: { game: string; market: string; selection: string }, sport: string): string {
+  if (sport !== "football" || !/head to head|moneyline|match winner/i.test(pick.market)) return pick.selection;
+  const [away, home] = pick.game.split(" @ ");
+  const choice = pick.selection.trim();
+  if (choice === home || /^(home|1|v1)$/i.test(choice)) return "V1 · " + (home || choice);
+  if (choice === away || /^(away|2|v2)$/i.test(choice)) return "V2 · " + (away || choice);
+  if (/draw|tie|drawn|nul/i.test(choice)) return "N · Match nul";
+  return choice;
+}
+
 function playSportNotificationSound() {
   try {
     const AudioContextConstructor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -835,7 +845,7 @@ export default function App() {
         {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucun pronostic gratuit publié pour cette compétition à cet instant. Le flux se renouvelle plusieurs fois par jour ; aucun événement ni cote n'est inventé.</div>}
         <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
-          <div className="pick-market"><span>{pick.market}</span><b>{pick.selection || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>
+          <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>
           <div className="pick-values"><span className={"pick-confidence "+(pick.confidence==="HIGH"?"high":pick.confidence==="LONG-SHOT"?"low":"lean")}><i/>{pick.confidence==="HIGH"?"Confiance élevée":pick.confidence==="LONG-SHOT"?"Faible confiance":"Tendance"}</span><b>{pick.modelProbabilityPct === null ? "—" : pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div>
           <div className="pick-odds"><b>{pick.fairOdds === null ? "—" : pick.fairOdds.toFixed(2)}</b><small>Cote équitable IA</small></div>
           <p>{pick.verdict || "Estimation publiée par le fournisseur."}</p>

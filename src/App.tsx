@@ -27,12 +27,15 @@ function normalizeMatches(data: MatchResponse): Match[] {
   const live = Array.isArray(data.matches) ? data.matches : [];
   const fixtures = Array.isArray(data.events) ? data.events : Array.isArray(data.data) ? data.data : [];
   const seen = new Set(live.map((item) => {
+    const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
+    if (identity !== undefined && identity !== null) return String(identity).toLowerCase();
     const teams = matchTeams(item);
     return (teams.home + "|" + teams.away).toLowerCase();
   }));
   return [...live, ...fixtures.filter((item) => {
+    const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
     const teams = matchTeams(item);
-    const key = (teams.home + "|" + teams.away).toLowerCase();
+    const key = identity !== undefined && identity !== null ? String(identity).toLowerCase() : (teams.home + "|" + teams.away).toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -242,7 +245,7 @@ export default function App() {
     const teams = matchTeams(match);
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
     const status = matchStatus(match).toLocaleLowerCase();
-    const isLive = /live|in progress|1st half|2nd half|quarter|period|en cours|mi-temps/.test(status);
+    const isLive = /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/.test(status);
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive);
   }), [shown, query, liveOnly]);
 

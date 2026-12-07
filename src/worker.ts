@@ -411,12 +411,22 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
   }
 }
 async function syncLiveEvents(env: Env) {
-  for (const sport of LIVE_SPORTS) {
+  for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
     try {
-      const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
-      if (!response.ok) continue;
-      const payload = await response.json() as { matches?: FeedMatch[] };
-      const matches = Array.isArray(payload.matches) ? payload.matches : [];
+      let matches: FeedMatch[] = [];
+      if (LIVE_SPORTS.has(sport)) {
+        try {
+          const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+          if (response.ok) {
+            const payload = await response.json() as { matches?: FeedMatch[] };
+            matches = Array.isArray(payload.matches) ? payload.matches : [];
+          }
+        } catch { /* try the ESPN fallback below */ }
+      }
+      if (!matches.length && ESPN_FEEDS[sport]) {
+        matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10));
+      }
+      if (!matches.length) continue;
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};

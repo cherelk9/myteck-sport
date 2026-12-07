@@ -10,20 +10,22 @@ interface Env {
 }
 
 const SPORTS: Record<string, string> = {
-  football: "Soccer",
-  basketball: "Basketball",
-  cricket: "Cricket",
-  tennis: "Tennis",
-  rugby: "Rugby",
-  volleyball: "Volleyball",
-  handball: "Handball",
-  baseball: "Baseball",
-  motorsport: "Motorsport"
+  football: "Soccer", basketball: "Basketball", cricket: "Cricket", tennis: "Tennis",
+  rugby: "Rugby", volleyball: "Volleyball", handball: "Handball", baseball: "Baseball",
+  motorsport: "Motorsport", boxing: "Boxing", mma: "MMA", cycling: "Cycling",
+  athletics: "Athletics", swimming: "Swimming", golf: "Golf", hockey: "Hockey",
+  "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
-// TheSportsDB free Schedule Day endpoint allows only 3 calls per day.
-// Restrict it to three priority sports and cache each daily result for 24h.
-const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);\nconst ESPN_FEEDS: Record<string, { sport: string; league: string }> = {\n  football: { sport: "soccer", league: "eng.1" },\n  basketball: { sport: "basketball", league: "nba" },\n  baseball: { sport: "baseball", league: "mlb" },\n  hockey: { sport: "hockey", league: "nhl" },\n  motorsport: { sport: "racing", league: "f1" }\n};
+// TheSportsDB free Schedule Day endpoint allows only three requests per day.
+const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);
+const ESPN_FEEDS: Record<string, { sport: string; league: string }> = {
+  football: { sport: "soccer", league: "eng.1" },
+  basketball: { sport: "basketball", league: "nba" },
+  baseball: { sport: "baseball", league: "mlb" },
+  hockey: { sport: "hockey", league: "nhl" },
+  motorsport: { sport: "racing", league: "f1" }
+};
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"

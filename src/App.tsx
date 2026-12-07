@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm } from "./analysis";
 import { buildPrediction } from "./predictions";
@@ -487,7 +487,7 @@ export default function App() {
     }
   };
 
-  const sendMChat = async (event: React.FormEvent<HTMLFormElement>) => {
+  const sendMChat = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = chatInput.trim();
     if (!question || chatLoading || !online) return;

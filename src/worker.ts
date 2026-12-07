@@ -758,7 +758,7 @@ async function ensureSportsScheduler(env: Env): Promise<void> {
     schedulerBootstrapPromise = (async () => {
       const bootKey = "sports-scheduler:bootstrapped";
       if (await env.CACHE.get(bootKey)) return;
-      await env.SPORTS_SCHEDULER.getByName("myteck-sport-global").start();
+      await env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global")).start();
       await env.CACHE.put(bootKey, "1", { expirationTtl: 7 * 86400 });
     })();
   }

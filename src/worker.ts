@@ -328,6 +328,7 @@ export default {
 
       const provider = [
         LIVE_SPORTS.has(sport) ? "SportScore" : null,
+        liveSource.includes("ESPN") ? "ESPN (flux public non officiel)" : null,
         DAILY_SCHEDULE_SPORTS.has(sport) ? "TheSportsDB" : null
       ].filter(Boolean).join(" + ") || "Aucune source gratuite configurée";
       return Response.json({
@@ -349,6 +350,7 @@ export default {
   },
   async scheduled(controller: ScheduledController, env: Env) {
     if (controller.cron === "0 5 * * *") await generateDailyAnalyses(env);
+    else if (controller.cron === "*/15 * * * *") await syncNewsEvents(env);
     else await syncLiveEvents(env);
   }
 };

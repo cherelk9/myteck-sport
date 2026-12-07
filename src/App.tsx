@@ -43,10 +43,11 @@ function todayKey() {
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
   const [online, setOnline] = useState(navigator.onLine);
+  const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
-  const day = todayKey();
+  const day = new Date(Date.now() + dayOffset * 86400000).toISOString().slice(0, 10);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -58,7 +59,7 @@ export default function App() {
   }, []);
 
   const refresh = async () => {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine || dayOffset !== 0) return;
     setLoading(true);
     setMessage("");
     const entries: Array<[string, string]> = active === "Tous"
@@ -91,11 +92,11 @@ export default function App() {
         const cached = await readSnapshot<MatchResponse>(key + ":" + day).catch(() => null);
         if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload, savedAt: cached.savedAt } }));
       }
-      if (!cancelled && navigator.onLine) void refresh();
+      if (!cancelled && navigator.onLine && dayOffset === 0) void refresh();
     };
     void load();
     return () => { cancelled = true; };
-  }, [active, day]);
+  }, [active, day, dayOffset]);
 
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
@@ -120,9 +121,10 @@ export default function App() {
         <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
       </section>
       <section className="section" id="scores">
-        <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>Les rencontres du jour</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
+        <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
+        <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
         <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>
-        <div className="data-toolbar"><span>{shown.length} rencontre(s) enregistrée(s)</span><button onClick={() => void refresh()} disabled={loading || !online}>{loading ? "Actualisation…" : "↻ Actualiser"}</button></div>
+        <div className="data-toolbar"><span>{shown.length} rencontre(s) enregistrée(s)</span><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div>
         {message && <div className="empty-state">{message}</div>}
         {!shown.length && !message && <div className="empty-state">{online ? "Chargement des données sportives…" : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
         <div className="match-grid">{shown.map(({ match, key, sportLabel, savedAt, provider }) => {

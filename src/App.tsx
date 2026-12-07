@@ -10,6 +10,7 @@ const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football"
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
+type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture"; createdAt: number; read: boolean };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -104,6 +105,45 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
+function isLiveStatus(value: string) { return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(value); }
+function notificationEvents(sport: string, payload: MatchResponse): SportNotification[] {
+  if (typeof window === "undefined") return [];
+  const storageKey = "myteck-sport-match-state-v1";
+  const notificationKey = "myteck-sport-notifications-v1";
+  let previous: Record<string, { score: string; status: string; home: string; away: string }> = {};
+  let notifications: SportNotification[] = [];
+  try { previous = JSON.parse(localStorage.getItem(storageKey) || "{}"); } catch { previous = {}; }
+  try { notifications = JSON.parse(localStorage.getItem(notificationKey) || "[]"); } catch { notifications = []; }
+  const next = { ...previous };
+  const events: SportNotification[] = [];
+  for (const match of normalizeMatches(payload)) {
+    const teams = matchTeams(match);
+    const id = String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? (teams.home + "-" + teams.away)).slice(0, 120);
+    const key = sport + ":" + id;
+    const current = { score: matchScore(match), status: matchStatus(match), home: teams.home, away: teams.away };
+    const old = previous[key];
+    if (old) {
+      if (!isLiveStatus(old.status) && isLiveStatus(current.status)) events.push({ id: key + ":live:" + Date.now(), title: "Le match a commencé", message: teams.home + " – " + teams.away + " est maintenant en direct.", href: "/#scores", kind: "live", createdAt: Date.now(), read: false });
+      const oldGoals = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+      const newGoals = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+      if (oldGoals && newGoals) {
+        const homeChanged = Number(newGoals[1]) > Number(oldGoals[1]);
+        const awayChanged = Number(newGoals[2]) > Number(oldGoals[2]);
+        if (homeChanged || awayChanged) {
+          const scorer = homeChanged ? teams.home : teams.away;
+          events.push({ id: key + ":goal:" + Date.now(), title: "⚽ BUT ! " + scorer, message: teams.home + " " + current.score + " " + teams.away, href: "/#scores", kind: "goal", createdAt: Date.now(), read: false });
+        }
+      }
+    }
+    next[key] = current;
+  }
+  if (events.length) {
+    notifications = [...events, ...notifications].slice(0, 60);
+    try { localStorage.setItem(notificationKey, JSON.stringify(notifications)); } catch { /* storage may be full */ }
+  }
+  try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+  return events;
+}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
@@ -114,6 +154,9 @@ export default function App() {
   const [activePage, setActivePage] = useState<"home" | "sport" | "tv">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifications, setNotifications] = useState<SportNotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [toast, setToast] = useState<SportNotification | null>(null);
   const [sportGender, setSportGender] = useState("Tous");
   const [sportAge, setSportAge] = useState("Tous");
   const [sportCompetition, setSportCompetition] = useState("Toutes");
@@ -142,6 +185,7 @@ export default function App() {
 
   useEffect(() => {
     const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
+    try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -341,8 +385,10 @@ export default function App() {
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><a href="#classements" onClick={() => setActivePage("home")}>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}>M SPORT</a><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
-        <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
+        <div className="topbar-tools"><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>♧{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
+      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div><button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.hash = "scores"; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
+      {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.hash = "scores"; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
         <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button>

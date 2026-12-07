@@ -524,7 +524,7 @@ async function generateDailyAnalyses(env: Env) {
         const status = feedStatus(match);
         if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
         const score = feedScore(match);
-        if (score !== "VS" && !/^0\\s*[–-]\\s*0$/.test(score)) return false;
+        if (score !== "VS" && !/^0\s*[–-]\s*0$/.test(score)) return false;
         const teams = feedTeams(match);
         return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
       }).slice(0, 8);

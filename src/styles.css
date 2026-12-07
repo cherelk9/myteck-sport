@@ -903,3 +903,5 @@ body{background:#f5f7f5;color:var(--sport-ink)}
   .sidebar-tv { background:#eef0ff;color:#4f5ed4;border-color:#dfe2ff; }
   .sidebar-tv b { color:#777fe0; }
 }
+
+.sport-toast.analysis:before{background:#5262df}

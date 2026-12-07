@@ -558,7 +558,7 @@ async function generateDailyAnalyses(env: Env) {
 }
 
 
-type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 function decodeXml(value: string): string {
   return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
@@ -574,6 +574,8 @@ function parseNewsRss(xml: string): NewsArticle[] {
   return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 20).map((match) => {
     const block = match[1];
     const image = block.match(/<(?:media:content|media:thumbnail)[^>]*url=["']([^"']+)["']/i)?.[1];
+    const mediaContent = block.match(/<media:content[^>]*>/i)?.[0] ?? "";
+    const video = /(?:type|medium)=["']video["']/i.test(mediaContent) ? mediaContent.match(/url=["']([^"']+)["']/i)?.[1] : undefined;
     const source = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] ?? "";
     return {
       title: rssTag(block, "title"),
@@ -581,7 +583,8 @@ function parseNewsRss(xml: string): NewsArticle[] {
       description: rssTag(block, "description"),
       source: decodeXml(source) || "Source éditoriale",
       publishedAt: rssTag(block, "pubDate"),
-      ...(image ? { image } : {})
+      ...(image && !video ? { image } : {}),
+      ...(video ? { video } : {})
     };
   }).filter((article) => article.title && article.link.startsWith("http"));
 }

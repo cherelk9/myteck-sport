@@ -68,6 +68,21 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   for (const key of keys) if (row[key] !== undefined && row[key] !== null) return text(row[key], fallback);
   return fallback;
 }
+
+function recentForm(match: Match, side: "home" | "away"): string {
+  const candidates = side === "home"
+    ? [match.home_form, match.homeForm, match.form_home, match.formHome, match.home_last_5, match.homeLast5]
+    : [match.away_form, match.awayForm, match.form_away, match.formAway, match.away_last_5, match.awayLast5];
+  const value = candidates.find((item) => typeof item === "string" || Array.isArray(item));
+  if (Array.isArray(value)) return value.map((item) => text(item, "").toUpperCase()).join("").replace(/[^WDL]/g, "").slice(-5);
+  return typeof value === "string" ? value.toUpperCase().replace(/[^WDL]/g, "").slice(-5) : "";
+}
+function formPoints(form: string): number {
+  return [...form].reduce((total, result) => total + (result === "W" ? 3 : result === "D" ? 1 : 0), 0);
+}
+function formLabel(form: string): string {
+  return form ? [...form].map((result) => result === "W" ? "V" : result === "D" ? "N" : "D").join(" · ") : "Non communiqué";
+}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
@@ -88,6 +103,9 @@ export default function App() {
   const [scorersPayload, setScorersPayload] = useState<unknown>(null);
   const [scorersLoading, setScorersLoading] = useState(false);
   const [scorersError, setScorersError] = useState("");
+  const [query, setQuery] = useState("");
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const day = dateKey(dayOffset, clock);
 
   useEffect(() => {
@@ -229,6 +247,14 @@ export default function App() {
     }));
   }), [items, active]);
 
+  const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
+    const teams = matchTeams(match);
+    const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
+    const status = matchStatus(match).toLocaleLowerCase();
+    const isLive = /live|in progress|1st half|2nd half|quarter|period|en cours|mi-temps/.test(status);
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive);
+  }), [shown, query, liveOnly]);
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -246,20 +272,35 @@ export default function App() {
         <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
         <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
         <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>
-        <div className="data-toolbar"><span>{shown.length} rencontre(s) enregistrée(s)</span><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div>
+        <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
         {message && <div className="empty-state">{message}</div>}
-        {!shown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
-        <div className="match-grid">{shown.map(({ match, key, sportLabel, savedAt, provider }) => {
+        {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
+        <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {
           const teams = matchTeams(match);
           return <article className="match-card" key={key}>
             <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className="match-state">{matchStatus(match)}</span></div>
             <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
-            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div>
+            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => setSelectedMatch(match)}>Analyser avec M SPORT ↗</button>
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
         <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
       </section>
+      {selectedMatch && <section className="section analysis-panel" aria-live="polite">
+        <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
+        <p className="data-note">État du match : {matchStatus(selectedMatch)} · Score observé : {matchScore(selectedMatch)}. M SPORT n'invente pas de données manquantes.</p>
+        {(() => {
+          const homeForm = recentForm(selectedMatch, "home");
+          const awayForm = recentForm(selectedMatch, "away");
+          const homePoints = formPoints(homeForm);
+          const awayPoints = formPoints(awayForm);
+          return <div className="form-analysis">
+            <article><span className="form-team">{matchTeams(selectedMatch).home}</span><strong>{homeForm ? homePoints + " / 15 pts" : "Données absentes"}</strong><p>{formLabel(homeForm)}</p>{homeForm && <div className="form-track"><i style={{ width: (homePoints / 15 * 100) + "%" }} /></div>}</article>
+            <article><span className="form-team">{matchTeams(selectedMatch).away}</span><strong>{awayForm ? awayPoints + " / 15 pts" : "Données absentes"}</strong><p>{formLabel(awayForm)}</p>{awayForm && <div className="form-track"><i style={{ width: (awayPoints / 15 * 100) + "%" }} /></div>}</article>
+          </div>;
+        })()}
+        <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
+      </section>}
       <section className="section standings-section" id="classements">
         <div className="section-heading"><div><div className="eyebrow">STATISTIQUES & COMPÉTITIONS</div><h2>Classements</h2></div><span className="storage-label">DONNÉES EN LIGNE</span></div>
         <div className="standings-toolbar">

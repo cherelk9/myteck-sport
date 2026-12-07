@@ -575,7 +575,8 @@ export default {
         }
         if (!matches.length) {
           const fallbackDays = Math.min(days, 14);
-          const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);\n          const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
+          const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
+          const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
           const daily = await Promise.all(dates.map(async (date) => {
             try {
               const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });

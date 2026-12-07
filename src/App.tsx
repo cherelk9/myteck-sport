@@ -231,6 +231,7 @@ export default function App() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const day = dateKey(dayOffset, clock);
+  const profileStorageKey = authEmail ? "myteck-sport-profile-v1:" + authEmail.toLowerCase() : "myteck-sport-profile-v1";
 
   useEffect(() => {
     const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
@@ -416,11 +417,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (authStatus === "loading" || authStatus === "anonymous") return;
     try {
-      const saved = localStorage.getItem("myteck-sport-profile-v1");
+      const saved = localStorage.getItem(profileStorageKey);
       if (saved) setProfile((current) => ({ ...current, ...JSON.parse(saved) }));
+      else setProfile({ fullName: "", bio: "", city: "", phone: "", betPowerPhone: "", favoriteSports: "Football" });
     } catch { /* keep empty local profile */ }
-  }, []);
+  }, [authEmail, authStatus]);
 
   useEffect(() => {
     if (activePage !== "picks") return;
@@ -823,11 +826,11 @@ export default function App() {
       {activePage === "profile" && <section className="profile-page section">
         <div className="profile-hero"><div className="eyebrow">ESPACE PERSONNEL · PRIVÉ</div><h1>Mon <span>profil</span></h1><p>Les informations ci-dessous sont enregistrées localement sur cet appareil. Le profil multi-appareils sera relié à tes comptes privés lors de la configuration de l'accès sécurisé.</p></div>
         <div className="profile-card"><div className="profile-avatar">{profile.fullName.trim() ? profile.fullName.trim().split(/\s+/).slice(0,2).map((part) => part[0]).join("").toUpperCase() : "ME"}</div><div><h2>{profile.fullName || "Mon espace MYTECK"}</h2><p>{profile.bio || "Présente-toi en quelques mots."}</p></div></div>
-        <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem("myteck-sport-profile-v1",JSON.stringify(profile)); setProfileSaved(true); window.setTimeout(()=>setProfileSaved(false),2500); }}>
+        <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem(profileStorageKey,JSON.stringify(profile)); setProfileSaved(true); window.setTimeout(()=>setProfileSaved(false),2500); }}>
           <label>Nom et prénom<input value={profile.fullName} onChange={e=>setProfile({...profile,fullName:e.target.value})} placeholder="Ton nom complet"/></label>
           <label>Courte présentation<textarea value={profile.bio} onChange={e=>setProfile({...profile,bio:e.target.value})} maxLength={240} placeholder="Quelques mots sur toi…"/></label>
           <label>Ville / pays<input value={profile.city} onChange={e=>setProfile({...profile,city:e.target.value})} placeholder="Ex. Yaoundé, Cameroun"/></label>
-          <label>Numéro de téléphone<input type="tel" value={profile.phone} onChange={e=>setProfile({...profile,phone:e.target.value})} placeholder="+237 …"/></label>
+          <label>Numéro de téléphone<input type="tel" value={profile.phone} onChange={e=>setProfile({...profile,phone:e.target.value,betPowerPhone:e.target.value})} placeholder="+237 …"/></label>
           <label>Numéro BetPower<input type="tel" value={profile.betPowerPhone} onChange={e=>setProfile({...profile,betPowerPhone:e.target.value})} placeholder="Ton numéro BetPower"/></label>
           <label>Sport préféré<input value={profile.favoriteSports} onChange={e=>setProfile({...profile,favoriteSports:e.target.value})} placeholder="Football, basketball…"/></label>
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}

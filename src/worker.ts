@@ -142,13 +142,29 @@ export default {
             dayEvents = Array.isArray(parsed.events) ? parsed.events : [];
             scheduleSource = "TheSportsDB · cache";
           } else {
-            const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-            const upstream = await fetch(endpoint, { headers: { Accept: "application/json" } });
-            if (!upstream.ok) throw new Error("TheSportsDB HTTP " + upstream.status);
-            const payload = await upstream.json() as { events?: unknown[] | null };
-            dayEvents = Array.isArray(payload.events) ? payload.events : [];
-            scheduleSource = "TheSportsDB";
-            await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 86400 }).catch(() => undefined);
+            const usageDay = new Date().toISOString().slice(0, 10);
+            const callKey = sport + ":" + date;
+            const reservation = await env.DB.prepare(
+              "INSERT OR IGNORE INTO provider_daily_usage (provider, usage_day, call_key) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM provider_daily_usage WHERE provider = ? AND usage_day = ?) < 3"
+            ).bind("thesportsdb", usageDay, callKey, "thesportsdb", usageDay).run();
+            if ((reservation.meta?.changes ?? 0) < 1) {
+              const racedCache = await env.CACHE.get(scheduleCacheKey);
+              if (racedCache) {
+                const parsed = JSON.parse(racedCache) as { events?: unknown[] };
+                dayEvents = Array.isArray(parsed.events) ? parsed.events : [];
+                scheduleSource = "TheSportsDB · cache";
+              } else {
+                scheduleSource = "quota gratuite quotidienne atteinte (3 appels)";
+              }
+            } else {
+              const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+              const upstream = await fetch(endpoint, { headers: { Accept: "application/json" } });
+              if (!upstream.ok) throw new Error("TheSportsDB HTTP " + upstream.status);
+              const payload = await upstream.json() as { events?: unknown[] | null };
+              dayEvents = Array.isArray(payload.events) ? payload.events : [];
+              scheduleSource = "TheSportsDB";
+              await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 86400 }).catch(() => undefined);
+            }
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";

@@ -34,6 +34,8 @@ function percentages(home: number, away: number, drawRate: number): [number, num
 export function buildPrediction(match: Match, sport: string): Prediction | null {
   const status = String(match.status ?? match.state ?? match.strStatus ?? "").toLowerCase();
   if (/live|in progress|finished|complete|full.?time|cancel|postpon|abandon|en cours|terminé|final/.test(status)) return null;
+  const eventDate = String(match.dateEvent ?? match.date ?? match.start_time ?? "").slice(0, 10);
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) && eventDate < new Date().toISOString().slice(0, 10)) return null;
   const scoreKeys = ["home_score", "homeScore", "intHomeScore", "score_home", "away_score", "awayScore", "intAwayScore", "score_away"];
   if (scoreKeys.some((key) => match[key] !== undefined && match[key] !== null && match[key] !== "")) return null;
 

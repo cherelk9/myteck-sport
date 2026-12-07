@@ -12,8 +12,8 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 
 ## Fournisseurs de données
 - SportScore : flux de matchs récents/en direct pour football, basketball, cricket et tennis. Gratuit sans clé selon son offre développeur, environ 10 000 requêtes / 24 h / IP, attribution visible et lien dofollow requis.
-- TheSportsDB : calendriers journaliers pour football, basketball, cricket, tennis, rugby, volleyball, handball, baseball et motorsport. Clé publique v1 123, avec limites propres à chaque endpoint et 30 requêtes/minute annoncées.
-- Les réponses live sont mises en cache environ 60 secondes et les calendriers journaliers environ 30 minutes afin de préserver les quotas.
+- TheSportsDB : calendriers journaliers limités ici à football, basketball et rugby. Sa documentation indique une limite gratuite de 3 appels par jour sur l’endpoint Schedule Day ; chaque calendrier est donc mis en cache 24 heures. Nous ne dépassons pas volontairement ce quota. Les autres disciplines attendent des fournisseurs gratuits adaptés.
+- Les réponses live SportScore sont mises en cache environ 60 secondes. Les trois calendriers TheSportsDB sont mis en cache 24 heures.
 - La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs. Un sport peut avoir un calendrier sans flux live.
 - Aucune vidéo de match n'est diffusée sans autorisation explicite du détenteur des droits.
 

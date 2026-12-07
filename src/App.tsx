@@ -414,7 +414,7 @@ export default function App() {
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
     if (active !== "Tous" && sportLabel !== active) return [];
-    if (activePage === "sport" && sportLabel.toLowerCase() !== selectedCatalogSport) return [];
+    if (activePage === "sport" && sportKeys[sportLabel] !== selectedCatalogSport) return [];
     return normalizeMatches(saved.payload).map((match, index) => ({
       match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
       provider: saved.payload.provider ?? "Source sportive"

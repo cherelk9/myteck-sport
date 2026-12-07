@@ -160,7 +160,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
@@ -178,6 +178,10 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
   const [competitionIndex, setCompetitionIndex] = useState(0);
+  const [analysisSport, setAnalysisSport] = useState("football");
+  const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
+  const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
+  const [dailyAnalysisError, setDailyAnalysisError] = useState("");
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
@@ -280,6 +284,29 @@ export default function App() {
       .finally(() => { if (!cancelled) setStandingsLoading(false); });
     return () => { cancelled = true; };
   }, [competitionIndex, online]);
+
+  useEffect(() => {
+    if (activePage !== "analysis") return;
+    const supportedDaily = ["football", "basketball", "cricket", "tennis"].includes(analysisSport);
+    if (!supportedDaily) {
+      setDailyAnalysis(null);
+      setDailyAnalysisError("La source de données de cette discipline n'est pas encore connectée à l'analyse quotidienne.");
+      return;
+    }
+    let cancelled = false;
+    setDailyAnalysisLoading(true);
+    setDailyAnalysisError("");
+    fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0, clock), { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as { analyses?: Array<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string }>; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Analyse quotidienne indisponible.");
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setDailyAnalysis(payload.analyses?.[0] ?? null); })
+      .catch((error: unknown) => { if (!cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible."); })
+      .finally(() => { if (!cancelled) setDailyAnalysisLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, analysisSport, online, clock]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
@@ -461,14 +488,14 @@ export default function App() {
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><a href="#classements" onClick={() => setActivePage("home")}>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}>M SPORT</a><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("analysis")}>M SPORT IA</button><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
         <div className="topbar-tools"><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}>🔔{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
       {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <button className={"sport-toast " + toast.kind} onClick={() => { setToast(null); window.location.href = toast.href; }}><b>{toast.title}</b><span>{toast.message}</span><small>Voir dans Myteck Sport ↗</small><i onClick={(event) => { event.stopPropagation(); setToast(null); }}>×</i></button>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
         <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
-        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button>
+        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button><button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}>✳ <span>Analyses M SPORT IA</span></button><button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}>▤ <span>Statistiques</span></button>
         {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><i>{sport.icon}</i><span>{sport.name}</span>{sport.supported && <em>DATA</em>}</button>)}</div>)}
         <button className={activePage === "tv" ? "sidebar-tv selected" : "sidebar-tv"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}>▣ <span>SPORT TV</span><b>OFFICIEL</b></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
@@ -489,6 +516,18 @@ export default function App() {
           {sport.supported && <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>}
         </section>;
       })()}
+      {activePage === "analysis" && <section className="daily-analysis-page section">
+        <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{["football","basketball","cricket","tennis"].includes(sport.slug) ? <b>IA</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-content">
+          <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
+          {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
+          {dailyAnalysisError && <div className="empty-state">{dailyAnalysisError}</div>}
+          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport disponible pour aujourd'hui. Le rapport est généré à 05:00 UTC lorsque le fournisseur transmet des rencontres futures. Il n'y aura pas de pronostic inventé si les données sont absentes.</div>}
+          {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
+        </div>
+        <div className="analysis-data-note">Couverture actuelle de l'analyse automatique : football, basketball, cricket et tennis via SportScore. Les autres sports restent visibles dans le catalogue mais ne reçoivent pas encore de rapport quotidien faute de flux gratuit suffisamment fiable.</div>
+      </section>}
       {activePage === "tv" && <section className="tv-page section">
         <div className="tv-hero"><div className="eyebrow">DIFFUSIONS ET CONTENUS AUTORISÉS</div><h1>SPORT <span>TV</span></h1><p>Retrouve les plateformes officielles qui proposent des événements, directs ou replays sportifs. La disponibilité dépend des droits de diffusion dans ton pays.</p><div className="tv-status">● SOURCES OFFICIELLES · AUCUN FLUX PIRATE</div></div>
         <div className="tv-toolbar"><div><div className="eyebrow">GUIDE DES DIFFUSEURS</div><h2>Regarder le sport</h2></div><input value={tvQuery} onChange={(event) => setTvQuery(event.target.value)} placeholder="Rechercher un sport ou une chaîne…" aria-label="Rechercher une chaîne ou un sport" /></div>
@@ -560,7 +599,7 @@ export default function App() {
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
       </section>}
-      <section className={activePage === "tv" || activePage === "sport" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+      <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}
@@ -595,7 +634,7 @@ export default function App() {
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
       <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
-      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><a href="#classements" onClick={() => setActivePage("home")}><span>▤</span>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}><span>✳</span>M SPORT</a><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
+      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

@@ -321,7 +321,12 @@ export default function App() {
 
   useEffect(() => {
     const syncHashRoute = () => {
-      if (window.location.hash === "#news") setActivePage("news");
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("page") === "news") {
+        setActivePage("news");
+        const query = params.get("q");
+        if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
+      } else if (window.location.hash === "#news") setActivePage("news");
       else if (window.location.hash === "#scores") setActivePage("home");
     };
     syncHashRoute();

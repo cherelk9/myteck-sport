@@ -1,0 +1,385 @@
+import { useEffect, useMemo, useState } from "react";
+import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
+import { formLabel, formPoints, recentForm } from "./analysis";
+
+type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
+const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
+const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis", Rugby: "rugby", Volleyball: "volleyball", Handball: "handball", Baseball: "baseball", Motorsport: "motorsport" };
+type Match = Record<string, unknown>;
+type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
+type Saved = { payload: MatchResponse; savedAt: number };
+type Competition = { sport: string; slug: string; name: string };
+const competitions: Competition[] = [
+  { sport: "football", slug: "premier-league", name: "Premier League" },
+  { sport: "football", slug: "la-liga", name: "La Liga" },
+  { sport: "football", slug: "uefa-champions-league", name: "Ligue des champions" },
+  { sport: "basketball", slug: "nba", name: "NBA" }
+];
+function text(value: unknown, fallback = "—"): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    return text(item.name ?? item.title ?? item.displayName, fallback);
+  }
+  return fallback;
+}
+function normalizeMatches(data: MatchResponse): Match[] {
+  const live = Array.isArray(data.matches) ? data.matches : [];
+  const fixtures = Array.isArray(data.events) ? data.events : Array.isArray(data.data) ? data.data : [];
+  const seen = new Set(live.map((item) => {
+    const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
+    if (identity !== undefined && identity !== null) return String(identity).toLowerCase();
+    const teams = matchTeams(item);
+    return (teams.home + "|" + teams.away).toLowerCase();
+  }));
+  return [...live, ...fixtures.filter((item) => {
+    const identity = item.id ?? item.eventId ?? item.idEvent ?? item.fixture_id;
+    const teams = matchTeams(item);
+    const key = identity !== undefined && identity !== null ? String(identity).toLowerCase() : (teams.home + "|" + teams.away).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })];
+}
+function matchTeams(match: Match) {
+  return {
+    home: text(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe 1"),
+    away: text(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe 2")
+  };
+}
+function matchStatus(match: Match) {
+  return text(match.status ?? match.state ?? match.strStatus ?? match.status_short, "Programmé");
+}
+function matchScore(match: Match) {
+  const home = match.home_score ?? match.homeScore ?? match.intHomeScore ?? match.score_home;
+  const away = match.away_score ?? match.awayScore ?? match.intAwayScore ?? match.score_away;
+  return home == null && away == null ? "VS" : text(home, "0") + " – " + text(away, "0");
+}
+function matchTime(match: Match) {
+  return text(match.start_time ?? match.date ?? match.dateEvent ?? match.time ?? match.strTime, "Horaire à confirmer");
+}
+function findRows(value: unknown, depth = 0): Match[] {
+  if (depth > 4 || !value || typeof value !== "object") return [];
+  if (Array.isArray(value)) return value.filter((row): row is Match => Boolean(row) && typeof row === "object" && !Array.isArray(row));
+  const record = value as Record<string, unknown>;
+  for (const key of ["standings", "table", "rows", "data", "results", "entries", "response"]) {
+    const found = findRows(record[key], depth + 1);
+    if (found.length) return found;
+  }
+  return [];
+}
+function rowField(row: Match, keys: string[], fallback = "—"): string {
+  for (const key of keys) if (row[key] !== undefined && row[key] !== null) return text(row[key], fallback);
+  return fallback;
+}
+
+function dateKey(offset = 0, timestamp = Date.now()) {
+  const now = new Date(timestamp);
+  now.setDate(now.getDate() + offset);
+  return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+}
+export default function App() {
+  const [active, setActive] = useState<Sport>("Tous");
+  const [online, setOnline] = useState(navigator.onLine);
+  const [dayOffset, setDayOffset] = useState(0);
+  const [items, setItems] = useState<Record<string, Saved>>({});
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const [clock, setClock] = useState(() => Date.now());
+  const [competitionIndex, setCompetitionIndex] = useState(0);
+  const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
+  const [standingsLoading, setStandingsLoading] = useState(false);
+  const [standingsError, setStandingsError] = useState("");
+  const [scorersPayload, setScorersPayload] = useState<unknown>(null);
+  const [scorersLoading, setScorersLoading] = useState(false);
+  const [scorersError, setScorersError] = useState("");
+  const [query, setQuery] = useState("");
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
+  const [selectedSport, setSelectedSport] = useState("football");
+  const [aiAnswer, setAiAnswer] = useState("");
+  const [aiError, setAiError] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const day = dateKey(dayOffset, clock);
+
+  useEffect(() => {
+    const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    pruneExpiredSnapshots().catch(() => undefined);
+    if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
+    return () => { window.clearInterval(dayClock); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
+
+  const refresh = async () => {
+    if (!navigator.onLine || dayOffset !== 0) return;
+    setLoading(true);
+    setMessage("");
+    const entries: Array<[string, string]> = active === "Tous"
+      ? Object.entries(sportKeys)
+      : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
+    await Promise.all(entries.map(async ([, key]) => {
+      try {
+        const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
+        if (!response.ok) throw new Error("Source indisponible");
+        const payload = await response.json() as MatchResponse;
+        await saveDaySnapshot(key, day, payload);
+        const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
+        if (hasFreshRecords) {
+          setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+        } else {
+          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+          if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+          else setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+        }
+      } catch {
+        const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+        if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+        else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
+      }
+    }));
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (!online || dayOffset !== 0) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [online, active, dayOffset]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const entries: Array<[string, string]> = active === "Tous"
+        ? Object.entries(sportKeys)
+        : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
+      for (const [, key] of entries) {
+        const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+        if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+      }
+      if (!cancelled && navigator.onLine && dayOffset === 0) void refresh();
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [active, day, dayOffset, online]);
+
+  useEffect(() => {
+    if (!online) {
+      setStandingsError("Les classements détaillés nécessitent une connexion. Les rencontres déjà enregistrées restent accessibles hors ligne.");
+      setStandingsPayload(null);
+      return;
+    }
+    let cancelled = false;
+    const selected = competitions[competitionIndex];
+    setStandingsLoading(true);
+    setStandingsError("");
+    fetch("/api/standings?sport=" + selected.sport + "&slug=" + selected.slug, { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new Error(text(payload.error, "Classement indisponible."));
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setStandingsPayload(payload); })
+      .catch((error: unknown) => { if (!cancelled) setStandingsError(error instanceof Error ? error.message : "Classement indisponible."); })
+      .finally(() => { if (!cancelled) setStandingsLoading(false); });
+    return () => { cancelled = true; };
+  }, [competitionIndex, online]);
+
+  const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
+
+  useEffect(() => {
+    const selected = competitions[competitionIndex];
+    if (!online || selected.sport !== "football") {
+      setScorersPayload(null);
+      setScorersError(selected.sport === "football" ? "Les buteurs détaillés nécessitent une connexion." : "Le classement des buteurs est actuellement disponible pour les compétitions de football.");
+      return;
+    }
+    let cancelled = false;
+    setScorersLoading(true);
+    setScorersError("");
+    fetch("/api/topscorers?sport=football&slug=" + selected.slug + "&limit=10&stat=goals", { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new Error(text(payload.error, "Buteurs indisponibles."));
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setScorersPayload(payload); })
+      .catch((error: unknown) => { if (!cancelled) setScorersError(error instanceof Error ? error.message : "Buteurs indisponibles."); })
+      .finally(() => { if (!cancelled) setScorersLoading(false); });
+    return () => { cancelled = true; };
+  }, [competitionIndex, online]);
+
+  const scorerRows = useMemo(() => findRows(scorersPayload), [scorersPayload]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void pruneExpiredSnapshots().then(async () => {
+        const entries: Array<[string, string]> = active === "Tous"
+          ? Object.entries(sportKeys)
+          : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
+        const refreshed: Record<string, Saved | null> = {};
+        for (const [, key] of entries) {
+          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+          refreshed[key] = cached ? { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } : null;
+        }
+        setItems((current) => {
+          const next = { ...current };
+          for (const [key, value] of Object.entries(refreshed)) {
+            if (value) next[key] = value;
+            else delete next[key];
+          }
+          return next;
+        });
+      }).catch(() => undefined);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [active, day]);
+
+  const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
+    const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
+    if (active !== "Tous" && sportLabel !== active) return [];
+    return normalizeMatches(saved.payload).map((match, index) => ({
+      match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
+      provider: saved.payload.provider ?? "Source sportive"
+    }));
+  }), [items, active]);
+
+  const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
+    const teams = matchTeams(match);
+    const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
+    const status = matchStatus(match).toLocaleLowerCase();
+    const isLive = /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/.test(status);
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive);
+  }), [shown, query, liveOnly]);
+
+  const askMSport = async () => {
+    if (!selectedMatch || !online) return;
+    const teams = matchTeams(selectedMatch);
+    setAiLoading(true);
+    setAiError("");
+    setAiAnswer("");
+    try {
+      const response = await fetch("/api/m-sport", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          match: {
+            sport: selectedSport,
+            competition: text(selectedMatch.competition ?? selectedMatch.league ?? selectedMatch.strLeague, selectedSport),
+            homeTeam: teams.home,
+            awayTeam: teams.away,
+            status: matchStatus(selectedMatch),
+            score: matchScore(selectedMatch),
+            startTime: matchTime(selectedMatch),
+            homeRecentForm: recentForm(selectedMatch, "home"),
+            awayRecentForm: recentForm(selectedMatch, "away")
+          }
+        })
+      });
+      const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
+      if (!response.ok) throw new Error(payload.error || "Analyse indisponible.");
+      setAiAnswer((payload.answer || "") + (payload.quota ? "\n\nQuota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " analyses aujourd'hui (partagé entre les utilisateurs)." : ""));
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "M SPORT est momentanément indisponible.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  return (
+    <main className="shell">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
+        <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
+      </header>
+      <section className="hero">
+        <div className="eyebrow">LE SPORT, EN DIRECT ET EN PROFONDEUR</div>
+        <h1>Toute l’intensité<br /><span>du sport.</span></h1>
+        <p>Scores, statistiques et analyses intelligentes. Tes informations du jour restent dans ton téléphone pendant 48 heures.</p>
+        <div className="hero-actions"><a href="#scores" className="primary">Explorer les rencontres <span>↗</span></a><span className="free-pill">Gratuit · Multisport · Mode hors ligne</span></div>
+        <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+      </section>
+      <section className="section" id="scores">
+        <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
+        <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
+        <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>
+        <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
+        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Rugby"].includes(active) && <div className="empty-state">Le catalogue {active} est prêt, mais aucune source gratuite de calendrier ou de scores n'est encore connectée pour cette discipline.</div>}
+        {message && <div className="empty-state">{message}</div>}
+        {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
+        <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {
+          const teams = matchTeams(match);
+          return <article className="match-card" key={key}>
+            <div className="match-meta"><span>{text(match.competition ?? match.league ?? match.strLeague, sportLabel)}</span><span className="match-state">{matchStatus(match)}</span></div>
+            <div className="teams"><div><span className="team-badge">{teams.home.slice(0, 1)}</span><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div><span className="team-badge">{teams.away.slice(0, 1)}</span><b>{teams.away}</b></div></div>
+            <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div><button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
+          </article>;
+        })}</div>
+        <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
+        <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
+      </section>
+      {selectedMatch && <section className="section analysis-panel" aria-live="polite">
+        <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
+        <p className="data-note">État du match : {matchStatus(selectedMatch)} · Score observé : {matchScore(selectedMatch)}. M SPORT n'invente pas de données manquantes.</p>
+        {(() => {
+          const homeForm = recentForm(selectedMatch, "home");
+          const awayForm = recentForm(selectedMatch, "away");
+          const homePoints = formPoints(homeForm);
+          const awayPoints = formPoints(awayForm);
+          return <div className="form-analysis">
+            <article><span className="form-team">{matchTeams(selectedMatch).home}</span><strong>{homeForm ? homePoints + " / 15 pts" : "Données absentes"}</strong><p>{formLabel(homeForm)}</p>{homeForm && <div className="form-track"><i style={{ width: (homePoints / 15 * 100) + "%" }} /></div>}</article>
+            <article><span className="form-team">{matchTeams(selectedMatch).away}</span><strong>{awayForm ? awayPoints + " / 15 pts" : "Données absentes"}</strong><p>{formLabel(awayForm)}</p>{awayForm && <div className="form-track"><i style={{ width: (awayPoints / 15 * 100) + "%" }} /></div>}</article>
+          </div>;
+        })()}
+        <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
+        <div className="ai-assistant">
+          <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M SPORT analyse…" : "✳ Lancer l'analyse IA"}</button>
+          <span>Jusqu'à 5 analyses gratuites par jour pour toute l'application.</span>
+          {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
+          {aiError && <p className="ai-error">{aiError}</p>}
+          {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
+        </div>
+      </section>}
+      <section className="section standings-section" id="classements">
+        {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
+        {standingsError && <div className="empty-state">{standingsError}</div>}
+        {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}
+        {!!standingsRows.length && <div className="standings-table-wrap"><table className="standings-table">
+          <thead><tr><th>#</th><th>Équipe</th><th>MJ</th><th>V</th><th>N</th><th>D</th><th>Pts</th></tr></thead>
+          <tbody>{standingsRows.slice(0, 20).map((row, index) => <tr key={rowField(row, ["id", "team_id", "name"], String(index))}>
+            <td>{rowField(row, ["position", "rank", "place"], String(index + 1))}</td>
+            <td>{rowField(row, ["team", "name", "club", "participant", "team_name", "strTeam"], "Équipe")}</td>
+            <td>{rowField(row, ["played", "matches_played", "games_played", "mp"])}</td>
+            <td>{rowField(row, ["won", "wins", "w"])}</td>
+            <td>{rowField(row, ["drawn", "draws", "d"])}</td>
+            <td>{rowField(row, ["lost", "losses", "l"])}</td>
+            <td><b>{rowField(row, ["points", "pts", "score"])}</b></td>
+          </tr>)}</tbody>
+        </table></div>}
+        <div className="scorers-block">
+          <div className="scorers-heading"><div><div className="eyebrow">PERFORMANCE INDIVIDUELLE</div><h3>Meilleurs buteurs</h3></div><span>TOP 10</span></div>
+          {scorersLoading && <div className="empty-state">Chargement des buteurs…</div>}
+          {scorersError && <div className="empty-state">{scorersError}</div>}
+          {!scorersLoading && !scorersError && !scorerRows.length && <div className="empty-state">Aucune statistique de buteurs disponible pour cette compétition.</div>}
+          {!!scorerRows.length && <div className="standings-table-wrap"><table className="standings-table">
+            <thead><tr><th>#</th><th>Joueur</th><th>Club</th><th>Buts</th><th>Passes</th></tr></thead>
+            <tbody>{scorerRows.slice(0, 10).map((row, index) => <tr key={rowField(row, ["id", "player_id", "name"], String(index))}>
+              <td>{rowField(row, ["rank", "position"], String(index + 1))}</td>
+              <td>{rowField(row, ["player", "name", "strPlayer"], "Joueur")}</td>
+              <td>{rowField(row, ["team", "club", "team_name"], "—")}</td>
+              <td><b>{rowField(row, ["goals", "total", "value"])}</b></td>
+              <td>{rowField(row, ["assists", "goal_assist"])}</td>
+            </tr>)}</tbody>
+          </table></div>}
+        </div>
+        <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
+      </section>
+      <section className="insight"><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
+      <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
+    </main>
+  );
+}

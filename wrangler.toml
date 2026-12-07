@@ -1,0 +1,22 @@
+name = "myteck-sport"
+main = "src/worker.ts"
+compatibility_date = "2026-12-07"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "myteck-sport"
+database_id = "6530b19f-fa12-436e-a081-c8d7ed42d15e"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "d3b4cdd2f48442e9911541b3ec93e3a6"
+
+[observability]
+enabled = true
+[ai]
+binding = "AI"

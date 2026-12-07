@@ -1,30 +1,53 @@
 # MYTECK SPORT
 
-Plateforme sportive indépendante : scores en direct, calendriers, classements, statistiques, actualités et analyses explicables par M SPORT.
+Plateforme multisport indépendante : scores, calendriers, classements, statistiques et analyses par M SPORT.
 
-## Principes
-- Projet autonome : aucune dépendance fonctionnelle avec Myteck Play, Docs, Shop ou NovaShop.
-- Priorité aux sources sportives gratuites et aux quotas gratuits documentés.
-- Aucun flux vidéo sans autorisation de diffusion.
-- Les probabilités de M SPORT sont des estimations, jamais des garanties.
-- Secrets uniquement dans les secrets GitHub / Cloudflare, jamais dans Git.
+## Offline-first
+- Le shell PWA et ses fichiers de démarrage sont mis en cache par le service worker.
+- Les rencontres du jour sont enregistrées sur l'appareil dans IndexedDB.
+- Chaque rencontre expire 48 heures après sa première observation. Les actualisations des scores ne repoussent pas son expiration.
+- Les entrées périmées sont nettoyées progressivement à l'ouverture et pendant que l'application reste ouverte.
+- Les données d'aujourd'hui et d'hier sont consultables hors ligne si elles ont été synchronisées auparavant.
+- Hors ligne, l'application affiche la dernière copie enregistrée avec son ancienneté. Aucun score n'est présenté comme live.
+- Les données locales ne dépendent pas d'une session de connexion. La suppression des données du navigateur ou leur éviction par iOS peut toutefois les effacer.
 
-## Stack initiale
-- React + TypeScript + Vite pour une interface rapide.
-- Cloudflare Workers + Static Assets pour l'hébergement et l'API.
-- Cloudflare D1 pour les données persistantes et KV pour le cache.
-- GitHub Actions : installation mise en cache, typecheck, tests, build, puis déploiement uniquement après succès.
+## Fournisseurs de données
+- SportScore : flux de matchs récents/en direct pour football, basketball, cricket et tennis. Offre développeur gratuite sans clé annoncée, environ 10 000 requêtes / 24 h / IP, attribution visible et lien dofollow requis.
+- TheSportsDB : calendriers journaliers pour football, basketball et rugby. L'application applique un plafond de 3 appels par jour via D1 et met chaque réponse en cache 24 heures.
+- Les réponses live SportScore sont mises en cache environ 60 secondes.
+- La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs. Volleyball, handball, baseball et motorsport sont au catalogue, mais attendent encore une source de calendrier/score connectée.
+- Aucune vidéo de match n'est diffusée sans autorisation explicite du détenteur des droits.
+
+## Statistiques et M SPORT
+- Classements pour les compétitions présélectionnées : Premier League, La Liga, Ligue des champions et NBA.
+- Tableau des meilleurs buteurs pour les compétitions de football présélectionnées.
+- API à la demande pour fiches équipes, fiches joueurs et détails de match.
+- M SPORT utilise Cloudflare Workers AI (GLM-4.7-Flash) pour produire une analyse en français à partir des seules informations de la rencontre.
+- Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
+- Le quota applicatif est limité à 5 analyses par jour pour l'ensemble de l'application afin de protéger l'allocation gratuite Cloudflare Workers AI.
+- L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
+
+## Base de données distante
+- Cloudflare D1 contient les tables sports, compétitions, équipes, rencontres, événements, prédictions et état de synchronisation des fournisseurs.
+- Des tables de quotas protègent l'utilisation quotidienne de TheSportsDB et Workers AI.
+- Le catalogue de neuf sports est initialisé dans la migration SQL.
+- L'endpoint de santé vérifie réellement l'accès à D1 ; le catalogue est exposé via `/api/sports`.
+
+## Stack
+- React + TypeScript + Vite.
+- Cloudflare Workers + Static Assets + Workers AI.
+- Cloudflare D1 et KV.
+- IndexedDB locale sur l'appareil.
+- GitHub Actions : cache npm, installation propre, vérification TypeScript, tests, build, puis migrations D1 et déploiement uniquement après succès sur main.
 
 ## Développement
 ```bash
 npm install
 npm run dev
 npm run check
+npm test
 npm run build
 ```
 
-## Déploiement
-Le workflow de production utilise les secrets GitHub `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`. Aucun secret n'est stocké dans ce dépôt.
-
-## État
-Socle initial en cours de construction. Les données réelles seront intégrées par fournisseurs avec attribution, cache et gestion des quotas.
+## Secrets
+Les secrets de déploiement sont configurés uniquement dans GitHub Actions / Cloudflare, jamais dans le dépôt.

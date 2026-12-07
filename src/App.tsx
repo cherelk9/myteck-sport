@@ -292,7 +292,7 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "analysis") return;
-    const supportedDaily = ["football", "basketball", "cricket", "tennis"].includes(analysisSport);
+    const supportedDaily = ["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport"].includes(analysisSport);
     if (!supportedDaily) {
       setDailyAnalysis(null);
       setDailyAnalysisError("La source de données de cette discipline n'est pas encore connectée à l'analyse quotidienne.");
@@ -561,7 +561,7 @@ export default function App() {
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
-        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{["football","basketball","cricket","tennis"].includes(sport.slug) ? <b>IA</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{["football","basketball","cricket","tennis","baseball","hockey","motorsport"].includes(sport.slug) ? <b>IA</b> : <small>À connecter</small>}</button>)}</div>
         <div className="daily-analysis-content">
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
@@ -569,7 +569,7 @@ export default function App() {
           {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport disponible pour aujourd'hui. Le rapport est généré à 05:00 UTC lorsque le fournisseur transmet des rencontres futures. Il n'y aura pas de pronostic inventé si les données sont absentes.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
-        <div className="analysis-data-note">Couverture actuelle de l'analyse automatique : football, basketball, cricket et tennis via SportScore. Les autres sports restent visibles dans le catalogue mais ne reçoivent pas encore de rapport quotidien faute de flux gratuit suffisamment fiable.</div>
+        <div className="analysis-data-note">Couverture actuelle de l'analyse automatique : football, basketball, cricket et tennis via SportScore ; baseball, hockey et sports automobiles via ESPN. Les autres sports restent visibles dans le catalogue mais ne reçoivent pas encore de rapport quotidien faute de flux gratuit suffisamment fiable.</div>
       </section>}
       {activePage === "tv" && <section className="tv-page section">
         <div className="tv-hero"><div className="eyebrow">DIFFUSIONS ET CONTENUS AUTORISÉS</div><h1>SPORT <span>TV</span></h1><p>Retrouve les plateformes officielles qui proposent des événements, directs ou replays sportifs. La disponibilité dépend des droits de diffusion dans ton pays.</p><div className="tv-status">● SOURCES OFFICIELLES · AUCUN FLUX PIRATE</div></div>

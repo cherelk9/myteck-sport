@@ -612,7 +612,14 @@ export default function App() {
             <label>Catégorie<select value={sportGender} onChange={(event) => setSportGender(event.target.value)}>{["Tous", ...sport.genders].map((value) => <option key={value}>{value}</option>)}</select></label>
             <label>Âge<select value={sportAge} onChange={(event) => setSportAge(event.target.value)}>{["Tous", ...sport.ageGroups].map((value) => <option key={value}>{value}</option>)}</select></label>
           </div>
-          <div className="sport-tabs"><span className="active">Rencontres</span><span>En direct</span><span>Résultats</span><span>Classements</span><span>Statistiques</span><span>Équipes & athlètes</span></div>
+          <div className="sport-tabs" aria-label="Navigation de l'espace sportif">
+            <button className="active" onClick={() => { setActivePage("sport"); setDayOffset(0); setLiveOnly(false); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>Rencontres</button>
+            <button onClick={() => { setActivePage("sport"); setDayOffset(0); setLiveOnly(true); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>En direct</button>
+            <button onClick={() => { setActivePage("sport"); setDayOffset(-1); setLiveOnly(false); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>Résultats</button>
+            <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Classements</button>
+            <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Statistiques</button>
+            <button disabled title="Les fiches équipes et athlètes seront activées lorsque la source de cette discipline les fournira.">Équipes & athlètes</button>
+          </div>
           <div className="sport-data-banner"><b>{sport.supported ? "Données sportives disponibles selon la couverture du fournisseur" : "Cette discipline est au catalogue, mais son flux de données n'est pas encore connecté."}</b><span>{sport.supported ? "Les filtres de catégorie sont prêts ; les compétitions et statistiques apparaissent uniquement lorsque la source les fournit." : "Aucun score, classement ou événement fictif ne sera affiché. La connexion d'une source gratuite est nécessaire."}</span></div>
           {sport.supported && <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>}
         </section>;

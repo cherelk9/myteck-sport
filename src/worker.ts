@@ -55,7 +55,7 @@ export default {
         return Response.json({ error: "Identifiant de compétition, équipe, joueur ou match invalide." }, { status: 400, headers: JSON_HEADERS });
       }
       const stat = url.searchParams.get("stat") === "assists" ? "assists" : "goals";
-      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+      const requestedLimit = Number(url.searchParams.get("limit") || 20);\n      const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.floor(requestedLimit))) : 20;
       const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat : "");
       try {
         const cached = await env.CACHE.get(cacheKey);

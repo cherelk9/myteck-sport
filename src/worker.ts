@@ -34,7 +34,7 @@ const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
 function encodeBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
 }
 function decodeBase64Url(value: string): Uint8Array {
   const padded = value + "=".repeat((4 - value.length % 4) % 4);
@@ -52,8 +52,8 @@ async function verifyStoredPassword(password: string, salt: string, expected: st
 }
 function sessionCookie(request: Request): string {
   const cookie = request.headers.get("Cookie") || "";
-  const match = cookie.match(/(?:^|;\\s*)myteck_sport_session=([^;]+)/);
-  return match?.[1] ? decodeURIComponent(match[1]) : "";
+  const pair = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("myteck_sport_session="));
+  return pair ? decodeURIComponent(pair.slice("myteck_sport_session=".length)) : "";
 }
 async function authenticatedEmail(request: Request, env: Env): Promise<string | null> {
   const token = sessionCookie(request);
@@ -67,7 +67,8 @@ async function configuredAccountCount(env: Env): Promise<number> {
   const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
   return result?.count ?? 0;
 }
-\nconst JSON_HEADERS = {
+
+const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
 };

@@ -750,6 +750,8 @@ export default function App() {
         </div>
       </section>}
       <section className={activePage === "stats" ? "section standings-section" : "section standings-section page-hidden"} id="classements">
+        <div className="stats-page-heading"><div className="eyebrow">DONNÉES & PERFORMANCES</div><h1>Classements <span>et statistiques</span></h1><p>Les tableaux sont affichés uniquement lorsque la source transmet des données vérifiables.</p></div>
+        <div className="competition-switcher" aria-label="Choisir une compétition">{competitions.map((competition, index) => <button key={competition.slug} className={competitionIndex === index ? "active" : ""} onClick={() => setCompetitionIndex(index)}>{competition.name}</button>)}</div>
         {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Analyse IA M SPORT</h2><p>Consulte les rapports quotidiens par discipline avant de parcourir les classements et les statistiques disponibles.</p></div><button onClick={() => setActivePage("analysis")}>Ouvrir les analyses IA ↗</button></div>}
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}

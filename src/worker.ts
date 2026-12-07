@@ -213,7 +213,11 @@ export default {
 
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health" && url.pathname !== "/api/scheduler/start" && !url.pathname.startsWith("/api/auth/")) {
       try {
-        if ((await configuredAccountCount(env)) > 0 && !(await authenticatedEmail(request, env))) {
+        const configuredAccounts = await configuredAccountCount(env);
+        if (configuredAccounts === 0) {
+          return Response.json({ error: "Accès privé non configuré. Finalise d'abord la création des deux comptes autorisés." }, { status: 503, headers: JSON_HEADERS });
+        }
+        if (!(await authenticatedEmail(request, env))) {
           return Response.json({ error: "Connexion requise pour accéder à MYTECK SPORT." }, { status: 401, headers: JSON_HEADERS });
         }
       } catch {

@@ -268,7 +268,7 @@ export default function App() {
     let cancelled = false;
     setDailyAnalysisLoading(true);
     setDailyAnalysisError("");
-    fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0, clock), { cache: "no-store" })
+    fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0), { cache: "no-store" })
       .then(async (response) => {
         const payload = await response.json() as { analyses?: Array<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string }>; error?: string };
         if (!response.ok) throw new Error(payload.error || "Analyse quotidienne indisponible.");
@@ -278,7 +278,7 @@ export default function App() {
       .catch((error: unknown) => { if (!cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible."); })
       .finally(() => { if (!cancelled) setDailyAnalysisLoading(false); });
     return () => { cancelled = true; };
-  }, [activePage, analysisSport, online, clock]);
+  }, [activePage, analysisSport, online]);
 
   useEffect(() => {
     const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);

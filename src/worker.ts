@@ -932,15 +932,21 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
   for (const item of fixtures) {
     if (!item || typeof item !== "object") continue;
     const fixture = item as PersistableFixture;
-    const fixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
+    const rawFixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
     const teams = feedTeams(fixture);
-    if (!fixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+    if (!rawFixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+    // ESPN IDs are only unique inside an ESPN sport namespace, while our D1 unique keys are provider-wide.
+    // Prefix those external IDs with the sport to prevent cross-sport collisions and dangling foreign keys.
+    const fixtureId = provider === "ESPN" ? sport + ":" + rawFixtureId : rawFixtureId;
 
     const competitionName = feedText(fixture.competition ?? fixture.strLeague ?? fixture.league, "Compétition non précisée").slice(0, 160);
-    const competitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
+    const rawCompetitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
+    const competitionProviderId = provider === "ESPN" ? sport + ":" + rawCompetitionProviderId : rawCompetitionProviderId;
     const competitionId = sport + ":" + provider + ":competition:" + competitionProviderId;
-    const homeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
-    const awayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
+    const rawHomeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
+    const rawAwayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
+    const homeProviderId = provider === "ESPN" ? sport + ":" + rawHomeProviderId : rawHomeProviderId;
+    const awayProviderId = provider === "ESPN" ? sport + ":" + rawAwayProviderId : rawAwayProviderId;
     const homeId = sport + ":" + provider + ":team:" + homeProviderId;
     const awayId = sport + ":" + provider + ":team:" + awayProviderId;
     const dateValue = feedText(fixture.start_time ?? fixture.dateEvent ?? fixture.date ?? fixture.date_utc, "");

@@ -172,11 +172,23 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "profile" | "catalog">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationAction, setNotificationAction] = useState(false);
+  const [historySport, setHistorySport] = useState("football");
+  const [historyMatches, setHistoryMatches] = useState<Array<{id:string;date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number;status:string}>>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [historyProvider, setHistoryProvider] = useState("");
+  const [aiCenterTab, setAiCenterTab] = useState<"stats"|"picks">("stats");
+  const [aiCenterSport, setAiCenterSport] = useState("all");
+  const [aiCenterStats, setAiCenterStats] = useState<{total:number;upcoming:number;bySport:Array<{sport:string;total:number;upcoming:number}>;note:string}|null>(null);
+  const [aiCenterPicks, setAiCenterPicks] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string}>>([]);
+  const [aiCenterError, setAiCenterError] = useState("");
+  const [aiCenterLoading, setAiCenterLoading] = useState(false);
   const [pushState, setPushState] = useState("Activer");
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
@@ -344,6 +356,31 @@ export default function App() {
       .finally(() => { if (!cancelled) setStandingsLoading(false); });
     return () => { cancelled = true; };
   }, [competitionIndex, online]);
+
+  useEffect(() => {
+    if (activePage !== "stats") return;
+    let cancelled = false;
+    setHistoryLoading(true); setHistoryError("");
+    fetch("/api/stats/history?sport=" + encodeURIComponent(historySport) + "&days=7", {cache:"no-store"})
+      .then(async response => { const payload = await response.json() as {matches?:typeof historyMatches;provider?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Historique indisponible."); return payload; })
+      .then(payload => { if (!cancelled) { setHistoryMatches(payload.matches ?? []); setHistoryProvider(payload.provider ?? ""); } })
+      .catch(error => { if (!cancelled) { setHistoryMatches([]); setHistoryError(error instanceof Error ? error.message : "Historique indisponible."); } })
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, historySport, online]);
+
+  useEffect(() => {
+    if (activePage !== "ai-center") return;
+    let cancelled = false;
+    setAiCenterLoading(true); setAiCenterError("");
+    const view = aiCenterTab === "picks" ? "picks" : "stats";
+    fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"})
+      .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:typeof aiCenterStats extends infer T ? T extends {bySport:infer A} ? A : never : never;predictions?:typeof aiCenterPicks;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données IA indisponibles."); return payload; })
+      .then(payload => { if (cancelled) return; if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:(payload.bySport ?? []) as Array<{sport:string;total:number;upcoming:number}>,note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
+      .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données IA indisponibles."); })
+      .finally(() => { if (!cancelled) setAiCenterLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, aiCenterTab, aiCenterSport, online]);
 
   useEffect(() => {
     if (activePage !== "analysis") return;
@@ -772,9 +809,10 @@ export default function App() {
     }
   };
 
-  const askMSport = async () => {
-    if (!selectedMatch || !online) return;
-    const teams = matchTeams(selectedMatch);
+  const askMSport = async (matchArg?: Match, sportArg?: string) => {
+    const targetMatch = matchArg ?? selectedMatch;
+    if (!targetMatch || !online) return;
+    const teams = matchTeams(targetMatch);
     setAiLoading(true);
     setAiError("");
     setAiAnswer("");
@@ -784,15 +822,15 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           match: {
-            sport: selectedSport,
-            competition: text(selectedMatch.competition ?? selectedMatch.league ?? selectedMatch.strLeague, selectedSport),
+            sport: sportArg ?? selectedSport,
+            competition: text(targetMatch.competition ?? targetMatch.league ?? targetMatch.strLeague, sportArg ?? selectedSport),
             homeTeam: teams.home,
             awayTeam: teams.away,
-            status: matchStatus(selectedMatch),
-            score: matchScore(selectedMatch),
-            startTime: matchTime(selectedMatch),
-            homeRecentForm: recentForm(selectedMatch, "home"),
-            awayRecentForm: recentForm(selectedMatch, "away")
+            status: matchStatus(targetMatch),
+            score: matchScore(targetMatch),
+            startTime: matchTime(targetMatch),
+            homeRecentForm: recentForm(targetMatch, "home"),
+            awayRecentForm: recentForm(targetMatch, "away")
           }
         })
       });
@@ -818,7 +856,7 @@ export default function App() {
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg" alt="" /><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>Stats IA</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
         <div className="topbar-tools"><button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><span>{profile.fullName.trim() ? profile.fullName.trim().split(/\s+/).slice(0,2).map((part) => part[0]).join("").toUpperCase() : "ME"}</span></button><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
       {(() => {
@@ -838,7 +876,7 @@ export default function App() {
         return <div className="page-loading-overlay" role="status" aria-live="polite"><div className="page-loading-card"><span className="football-loader" aria-hidden="true">⚽</span><b>{label}</b><small>MYTECK SPORT · Chargement intelligent</small></div></div>;
       })()}
       {installHelpOpen && <section className="install-help-panel" role="dialog" aria-label="Installer MYTECK SPORT"><button className="install-help-close" onClick={() => setInstallHelpOpen(false)} aria-label="Fermer">×</button><div className="eyebrow">APPLICATION MYTECK SPORT</div><h2>Installer sur cet appareil</h2><p><b>iPhone / iPad :</b> ouvre le menu Partager de Safari, puis choisis « Sur l’écran d’accueil » et « Ajouter ».</p><p><b>Android :</b> ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».</p><p><b>Ordinateur :</b> utilise l’icône d’installation affichée dans la barre d’adresse, si ton navigateur la propose.</p><small>Une fois installée, l’application peut fonctionner hors ligne et recevoir les alertes si les notifications sont autorisées et configurées.</small></section>}
-      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div><button className={soundEnabled?"sound-toggle active":"sound-toggle"} onClick={()=>{const next=!soundEnabled;setSoundEnabled(next);localStorage.setItem("myteck-sport-sound-enabled",String(next));if(next)playSportNotificationSound();}}>{soundEnabled?"Son activé":"Activer le son"}</button>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
+      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div><button className={soundEnabled?"sound-toggle active":"sound-toggle"} onClick={()=>{const next=!soundEnabled;setSoundEnabled(next);localStorage.setItem("myteck-sport-sound-enabled",String(next));if(next)playSportNotificationSound();}}>{soundEnabled?"Son activé":"Activer le son"}</button>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button disabled={notificationAction || !notifications.length} onClick={async () => { if (!window.confirm("Supprimer toutes les notifications ? Cette action est définitive.")) return; setNotificationAction(true); try { const response=await fetch("/api/notifications",{method:"DELETE"}); if(!response.ok) throw new Error("Suppression impossible"); setNotifications([]); localStorage.setItem("myteck-sport-notifications-v1","[]"); setToast(null); } catch { window.alert("Impossible de supprimer toutes les notifications. Réessaie."); } finally { setNotificationAction(false); } }}>{notificationAction?"Suppression…":"Tout supprimer"}</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <div key={item.id} className={item.read ? "notification-item" : "notification-item unread"}><button className="notification-open" onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button><button className="notification-delete" aria-label={"Supprimer "+item.title} disabled={notificationAction} onClick={async (event)=>{event.stopPropagation();setNotificationAction(true);try{const response=await fetch("/api/notifications?id="+encodeURIComponent(item.id),{method:"DELETE"});if(!response.ok)throw new Error("Suppression impossible");const updated=notifications.filter(entry=>entry.id!==item.id);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));if(toast?.id===item.id)setToast(null);}catch{window.alert("Impossible de supprimer cette notification.");}finally{setNotificationAction(false);}}}>×</button></div>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <aside className={"live-notification-toast sport-toast " + toast.kind} role="status" aria-live="polite">
         <span className="live-notification-icon">{toast.kind === "goal" ? "⚽" : toast.kind === "news" ? "📰" : toast.kind === "analysis" ? "✳" : toast.kind === "live" ? "🔴" : "🏟️"}</span>
         <span className="live-notification-copy"><b>{toast.title}</b><small>{toast.message}</small></span>
@@ -857,7 +895,8 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M SPORT IA</b><small>Rapports quotidiens et assistant IA</small></div></button>
-        <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques</b><small>Classements et performances</small></div></button>
+        <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
+        <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("ai-center"); setAiCenterTab("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Statistiques et pronostics de l’IA</b><small>Historique des analyses et matchs à venir</small></div></button>
         <button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="news" /></span><div><b>Informations</b><small>Actualités, blessures et transferts</small></div></button>
         <button className={activePage === "catalog" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("catalog"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="football" /></span><div><b>Explorer les sports</b><small>Choisir parmi 20 disciplines</small></div></button>
         <p className="sidebar-group-label">SPORTS · 20 DISCIPLINES</p>
@@ -892,8 +931,17 @@ export default function App() {
         <div className="catalog-hero"><div className="eyebrow">UN SEUL ESPACE · 20 DISCIPLINES</div><h1>Choisis ton <span>sport.</span></h1><p>Explore les disciplines, retrouve les compétitions disponibles et ouvre un espace dédié à chaque sport. Les badges indiquent le niveau réel de connexion des données.</p></div>
         {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map(group=><section className="catalog-group" key={group}><div className="catalog-group-head"><h2>{group}</h2><span>{SPORT_CATALOG.filter(s=>s.group===group).length} discipline(s)</span></div><div className="catalog-grid">{SPORT_CATALOG.filter(s=>s.group===group).map(s=><button className="catalog-sport" key={s.slug} onClick={()=>{setSelectedCatalogSport(s.slug);setActive(s.slug in sportKeys?s.name as Sport:"Tous");setActivePage("sport");setSportGender("Tous");setSportAge("Tous");setSportCompetition("Toutes");}}><span className="catalog-sport-icon">{s.icon}</span><span className="catalog-sport-copy"><b>{s.name}</b><small>{s.description}</small></span><span className={s.supported?"catalog-state ready":"catalog-state"}>{s.supported?"DONNÉES CONNECTÉES":"À CONNECTER"}</span><span className="catalog-arrow">↗</span></button>)}</div></section>)}
       </section>}
+      {activePage === "ai-center" && <section className="daily-analysis-page section">
+        <div className="daily-analysis-hero"><div className="eyebrow">TABLEAU DE BORD · INTELLIGENCE SPORTIVE</div><h1>Statistiques et pronostics <span>de l’IA</span></h1><p>Retrouve les pronostics archivés et les rencontres futures, classés par discipline.</p></div>
+        <div className="competition-switcher"><button className={aiCenterTab==="stats"?"active":""} onClick={()=>setAiCenterTab("stats")}>Statistiques de l’IA</button><button className={aiCenterTab==="picks"?"active":""} onClick={()=>setAiCenterTab("picks")}>Pronostics de l’IA</button></div>
+        <div className="daily-analysis-sports"><button className={aiCenterSport==="all"?"daily-sport-chip active": "daily-sport-chip"} onClick={()=>setAiCenterSport("all")}>Tous les sports</button>{SPORT_CATALOG.map(sport=><button key={sport.slug} className={aiCenterSport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport(sport.slug)}><i>{sport.icon}</i>{sport.name}</button>)}</div>
+        {aiCenterLoading && <div className="empty-state">Chargement des données de l’IA…</div>}{aiCenterError && <div className="empty-state">{aiCenterError}</div>}
+        {!aiCenterLoading && !aiCenterError && aiCenterTab==="stats" && <><div className="picks-key"><span>Pronostics archivés : <b>{aiCenterStats?.total ?? 0}</b></span><span>Rencontres à venir : <b>{aiCenterStats?.upcoming ?? 0}</b></span></div><div className="catalog-grid">{(aiCenterStats?.bySport ?? []).filter(row=>aiCenterSport==="all"||row.sport===aiCenterSport).map(row=><article className="catalog-sport" key={row.sport}><span className="catalog-sport-icon">{SPORT_CATALOG.find(item=>item.slug===row.sport)?.icon ?? "🏅"}</span><span className="catalog-sport-copy"><b>{SPORT_CATALOG.find(item=>item.slug===row.sport)?.name ?? row.sport}</b><small>{row.total} pronostic(s) enregistrés · {row.upcoming} à venir</small></span></article>)}</div><p className="data-note">{aiCenterStats?.note ?? "Les statistiques sont calculées à partir des pronostics réellement enregistrés. Aucun taux de réussite n’est inventé."}</p></>}
+        {!aiCenterLoading && !aiCenterError && aiCenterTab==="picks" && <div className="picks-list">{aiCenterPicks.filter(pick=>aiCenterSport==="all"||pick.sport===aiCenterSport).map(pick=><article className="pick-row" key={pick.id}><div className="pick-match"><b>{pick.game}</b><small>{new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"})}</small></div><div className="pick-market"><span>{pick.league} · {pick.market}</span><b>{pick.selection}</b></div><div className="pick-values"><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div><div className="pick-odds"><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable</small></div><p>{pick.verdict}</p></article>)}{!aiCenterPicks.length&&<div className="empty-state">Aucun pronostic futur archivé pour cette sélection. Les pronostics apparaîtront ici après récupération auprès des sources.</div>}</div>}
+      </section>}
       {activePage === "picks" && <section className="picks-page section">
         <div className="picks-hero"><div className="eyebrow">ANALYSE DES RENCONTRES · MODÈLES STATISTIQUES</div><h1>Pronostics <span>& probabilités</span></h1><p>Choisis une discipline et une compétition pour consulter les estimations publiées par le modèle. Les cotes affichées sont des cotes équitables théoriques, pas des prix de bookmaker.</p></div>
+        <div className="daily-analysis-sports picks-sport-chips">{[["football","Football"],["basketball","Basketball"],["baseball","Baseball"],["hockey","Hockey"],["cricket","Cricket"],["tennis","Tennis"],["american-football","Football américain"],["australian-football","Football australien"],["rugby","Rugby"],["combat","MMA"]].map(([value,label])=><button key={value} className={picksSport===value?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(value);setPicksLeague(value==="football"?"epl":value==="basketball"?"nba":value==="baseball"?"mlb":value==="hockey"?"nhl":value==="american-football"?"nfl":value==="australian-football"?"afl":value==="rugby"?"nrl":value==="combat"?"ufc":value);}}>{label}</button>)}</div>
         <div className="picks-controls">
           <label>Sport<select value={picksSport} onChange={(event) => { const sport = event.target.value; setPicksSport(sport); setPicksLeague(sport === "football" ? "epl" : sport === "basketball" ? "nba" : sport === "baseball" ? "mlb" : sport === "hockey" ? "nhl" : sport === "american-football" ? "nfl" : sport === "australian-football" ? "afl" : sport === "rugby" ? "nrl" : sport === "combat" ? "ufc" : sport); }}>{[["football","Football"],["basketball","Basketball"],["baseball","Baseball"],["hockey","Hockey"],["cricket","Cricket"],["tennis","Tennis"],["american-football","Football américain"],["australian-football","Football australien"],["rugby","Rugby à XIII"],["combat","MMA / UFC"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label>Compétition<select value={picksLeague} onChange={(event) => setPicksLeague(event.target.value)}>{(picksSport === "football" ? [["epl","Premier League"],["championship","Championship"],["laliga","La Liga"],["seriea","Serie A"],["bundesliga","Bundesliga"],["ligue1","Ligue 1"],["mls","MLS"],["brasileirao","Brasileirão"],["worldcup","Coupe du monde"],["aleague","A-League"]] : picksSport === "basketball" ? [["nba","NBA"],["wnba","WNBA"],["ncaab","NCAA Basketball"]] : picksSport === "baseball" ? [["mlb","MLB"]] : picksSport === "hockey" ? [["nhl","NHL"]] : picksSport === "cricket" ? [["cricket","Cricket · ligues couvertes"]] : picksSport === "tennis" ? [["tennis","WTA"]] : picksSport === "american-football" ? [["nfl","NFL"],["ncaaf","NCAA Football"]] : picksSport === "australian-football" ? [["afl","AFL"]] : picksSport === "rugby" ? [["nrl","NRL"]] : [["ufc","UFC"]]).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -1014,7 +1062,7 @@ export default function App() {
                 <p>{prediction.label}</p>
                 <small>{prediction.explanation}</small>
               </div> : null;
-            })()}<button className="analyse-button" onClick={() => { setSelectedSport(sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"); setSelectedMatch(match); setAiAnswer(""); setAiError(""); }}>Analyser avec M SPORT ↗</button>
+            })()}<button className="analyse-button" disabled={!online || aiLoading} onClick={() => { const sportKey = sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"; setSelectedSport(sportKey); setSelectedMatch(match); setAiAnswer(""); setAiError(""); void askMSport(match, sportKey); }}>Analyser avec M SPORT ↗</button>
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
@@ -1043,9 +1091,10 @@ export default function App() {
         </div>
       </section>}
       <section className={activePage === "stats" ? "section standings-section" : "section standings-section page-hidden"} id="classements">
+        {activePage === "stats" && <section className="history-stats-panel"><div className="stats-page-heading"><div className="eyebrow">FORME RÉCENTE · 7 DERNIERS JOURS</div><h2>Résultats et performances</h2><p>Historique des rencontres terminées transmis par les sources connectées.</p></div><div className="daily-analysis-sports">{SPORT_CATALOG.map(sport=><button key={sport.slug} className={historySport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setHistorySport(sport.slug)}><i>{sport.icon}</i>{sport.name}</button>)}</div>{historyLoading&&<div className="empty-state">Récupération des résultats des sept derniers jours…</div>}{historyError&&<div className="empty-state">{historyError}</div>}{!historyLoading&&!historyError&&<><div className="picks-key"><span>Matchs terminés : <b>{historyMatches.length}</b></span><span>Source : <b>{historyProvider||"—"}</b></span><span>Période : <b>7 jours</b></span></div>{historyMatches.length>0&&<div className="catalog-grid">{(()=>{const teams=new Map<string,{played:number;won:number;drawn:number;lost:number;for:number;against:number}>();for(const match of historyMatches){for(const [name,scored,conceded] of [[match.home,match.homeScore,match.awayScore],[match.away,match.awayScore,match.homeScore]] as Array<[string,number,number]>){const row=teams.get(name)??{played:0,won:0,drawn:0,lost:0,for:0,against:0};row.played++;row.for+=scored;row.against+=conceded;if(scored>conceded)row.won++;else if(scored===conceded)row.drawn++;else row.lost++;teams.set(name,row);}}return [...teams.entries()].sort((a,b)=>b[1].won-a[1].won||(b[1].for-b[1].against)-(a[1].for-a[1].against)).slice(0,8).map(([name,row])=><article className="catalog-sport" key={name}><span className="catalog-sport-icon">🏅</span><span className="catalog-sport-copy"><b>{name}</b><small>{row.played} MJ · {row.won} V · {row.drawn} N · {row.lost} D · {row.for}:{row.against} buts/points</small></span></article>);})()}</div>}<div className="history-results-list">{historyMatches.map(match=><article className="history-result-row" key={match.id+match.date}><small>{new Date(match.date+"T12:00:00").toLocaleDateString("fr-FR")} · {match.competition}</small><div><b>{match.home}</b><strong>{match.homeScore} – {match.awayScore}</strong><b>{match.away}</b></div></article>)}</div>{!historyMatches.length&&<div className="empty-state">Aucun résultat historique fiable transmis pour ce sport pendant cette période. La source gratuite peut avoir une couverture limitée.</div>}</>}</section>}
         <div className="stats-page-heading"><div className="eyebrow">DONNÉES & PERFORMANCES</div><h1>Classements <span>et statistiques</span></h1><p>Les tableaux sont affichés uniquement lorsque la source transmet des données vérifiables.</p></div>
         <div className="competition-switcher" aria-label="Choisir une compétition">{competitions.map((competition, index) => <button key={competition.slug} className={competitionIndex === index ? "active" : ""} onClick={() => setCompetitionIndex(index)}>{competition.name}</button>)}</div>
-        {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Analyse IA M SPORT</h2><p>Consulte les rapports quotidiens par discipline avant de parcourir les classements et les statistiques disponibles.</p></div><button onClick={() => setActivePage("analysis")}>Ouvrir les analyses IA ↗</button></div>}
+        {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Statistiques et pronostics de l’IA</h2><p>Consulte les performances enregistrées et les pronostics des prochaines rencontres par sport.</p></div><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>Ouvrir l’espace IA ↗</button></div>}
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}

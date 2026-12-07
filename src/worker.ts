@@ -427,7 +427,26 @@ export default {
         if (!upstream.ok) throw new Error("Bet Better HTTP " + upstream.status);
         const raw = await upstream.json() as Record<string, unknown>;
         if (raw.error) throw new Error(String(raw.error));
-        const picks = Array.isArray(raw.picks) ? raw.picks.filter((pick): pick is Record<string, unknown> => Boolean(pick) && typeof pick === "object" && !Array.isArray(pick)) : [];
+        const now = Date.now();
+        const picks = Array.isArray(raw.picks) ? raw.picks.filter((pick): pick is Record<string, unknown> => {
+          if (!pick || typeof pick !== "object" || Array.isArray(pick) || (pick as Record<string, unknown>).locked === true) return false;
+          const kickoff = (pick as Record<string, unknown>).gameTimeUtc;
+          return typeof kickoff === "string" && Number.isFinite(Date.parse(kickoff)) && Date.parse(kickoff) > now;
+        }) : [];
+        const persistStatements = picks.map((pick) => {
+          const game = typeof pick.game === "string" ? pick.game.slice(0, 240) : "";
+          const market = typeof pick.market === "string" ? pick.market.slice(0, 120) : "Head to Head";
+          const selection = typeof pick.selection === "string" ? pick.selection.slice(0, 120) : "";
+          const kickoff = typeof pick.gameTimeUtc === "string" ? pick.gameTimeUtc : null;
+          const predictionKey = [sport, league, game, kickoff, market, selection].join("|").slice(0, 900);
+          return env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id, prediction_key, sport, league, game, game_time_utc, market, selection, model_probability_pct, fair_odds, confidence, verdict, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Bet Better')")
+            .bind(crypto.randomUUID(), predictionKey, sport, league, game, kickoff, market, selection,
+              typeof pick.modelProbabilityPct === "number" ? pick.modelProbabilityPct : null,
+              typeof pick.fairOdds === "number" ? pick.fairOdds : null,
+              typeof pick.confidence === "string" ? pick.confidence : "LEAN",
+              typeof pick.verdict === "string" ? pick.verdict.slice(0, 500) : "");
+        });
+        for (let index = 0; index < persistStatements.length; index += 80) await env.DB.batch(persistStatements.slice(index, index + 80));
         const body = JSON.stringify({
           sport, league, provider: "Bet Better",
           attribution: "Bet Better · CC BY 4.0",
@@ -518,6 +537,102 @@ export default {
         return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/notifications" && request.method === "DELETE") {
+      try {
+        const id = (url.searchParams.get("id") || "").trim();
+        if (id) {
+          if (!/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
+          await env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id).run();
+          return Response.json({ deleted: 1, id }, { headers: JSON_HEADERS });
+        }
+        const result = await env.DB.prepare("DELETE FROM sport_notifications").run();
+        return Response.json({ deleted: result.meta?.changes ?? 0, all: true }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Suppression des notifications impossible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/stats/history" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const days = Math.min(14, Math.max(7, Number(url.searchParams.get("days") || 7)));
+      if (!SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
+      const end = new Date();
+      const start = new Date(end.getTime() - (days - 1) * 86400000);
+      const from = start.toISOString().slice(0, 10);
+      const to = end.toISOString().slice(0, 10);
+      const cacheKey = "stats-history:" + sport + ":" + from + ":" + to;
+      try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        let matches: FeedMatch[] = [];
+        let provider = "Sources gratuites";
+        if (ESPN_FEEDS[sport]) {
+          matches = await fetchEspnMatches(sport, from + "-" + to);
+          if (matches.length) provider = "ESPN · flux public";
+        }
+        if (!matches.length) {
+          const dates = Array.from({ length: days }, (_, index) => new Date(start.getTime() + index * 86400000).toISOString().slice(0, 10));
+          const daily = await Promise.all(dates.map(async (date) => {
+            try {
+              const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+              if (!response.ok) return [];
+              const payload = await response.json() as { events?: FeedMatch[] | null };
+              return Array.isArray(payload.events) ? payload.events : [];
+            } catch { return []; }
+          }));
+          matches = daily.flat();
+          if (matches.length) provider = "TheSportsDB · historique quotidien (couverture limitée)";
+        }
+        const seen = new Set<string>();
+        const results = matches.filter((match) => {
+          const date = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10);
+          const status = feedStatus(match);
+          const teams = feedTeams(match);
+          const id = feedText(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id, teams.home + "|" + teams.away + "|" + date);
+          if (!date || date < from || date > to || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer" || seen.has(id)) return false;
+          if (!/finished|full time|ended|final|ft|terminé|match terminé|complete/i.test(status)) return false;
+          seen.add(id);
+          return true;
+        }).map((match) => ({
+          id: feedText(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id, ""),
+          date: feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10),
+          competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition"),
+          home: feedTeams(match).home, away: feedTeams(match).away,
+          homeScore: Number(match.home_score ?? match.homeScore ?? match.intHomeScore ?? match.score_home),
+          awayScore: Number(match.away_score ?? match.awayScore ?? match.intAwayScore ?? match.score_away),
+          status: feedStatus(match)
+        })).filter((match) => Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore))
+          .sort((a, b) => b.date.localeCompare(a.date));
+        const body = JSON.stringify({ sport, from, to, days, provider, matches: results, fetchedAt: new Date().toISOString() });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Historical sports stats unavailable", sport, error);
+        return Response.json({ error: "Les résultats historiques sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/ai-predictions" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "all").toLowerCase();
+      const view = url.searchParams.get("view") === "picks" ? "picks" : "stats";
+      try {
+        if (view === "picks") {
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+            .bind(new Date().toISOString(), sport, sport).all();
+          return Response.json({ predictions: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
+        }
+        const [totals, bySport, upcoming] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS total FROM ai_predictions").first<{ total: number }>(),
+          env.DB.prepare("SELECT sport, COUNT(*) AS total, SUM(CASE WHEN game_time_utc > ? THEN 1 ELSE 0 END) AS upcoming FROM ai_predictions GROUP BY sport ORDER BY total DESC").bind(new Date().toISOString()).all(),
+          env.DB.prepare("SELECT COUNT(*) AS total FROM ai_predictions WHERE game_time_utc > ?").bind(new Date().toISOString()).first<{ total: number }>()
+        ]);
+        return Response.json({ total: totals?.total ?? 0, upcoming: upcoming?.total ?? 0, bySport: bySport.results ?? [], note: "Le taux de réussite sera calculé uniquement lorsque les résultats réels des rencontres pourront être rapprochés de chaque pronostic.", sport, view }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("AI prediction archive unavailable", error);
+        return Response.json({ error: "Les statistiques et pronostics de l'IA sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -1068,7 +1183,8 @@ async function syncScheduledFixtures(env: Env) {
 async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];
-  const compactDate = date.replace(/-/g, "");
+  const range = date.match(/^(\\d{4}-\\d{2}-\\d{2})-(\\d{4}-\\d{2}-\\d{2})$/);
+  const compactDate = range ? range[1].replace(/-/g, "") + "-" + range[2].replace(/-/g, "") : date.replace(/-/g, "");
   const leagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
   const results = await Promise.all(leagues.map(async (league) => {
     try {

@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
-type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
-const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
-const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis", Rugby: "rugby", Volleyball: "volleyball", Handball: "handball", Baseball: "baseball", Motorsport: "motorsport" };
+type Sport = "Tous" | string;
+const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
+const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
+const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
+type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis"; createdAt: number; read: boolean };
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
+type ChatMessage = { role: "user" | "assistant"; content: string };
+type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -72,6 +77,28 @@ function teamLogo(match: Match, side: "home" | "away"): string {
   }
   return "";
 }
+function SidebarIcon({ slug }: { slug: string }) {
+  const paths: Record<string, string> = {
+    home:"M3 10.5 12 3l9 7.5M5.5 9v11h13V9",spark:"m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z",
+    stats:"M4 19V5M4 19h17M8 16v-4M13 16V7M18 16v-7",news:"M5 3h10l4 4v14H5z M14 3v5h5M8 12h8M8 16h8",
+    tv:"M3 6h18v13H3z M8 3l4 3 4-3",football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
+    basketball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18",
+    tennis:"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",cricket:"M7 3l10 18M5 6l5-3M14 21l5-3",
+    rugby:"M4 15C4 8 8 4 15 4c3 0 5 2 5 5 0 7-4 11-11 11-3 0-5-2-5-5z M8 16l8-8",
+    volleyball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3c-1 5 1 8 6 10M4 8c5 0 8 2 9 7M7 19c1-4 4-7 9-8",
+    handball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v18M3 12h18",
+    baseball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M7 5c4 3 4 11 0 14M17 5c-4 3-4 11 0 14",
+    motorsport:"M3 14l2-6h14l2 6v5h-3v-2H6v2H3z M7 8l2-4h6l2 4M7 13h.01M17 13h.01",
+    boxing:"M7 11V7a3 3 0 0 1 6 0v3M13 10V6a3 3 0 0 1 6 0v7l-4 7H8l-4-6v-4a3 3 0 0 1 3-3z",
+    mma:"M4 8l4-4 4 4 4-4 4 4-2 11H6z",cycling:"M6 17a3 3 0 1 0 0 .01M18 17a3 3 0 1 0 0 .01M6 17l4-8 4 8H6l5-5h4l3 5",
+    athletics:"M13 5a2 2 0 1 0 0 .01M11 8l-3 4 4 2 2 5M8 12l-4 2M12 14l4-4 4 2",
+    swimming:"M3 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 20c2-2 4-2 6 0s4 2 6 0 4-2 6 0M14 7a2 2 0 1 0 0 .01M5 11l5-2 4 2",
+    golf:"M12 21V3l7 4-7 4M4 21h16",hockey:"M4 18 17 5M15 3l5 5M3 20h7",
+    "table-tennis":"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",badminton:"M12 4a4 4 0 1 0 0 .01M12 8l-4 5M12 8l4 5M8 13l-3 7M16 13l3 7",
+    esports:"M5 8h14l2 10-4 2-3-4h-4l-3 4-4-2z M8 12h4M10 10v4M16 12h.01",ski:"M4 20 20 4M3 15l6 6M15 3l6 6M8 3l13 13"
+  };
+  return <svg className="sidebar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[slug] || paths.football}/></svg>;
+}
 function TeamBadge({ src, sport }: { src: string; sport: string }) {
   const [failed, setFailed] = useState(false);
   return <span className="team-badge" aria-hidden="true">
@@ -104,6 +131,11 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
+function base64UrlToBytes(value: string): Uint8Array {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
 function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
@@ -111,9 +143,16 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifications, setNotifications] = useState<SportNotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [pushState, setPushState] = useState("Activer");
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [toast, setToast] = useState<SportNotification | null>(null);
   const [sportGender, setSportGender] = useState("Tous");
   const [sportAge, setSportAge] = useState("Tous");
   const [sportCompetition, setSportCompetition] = useState("Toutes");
@@ -125,6 +164,19 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
   const [competitionIndex, setCompetitionIndex] = useState(0);
+  const [analysisSport, setAnalysisSport] = useState("football");
+  const [dailyAnalysis, setDailyAnalysis] = useState<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string } | null>(null);
+  const [dailyAnalysisLoading, setDailyAnalysisLoading] = useState(false);
+  const [dailyAnalysisError, setDailyAnalysisError] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [newsQuery, setNewsQuery] = useState("sports actualités blessures injury");
+  const [newsSearchTerm, setNewsSearchTerm] = useState("sports actualités blessures injury");
+  const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsError, setNewsError] = useState("");
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
@@ -142,6 +194,7 @@ export default function App() {
 
   useEffect(() => {
     const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
+    try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -185,7 +238,7 @@ export default function App() {
     if (!online || dayOffset !== 0) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
-    }, 60000);
+    }, 300000);
     return () => window.clearInterval(timer);
   }, [online, active, dayOffset]);
 
@@ -227,6 +280,86 @@ export default function App() {
     return () => { cancelled = true; };
   }, [competitionIndex, online]);
 
+  useEffect(() => {
+    if (activePage !== "analysis") return;
+    if (!DAILY_AI_SPORTS.has(analysisSport)) {
+      setDailyAnalysis(null);
+      setDailyAnalysisError("Le flux de données gratuit de cette discipline n’est pas encore connecté à l’analyse quotidienne. L’assistant M SPORT reste disponible pour les questions générales.");
+      return;
+    }
+    let cancelled = false;
+    setDailyAnalysisLoading(true);
+    setDailyAnalysisError("");
+    fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0), { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as { analyses?: Array<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string }>; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Analyse quotidienne indisponible.");
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setDailyAnalysis(payload.analyses?.[0] ?? null); })
+      .catch((error: unknown) => { if (!cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible."); })
+      .finally(() => { if (!cancelled) setDailyAnalysisLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, analysisSport, online]);
+
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    setIsInstalled(standalone);
+    const onInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const onInstalled = () => { setIsInstalled(true); setInstallPrompt(null); setInstallHelpOpen(false); };
+    window.addEventListener("beforeinstallprompt", onInstallPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onInstallPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncHashRoute = () => {
+      const params = new URLSearchParams(window.location.search);
+      const page = params.get("page");
+      const sport = params.get("sport");
+      if (page === "news") {
+        setActivePage("news");
+        const query = params.get("q");
+        if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
+      } else if (page === "analysis") {
+        setActivePage("analysis");
+        if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setAnalysisSport(sport);
+      } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
+        const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
+        setSelectedCatalogSport(sport);
+        setActive(selected.name as Sport);
+        setActivePage("sport");
+      } else if (window.location.hash === "#news") setActivePage("news");
+      else if (window.location.hash === "#scores") setActivePage("home");
+    };
+    syncHashRoute();
+    window.addEventListener("hashchange", syncHashRoute);
+    return () => window.removeEventListener("hashchange", syncHashRoute);
+  }, []);
+
+  useEffect(() => {
+    if (activePage !== "news" || !online) return;
+    let cancelled = false;
+    setNewsLoading(true);
+    setNewsError("");
+    fetch("/api/news?q=" + encodeURIComponent(newsSearchTerm), { cache: "no-store" })
+      .then(async (response) => {
+        const payload = await response.json() as { articles?: NewsArticle[]; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Actualités indisponibles.");
+        return payload;
+      })
+      .then((payload) => { if (!cancelled) setNewsArticles(payload.articles ?? []); })
+      .catch((error: unknown) => { if (!cancelled) setNewsError(error instanceof Error ? error.message : "Actualités indisponibles."); })
+      .finally(() => { if (!cancelled) setNewsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, newsSearchTerm, online]);
+
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
   useEffect(() => {
@@ -252,6 +385,39 @@ export default function App() {
   }, [competitionIndex, online]);
 
   const scorerRows = useMemo(() => findRows(scorersPayload), [scorersPayload]);
+
+  useEffect(() => {
+    if (!online) return;
+    let cancelled = false;
+    const syncNotifications = async () => {
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json() as { notifications?: Array<{ id: string; sport: string; kind: string; title: string; message: string; href: string; createdAt: string }> };
+        if (cancelled || !Array.isArray(payload.notifications)) return;
+        const serverItems: SportNotification[] = payload.notifications.map((item) => ({
+          id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
+          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" ? item.kind : "fixture",
+          createdAt: Date.parse(item.createdAt) || Date.now(), read: false
+        }));
+        let localItems: SportNotification[] = [];
+        try { localItems = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]"); } catch { localItems = []; }
+        const localById = new Map(localItems.map((item) => [item.id, item]));
+        const fresh = serverItems.filter((item) => !localById.has(item.id));
+        const mergedServer = serverItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
+        const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
+        localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
+        setNotifications(merged);
+        if (fresh.length) {
+          setToast(fresh[0]);
+          window.setTimeout(() => setToast((current) => current?.id === fresh[0].id ? null : current), 6500);
+        }
+      } catch { /* keep cached notifications available offline */ }
+    };
+    void syncNotifications();
+    const timer = window.setInterval(() => void syncNotifications(), 45000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [online]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -280,12 +446,23 @@ export default function App() {
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
     if (active !== "Tous" && sportLabel !== active) return [];
-    if (activePage === "sport" && sportLabel.toLowerCase() !== selectedCatalogSport) return [];
+    if (activePage === "sport" && sportKeys[sportLabel] !== selectedCatalogSport) return [];
     return normalizeMatches(saved.payload).map((match, index) => ({
       match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
       provider: saved.payload.provider ?? "Source sportive"
     }));
   }), [items, active, activePage, selectedCatalogSport]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("match");
+    if (!targetId) return;
+    const found = shown.find(({ match }) => String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? "") === targetId);
+    if (found) {
+      setSelectedSport(sportKeys[found.sportLabel] || "football");
+      setSelectedMatch(found.match);
+    }
+  }, [shown]);
 
   const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
     const teams = matchTeams(match);
@@ -300,6 +477,85 @@ export default function App() {
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+
+  const installApp = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setIsInstalled(true);
+      setInstallPrompt(null);
+      return;
+    }
+    setInstallHelpOpen(true);
+  };
+
+  const enablePushNotifications = async () => {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushState("Non pris en charge");
+      return;
+    }
+    try {
+      const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyPayload = await keyResponse.json() as { publicKey?: string; error?: string };
+      if (!keyResponse.ok || !keyPayload.publicKey) throw new Error(keyPayload.error || "Configuration push serveur en attente.");
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const installed = Boolean((navigator as Navigator & { standalone?: boolean }).standalone) || window.matchMedia("(display-mode: standalone)").matches;
+      if (isIOS && !installed) {
+        setPushState("Installe l’application pour activer les alertes");
+        setInstallHelpOpen(true);
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushState(permission === "denied" ? "Autorisation refusée" : "À autoriser");
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(keyPayload.publicKey) as BufferSource
+      });
+      const saved = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subscription.toJSON())
+      });
+      if (!saved.ok) {
+        const error = await saved.json() as { error?: string };
+        throw new Error(error.error || "Enregistrement push impossible.");
+      }
+      setPushState("Alertes activées");
+      await registration.showNotification("MYTECK SPORT", { body: "Les notifications sportives sont activées sur cet appareil.", icon: "/icons/myteck-sport-emblem.png" });
+    } catch (error) {
+      setPushState(error instanceof Error ? error.message : "Activation impossible");
+    }
+  };
+
+  const sendMChat = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const question = chatInput.trim();
+    if (!question || chatLoading || !online) return;
+    const userMessage: ChatMessage = { role: "user", content: question };
+    const previousMessages = chatMessages.slice(-8);
+    setChatMessages((current) => [...current, userMessage]);
+    setChatInput("");
+    setChatError("");
+    setChatLoading(true);
+    try {
+      const response = await fetch("/api/m-sport/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, sport: analysisSport, context: dailyAnalysis?.analysis ?? "", history: previousMessages })
+      });
+      const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
+      if (!response.ok) throw new Error(payload.error || "M SPORT ne peut pas répondre.");
+      setChatMessages((current) => [...current, { role: "assistant", content: (payload.answer || "Je n'ai pas de réponse pour le moment.") + (payload.quota ? "\n\nQuota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " requêtes aujourd'hui." : "") }]);
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : "Connexion à M SPORT impossible.");
+    } finally {
+      setChatLoading(false);
+    }
+  };
 
   const askMSport = async () => {
     if (!selectedMatch || !online) return;
@@ -339,15 +595,34 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
-        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><a href="#classements" onClick={() => setActivePage("home")}>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}>M SPORT</a><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
-        <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.png" alt="" /><span>MYTECK <b>SPORT</b></span></a>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => setActivePage("news")}>Informations</button><button onClick={() => setActivePage("analysis")}>M SPORT IA</button><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
+        <div className="topbar-tools">{!isInstalled && <button className="install-app-button" onClick={() => void installApp()}>⇩ Installer</button>}<button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
-      <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
-        <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
-        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button>
-        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><i>{sport.icon}</i><span>{sport.name}</span>{sport.supported && <em>DATA</em>}</button>)}</div>)}
-        <button className={activePage === "tv" ? "sidebar-tv selected" : "sidebar-tv"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}>▣ <span>SPORT TV</span><b>OFFICIEL</b></button>
+      {installHelpOpen && <section className="install-help-panel" role="dialog" aria-label="Installer MYTECK SPORT"><button className="install-help-close" onClick={() => setInstallHelpOpen(false)} aria-label="Fermer">×</button><div className="eyebrow">APPLICATION MYTECK SPORT</div><h2>Installer sur cet appareil</h2><p><b>iPhone / iPad :</b> ouvre le menu Partager de Safari, puis choisis « Sur l’écran d’accueil » et « Ajouter ».</p><p><b>Android :</b> ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».</p><p><b>Ordinateur :</b> utilise l’icône d’installation affichée dans la barre d’adresse, si ton navigateur la propose.</p><small>Une fois installée, l’application peut fonctionner hors ligne et recevoir les alertes si les notifications sont autorisées et configurées.</small></section>}
+      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <button key={item.id} className={item.read ? "notification-item" : "notification-item unread"} onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
+      {toast && <aside className={"live-notification-toast sport-toast " + toast.kind} role="status" aria-live="polite">
+        <span className="live-notification-icon">{toast.kind === "goal" ? "⚽" : toast.kind === "news" ? "📰" : toast.kind === "analysis" ? "✳" : toast.kind === "live" ? "🔴" : "🏟️"}</span>
+        <span className="live-notification-copy"><b>{toast.title}</b><small>{toast.message}</small></span>
+        <a className="live-notification-action" href={toast.href} onClick={() => setToast(null)}>Ouvrir ↗</a>
+        <button className="live-notification-close" aria-label="Fermer la notification" onClick={() => setToast(null)}>×</button>
+      </aside>}
+      <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Navigation sportive">
+        <div className="sidebar-drawer-head">
+          <div className="sidebar-drawer-brand"><img className="sidebar-logo" src="/icons/myteck-sport-emblem.png" alt="MYTECK SPORT" /><div><small>MYTECK SPORT</small><h2>Navigation</h2><p>Accès rapide à tous les sports</p></div></div>
+          <button className="sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu">×</button>
+        </div>
+        <div className="sidebar-install-card"><span className="sidebar-action-icon">⇩</span><div><b>Installer MYTECK SPORT</b><small>{isInstalled ? "Application installée" : "Accès rapide sur votre écran d’accueil"}</small></div><button onClick={() => void installApp()} disabled={isInstalled}>{isInstalled ? "Installée" : "Installer"}</button></div>
+        <button className="sidebar-push-action" onClick={() => void enablePushNotifications()}><span className="sidebar-action-icon">♧</span><div><b>Alertes sportives</b><small>{pushState || "Recevoir les buts, matchs et actualités"}</small></div><i>{pushState === "Alertes activées" ? "ON" : "ACTIVER"}</i></button>
+        <p className="sidebar-group-label">DÉCOUVRIR</p>
+        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
+        <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M SPORT IA</b><small>Rapports quotidiens et assistant IA</small></div></button>
+        <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques</b><small>Classements et performances</small></div></button>
+        <button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="news" /></span><div><b>Informations</b><small>Actualités, blessures et transferts</small></div></button>
+        <p className="sidebar-group-label">SPORTS · 20 DISCIPLINES</p>
+        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug={sport.slug} /></span><div><b>{sport.name}</b><small>{sport.description}</small></div><em>{sport.supported ? "LIVE" : "AGENDA"}</em></button>)}</div>)}
+        <p className="sidebar-group-label">DIRECT & MÉDIAS</p>
+        <button className={activePage === "tv" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("tv"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="tv" /></span><div><b>SPORT TV</b><small>Diffuseurs et plateformes officielles</small></div></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
@@ -355,17 +630,54 @@ export default function App() {
         const sport = SPORT_CATALOG.find((item) => item.slug === selectedCatalogSport) ?? SPORT_CATALOG[0];
         return <section className="sport-page section">
           <div className="sport-page-kicker">ESPACE SPORTIF DÉDIÉ · MYTECK SPORT</div>
-          <div className="sport-page-title"><span>{sport.icon}</span><div><div className="eyebrow">{sport.group.toUpperCase()}</div><h1>{sport.name}</h1><p>{sport.description}</p></div><span className={sport.supported ? "coverage-badge connected" : "coverage-badge"}>{sport.supported ? "SOURCE CONNECTÉE" : "SOURCE À CONNECTER"}</span></div>
+          <div className="sport-page-title"><span>{sport.icon}</span><div><div className="eyebrow">{sport.group.toUpperCase()}</div><h1>{sport.name}</h1><p>{sport.description}</p></div><span className={sport.supported ? "coverage-badge connected" : "coverage-badge"}>{sport.supported ? "LIVE + CALENDRIER" : "CALENDRIER · LIVE NON DISPONIBLE"}</span></div>
           <div className="sport-filter-grid">
             <label>Championnat<select value={sportCompetition} onChange={(event) => setSportCompetition(event.target.value)}>{["Toutes", ...sport.competitions].map((value) => <option key={value}>{value}</option>)}</select></label>
             <label>Catégorie<select value={sportGender} onChange={(event) => setSportGender(event.target.value)}>{["Tous", ...sport.genders].map((value) => <option key={value}>{value}</option>)}</select></label>
             <label>Âge<select value={sportAge} onChange={(event) => setSportAge(event.target.value)}>{["Tous", ...sport.ageGroups].map((value) => <option key={value}>{value}</option>)}</select></label>
           </div>
-          <div className="sport-tabs"><span className="active">Rencontres</span><span>En direct</span><span>Résultats</span><span>Classements</span><span>Statistiques</span><span>Équipes & athlètes</span></div>
-          <div className="sport-data-banner"><b>{sport.supported ? "Données sportives disponibles selon la couverture du fournisseur" : "Cette discipline est au catalogue, mais son flux de données n'est pas encore connecté."}</b><span>{sport.supported ? "Les filtres de catégorie sont prêts ; les compétitions et statistiques apparaissent uniquement lorsque la source les fournit." : "Aucun score, classement ou événement fictif ne sera affiché. La connexion d'une source gratuite est nécessaire."}</span></div>
-          {sport.supported && <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>}
+          <div className="sport-tabs" aria-label="Navigation de l'espace sportif">
+            <button className="active" onClick={() => { setActivePage("sport"); setDayOffset(0); setLiveOnly(false); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>Rencontres</button>
+            <button onClick={() => { setActivePage("sport"); setDayOffset(0); setLiveOnly(true); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>En direct</button>
+            <button onClick={() => { setActivePage("sport"); setDayOffset(-1); setLiveOnly(false); document.getElementById("scores")?.scrollIntoView({ behavior: "smooth" }); }}>Résultats</button>
+            <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Classements</button>
+            <button onClick={() => { setActivePage("stats"); document.getElementById("classements")?.scrollIntoView({ behavior: "smooth" }); }}>Statistiques</button>
+          </div>
+          <div className="sport-data-banner"><b>{sport.supported ? "Scores en direct et calendrier selon les données du fournisseur." : "Le calendrier gratuit est interrogé ; aucun flux live fiable n’est encore connecté pour cette discipline."}</b><span>Les événements, scores, classements et statistiques ne s’affichent que si les sources les transmettent réellement. TheSportsDB gratuit renvoie au maximum trois événements par requête.</span></div>
+          <div className="sport-live-preview"><div><div className="eyebrow">CENTRE DE RENCONTRES</div><h2>{sportCompetition === "Toutes" ? "Toutes les compétitions" : sportCompetition}</h2></div><span>{filteredShown.length} rencontre(s) trouvée(s)</span></div>
         </section>;
       })()}
+      {activePage === "news" && <section className="news-page section" id="news">
+        <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>
+        <form className="news-search" onSubmit={(event) => { event.preventDefault(); setNewsSearchTerm(newsQuery.trim()); }}><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} aria-label="Rechercher une actualité, un joueur ou un club" placeholder="Ex. Manchester City blessure joueur…" /><button type="submit">Rechercher ↗</button></form>
+        <div className="news-presets"><button onClick={() => { setNewsQuery("Manchester City injury OR blessure"); setNewsSearchTerm("Manchester City injury OR blessure"); }}>Manchester City</button><button onClick={() => { setNewsQuery("football injuries OR blessure football"); setNewsSearchTerm("football injuries OR blessure football"); }}>Blessures football</button><button onClick={() => { setNewsQuery("basketball NBA injury news"); setNewsSearchTerm("basketball NBA injury news"); }}>NBA</button><button onClick={() => { setNewsQuery("tennis player injury news"); setNewsSearchTerm("tennis player injury news"); }}>Tennis</button></div>
+        <div className="news-list-heading"><div><div className="eyebrow">DERNIÈRES PUBLICATIONS</div><h2>Informations sportives</h2></div><span>{newsArticles.length} article(s)</span></div>
+        {newsLoading && <div className="empty-state">Recherche des dernières informations…</div>}
+        {newsError && <div className="empty-state">{newsError}</div>}
+        {!newsLoading && !newsError && !newsArticles.length && <div className="empty-state">Aucun article trouvé pour cette recherche. Essaie le nom d'un joueur, d'un club ou d'une compétition.</div>}
+        <div className="news-grid">{newsArticles.map((article) => <article className="news-card" key={article.link}>{article.video ? <video controls playsInline preload="none" src={article.video} /> : article.image && <img src={article.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}<div className="news-card-content"><div className="news-card-meta"><span>{article.source}</span><time>{article.publishedAt ? new Date(article.publishedAt).toLocaleString("fr-FR") : "Date non communiquée"}</time></div><h3>{article.title}</h3><p>{article.description || "Ouvre la publication pour consulter les détails et les informations complètes auprès de la source."}</p><a href={article.link} target="_blank" rel="noopener noreferrer">Lire l'information à la source ↗</a></div></article>)}</div>
+        <p className="news-disclaimer">Les titres et extraits sont agrégés depuis Google News RSS et renvoient vers les éditeurs d'origine. Une blessure ou une information sensible doit être confirmée dans l'article source ; MYTECK SPORT ne transforme pas un titre non vérifié en fait établi.</p>
+      </section>}
+      {activePage === "analysis" && <section className="daily-analysis-page section">
+        <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>AUTO</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-content">
+          <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
+          {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
+          {dailyAnalysisError && <div className="empty-state">{dailyAnalysisError}</div>}
+          {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport fiable n’est disponible pour cette discipline aujourd’hui. Cela peut venir d’une absence de rencontres futures ou d’une source momentanément indisponible ; M SPORT n’invente ni match ni pronostic.</div>}
+          {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
+        </div>
+        <div className="analysis-data-note">Rapports automatiques actuellement connectés : football, basketball, cricket, tennis, rugby, baseball, hockey et sports automobiles. Les autres disciplines restent au catalogue ; aucun rapport automatique n’est affiché sans flux fiable.</div>
+        <section className="m-sport-chat">
+          <div className="m-sport-chat-heading"><div><div className="eyebrow">ASSISTANT SPORTIF INTERACTIF</div><h2>Parler avec M SPORT</h2><p>Pose une question sur les règles, les performances ou le rapport du sport sélectionné.</p></div><span>IA · GRATUIT</span></div>
+          <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>
+          {chatError && <p className="ai-error">{chatError}</p>}
+          <form className="m-sport-chat-form" onSubmit={(event) => void sendMChat(event)}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Pose ta question à M SPORT…" aria-label="Question à M SPORT" maxLength={1200} /><button type="submit" disabled={!online || chatLoading || !chatInput.trim()}>{chatLoading ? "Analyse…" : "Envoyer ↗"}</button></form>
+          <small className="m-sport-chat-quota">Jusqu’à 40 échanges IA interactifs par jour, partagés entre les utilisateurs. Les rapports automatiques quotidiens sont traités séparément, dans la limite gratuite de Workers AI.</small>
+        </section>
+        <div className="analysis-data-note">M SPORT vérifie quotidiennement les 20 disciplines. Les données viennent de SportScore, des tableaux ESPN publics et de TheSportsDB (offre gratuite limitée à 3 événements par requête). Les rapports indiquent la source utilisée ; lorsqu’aucune rencontre fiable n’est fournie, aucun pronostic n’est fabriqué. Le direct et les alertes de score restent disponibles uniquement pour les disciplines disposant d’un flux live vérifié.</div>
+      </section>}
       {activePage === "tv" && <section className="tv-page section">
         <div className="tv-hero"><div className="eyebrow">DIFFUSIONS ET CONTENUS AUTORISÉS</div><h1>SPORT <span>TV</span></h1><p>Retrouve les plateformes officielles qui proposent des événements, directs ou replays sportifs. La disponibilité dépend des droits de diffusion dans ton pays.</p><div className="tv-status">● SOURCES OFFICIELLES · AUCUN FLUX PIRATE</div></div>
         <div className="tv-toolbar"><div><div className="eyebrow">GUIDE DES DIFFUSEURS</div><h2>Regarder le sport</h2></div><input value={tvQuery} onChange={(event) => setTvQuery(event.target.value)} placeholder="Rechercher un sport ou une chaîne…" aria-label="Rechercher une chaîne ou un sport" /></div>
@@ -388,7 +700,7 @@ export default function App() {
         {activePage === "home" && <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>}
         {activePage === "sport" && <div className="sport-filter-summary"><span>Filtrer</span><span>{sportGender === "Tous" ? "Toutes catégories" : sportGender}</span><span>{sportAge === "Tous" ? "Tous âges" : sportAge}</span><span>{sportCompetition}</span></div>}
         <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
-        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Rugby"].includes(active) && <div className="empty-state">Le catalogue {active} est prêt, mais aucune source gratuite de calendrier ou de scores n'est encore connectée pour cette discipline.</div>}
+        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Baseball", "Hockey", "Motorsport"].includes(active) && <div className="empty-state">Le calendrier gratuit de {active} est interrogé, mais aucun flux de scores en direct fiable n’est connecté pour cette discipline. Les rencontres s’affichent uniquement lorsque le fournisseur en retourne.</div>}
         {message && <div className="empty-state">{message}</div>}
         {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
         <div className="match-grid">{filteredShown.map(({ match, key, sportLabel, savedAt, provider }) => {
@@ -413,7 +725,7 @@ export default function App() {
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
-        <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a></p>
+        <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a> · <a href="https://www.espn.com/" rel="dofollow">ESPN public feed</a></p>
       </section>
       {selectedMatch && <section className={activePage === "tv" ? "section analysis-panel page-hidden" : "section analysis-panel"} aria-live="polite">
         <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
@@ -431,13 +743,14 @@ export default function App() {
         <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
         <div className="ai-assistant">
           <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M SPORT analyse…" : "✳ Lancer l'analyse IA"}</button>
-          <span>Jusqu'à 5 analyses gratuites par jour pour toute l'application.</span>
+          <span>Jusqu’à 40 analyses interactives gratuites par jour, partagées entre les utilisateurs.</span>
           {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
           {aiError && <p className="ai-error">{aiError}</p>}
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
       </section>}
-      <section className={activePage === "tv" || activePage === "sport" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+      <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" || activePage === "news" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+        {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Analyse IA M SPORT</h2><p>Consulte les rapports quotidiens par discipline avant de parcourir les classements et les statistiques disponibles.</p></div><button onClick={() => setActivePage("analysis")}>Ouvrir les analyses IA ↗</button></div>}
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
         {!standingsLoading && !standingsError && !standingsRows.length && <div className="empty-state">Aucun classement n’est disponible pour cette compétition auprès de la source actuelle.</div>}
@@ -471,8 +784,8 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 5 / JOUR</span></section>
-      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><a href="#classements" onClick={() => setActivePage("home")}><span>▤</span>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}><span>✳</span>M SPORT</a><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
+      <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 40 / JOUR</span></section>
+      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("news")}><span>▧</span>Infos</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

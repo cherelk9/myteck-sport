@@ -1,25 +1,33 @@
+import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
   AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const SPORTS: Record<string, string> = {
-  football: "Soccer",
-  basketball: "Basketball",
-  cricket: "Cricket",
-  tennis: "Tennis",
-  rugby: "Rugby",
-  volleyball: "Volleyball",
-  handball: "Handball",
-  baseball: "Baseball",
-  motorsport: "Motorsport"
+  football: "Soccer", basketball: "Basketball", cricket: "Cricket", tennis: "Tennis",
+  rugby: "Rugby", volleyball: "Volleyball", handball: "Handball", baseball: "Baseball",
+  motorsport: "Motorsport", boxing: "Fighting", mma: "Fighting", cycling: "Cycling",
+  athletics: "Athletics", swimming: "Swimming", golf: "Golf", hockey: "Ice Hockey",
+  "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
-// TheSportsDB free Schedule Day endpoint allows only 3 calls per day.
-// Restrict it to three priority sports and cache each daily result for 24h.
-const DAILY_SCHEDULE_SPORTS = new Set(["football", "basketball", "rugby"]);
+// Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
+// not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
+const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
+const ESPN_FEEDS: Record<string, { sport: string; league: string }> = {
+  football: { sport: "soccer", league: "eng.1" },
+  basketball: { sport: "basketball", league: "nba" },
+  baseball: { sport: "baseball", league: "mlb" },
+  hockey: { sport: "hockey", league: "nhl" },
+  motorsport: { sport: "racing", league: "f1" }
+};
+const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
@@ -53,6 +61,45 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/m-sport/chat" && request.method === "POST") {
+      const length = Number(request.headers.get("content-length") || 0);
+      if (length > 12000) return Response.json({ error: "Conversation trop volumineuse." }, { status: 413, headers: JSON_HEADERS });
+      try {
+        const body = await request.json() as { question?: string; sport?: string; context?: string; history?: Array<{ role: string; content: string }> };
+        const question = typeof body.question === "string" ? body.question.trim().slice(0, 1200) : "";
+        const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
+        const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
+        if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
+        if (!env.AI) return Response.json({ error: "Le service IA n'est pas activé." }, { status: 503, headers: JSON_HEADERS });
+        const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
+          role: message.role === "assistant" ? "assistant" : "user",
+          content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
+        })).filter((message) => message.content) : [];
+        const usageDay = new Date().toISOString().slice(0, 10);
+        const reservation = await env.DB.prepare(
+          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
+        ).bind(usageDay).first<{ request_count: number }>();
+        if (!reservation) return Response.json({ error: "Le quota gratuit partagé de M SPORT (40 requêtes par jour) est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
+        const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+          messages: [
+            { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Utilise les informations de contexte fournies, mais n'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Tu peux expliquer les règles, comparer des performances fournies et commenter les rapports quotidiens. Aucun conseil de pari, aucune certitude de résultat." },
+            { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
+            ...history,
+            { role: "user", content: question }
+          ],
+          max_tokens: 350,
+          temperature: 0.25
+        });
+        const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
+        if (!answer) throw new Error("Réponse IA vide");
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("M SPORT chat failed", error);
+        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/m-sport") {
       if (request.method !== "POST") {
         return Response.json({ error: "Méthode non autorisée." }, { status: 405, headers: JSON_HEADERS });
@@ -80,7 +127,7 @@ export default {
         if (!env.AI) return Response.json({ error: "Le service IA n'est pas encore activé sur ce Worker." }, { status: 503, headers: JSON_HEADERS });
         const usageDay = new Date().toISOString().slice(0, 10);
         const reservation = await env.DB.prepare(
-          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
+          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
         ).bind(usageDay).first<{ request_count: number }>();
         if (!reservation) {
           return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
@@ -102,7 +149,7 @@ export default {
         const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
         const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
         if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -151,6 +198,79 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/push/public-key" && request.method === "GET") {
+      if (!env.VAPID_PUBLIC_KEY) return Response.json({ error: "Notifications push non configurées." }, { status: 503, headers: JSON_HEADERS });
+      return Response.json({ publicKey: env.VAPID_PUBLIC_KEY }, { headers: JSON_HEADERS });
+    }
+
+    if (url.pathname === "/api/push/subscribe" && request.method === "POST") {
+      try {
+        const subscription = await request.json() as WebPushSubscription;
+        if (!subscription?.endpoint?.startsWith("https://") || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+          return Response.json({ error: "Abonnement push invalide." }, { status: 400, headers: JSON_HEADERS });
+        }
+        await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
+          .bind(subscription.endpoint, JSON.stringify(subscription)).run();
+        return Response.json({ ok: true }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Impossible d'enregistrer cet appareil." }, { status: 400, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/push/unsubscribe" && request.method === "POST") {
+      try {
+        const body = await request.json() as { endpoint?: string };
+        if (!body.endpoint?.startsWith("https://")) return Response.json({ error: "Abonnement invalide." }, { status: 400, headers: JSON_HEADERS });
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+        return Response.json({ ok: true }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Impossible de désactiver cet appareil." }, { status: 400, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/news" && request.method === "GET") {
+      const query = (url.searchParams.get("q") || "sports latest news injuries").trim().slice(0, 120);
+      if (!query) return Response.json({ articles: [] }, { headers: JSON_HEADERS });
+      const cacheKey = "sports-news:" + encodeURIComponent(query.toLowerCase());
+      const cached = await env.CACHE.get(cacheKey);
+      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      try {
+        const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
+        if (!feed.ok) throw new Error("Flux d'actualités indisponible.");
+        const xml = await feed.text();
+        const articles = parseNewsRss(xml);
+        const body = JSON.stringify({ query, articles, fetchedAt: new Date().toISOString(), provider: "Google News RSS · sources éditoriales originales" });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 });
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Les actualités ne sont pas disponibles pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/analyses" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "").toLowerCase();
+      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      if (sport && !SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
+      try {
+        const query = sport
+          ? await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()
+          : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
+        return Response.json({ analyses: query.results ?? [], date }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Les analyses quotidiennes sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/notifications" && request.method === "GET") {
+      try {
+        const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
+        return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/matches") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
@@ -168,7 +288,7 @@ export default {
       let liveMatches: unknown[] = [];
       let dayEvents: unknown[] = [];
       let liveSource = "aucun flux live configuré";
-      let scheduleSource = "non inclus dans les 3 calendriers gratuits quotidiens";
+      let scheduleSource = "TheSportsDB · jusqu’à 3 événements gratuits par requête";
 
       if (LIVE_SPORTS.has(sport)) {
         try {
@@ -191,6 +311,25 @@ export default {
         }
       }
 
+      if (!liveMatches.length && ESPN_FEEDS[sport]) {
+        try {
+          const espnCacheKey = "espn:matches:" + sport + ":" + date;
+          const cached = await env.CACHE.get(espnCacheKey);
+          if (cached) {
+            liveMatches = JSON.parse(cached) as unknown[];
+            liveSource = "ESPN · cache";
+          } else {
+            liveMatches = await fetchEspnMatches(sport, date);
+            if (liveMatches.length) {
+              liveSource = "ESPN · source secondaire";
+              await env.CACHE.put(espnCacheKey, JSON.stringify(liveMatches), { expirationTtl: 120 }).catch(() => undefined);
+            }
+          }
+        } catch {
+          liveSource = liveSource + " · ESPN indisponible";
+        }
+      }
+
       if (DAILY_SCHEDULE_SPORTS.has(sport)) {
         try {
           const cached = await env.CACHE.get(scheduleCacheKey);
@@ -199,29 +338,13 @@ export default {
             dayEvents = Array.isArray(parsed.events) ? parsed.events : [];
             scheduleSource = "TheSportsDB · cache";
           } else {
-            const usageDay = new Date().toISOString().slice(0, 10);
-            const callKey = sport + ":" + date;
-            const reservation = await env.DB.prepare(
-              "INSERT OR IGNORE INTO provider_daily_usage (provider, usage_day, call_key) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM provider_daily_usage WHERE provider = ? AND usage_day = ?) < 3"
-            ).bind("thesportsdb", usageDay, callKey, "thesportsdb", usageDay).run();
-            if ((reservation.meta?.changes ?? 0) < 1) {
-              const racedCache = await env.CACHE.get(scheduleCacheKey);
-              if (racedCache) {
-                const parsed = JSON.parse(racedCache) as { events?: unknown[] };
-                dayEvents = Array.isArray(parsed.events) ? parsed.events : [];
-                scheduleSource = "TheSportsDB · cache";
-              } else {
-                scheduleSource = "quota gratuite quotidienne atteinte (3 appels)";
-              }
-            } else {
-              const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-              const upstream = await fetch(endpoint, { headers: { Accept: "application/json" } });
-              if (!upstream.ok) throw new Error("TheSportsDB HTTP " + upstream.status);
-              const payload = await upstream.json() as { events?: unknown[] | null };
-              dayEvents = Array.isArray(payload.events) ? payload.events : [];
-              scheduleSource = "TheSportsDB";
-              await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 86400 }).catch(() => undefined);
-            }
+            const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+            const upstream = await fetch(endpoint, { headers: { Accept: "application/json" } });
+            if (!upstream.ok) throw new Error("TheSportsDB HTTP " + upstream.status);
+            const payload = await upstream.json() as { events?: unknown[] | null };
+            dayEvents = Array.isArray(payload.events) ? payload.events : [];
+            scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
+            await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 3600 }).catch(() => undefined);
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";
@@ -230,6 +353,7 @@ export default {
 
       const provider = [
         LIVE_SPORTS.has(sport) ? "SportScore" : null,
+        liveSource.includes("ESPN") ? "ESPN (flux public non officiel)" : null,
         DAILY_SCHEDULE_SPORTS.has(sport) ? "TheSportsDB" : null
       ].filter(Boolean).join(" + ") || "Aucune source gratuite configurée";
       return Response.json({
@@ -248,5 +372,355 @@ export default {
     }
 
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(controller: ScheduledController, env: Env) {
+    if (controller.cron === "0 5 * * *") await generateDailyAnalyses(env);
+    else if (controller.cron === "0 * * * *") await syncScheduledFixtures(env);
+    else if (controller.cron === "15 * * * *") await syncNewsEvents(env);
+    else await syncLiveEvents(env);
   }
 };
+
+type LiveState = { status: string; score: string; home: string; away: string };
+type FeedMatch = Record<string, unknown>;
+function feedText(value: unknown, fallback = ""): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map((item) => feedText(item, "")).filter(Boolean).join(", ") || fallback;
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    return feedText(item.name ?? item.title ?? item.displayName, fallback);
+  }
+  return fallback;
+}
+function feedStatus(match: FeedMatch): string {
+  return feedText(match.status ?? match.state ?? match.strStatus ?? match.status_short, "scheduled");
+}
+function feedScore(match: FeedMatch): string {
+  const home = feedText(match.home_score ?? match.homeScore ?? match.intHomeScore ?? match.score_home, "").trim();
+  const away = feedText(match.away_score ?? match.awayScore ?? match.intAwayScore ?? match.score_away, "").trim();
+  return !home && !away ? "VS" : (home || "0") + " – " + (away || "0");
+}
+function feedTeams(match: FeedMatch) {
+  return {
+    home: feedText(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe à confirmer"),
+    away: feedText(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe à confirmer")
+  };
+}
+function feedIsLive(status: string): boolean {
+  return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status);
+}
+async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }) {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return;
+  const vapid: VapidKeys = { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
+  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+  await Promise.all((rows.results ?? []).map(async (row) => {
+    try {
+      const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
+      const payload = await buildPushPayload({
+        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.png" },
+        options: { ttl: 300, urgency: "high", topic: notification.id.slice(0, 32) }
+      }, subscription, vapid);
+      const response = await fetch(subscription.endpoint, payload);
+      if (response.status === 404 || response.status === 410) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(row.endpoint).run();
+      }
+    } catch (error) {
+      console.error("Push delivery failed", error);
+    }
+  }));
+}
+async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
+  const id = crypto.randomUUID();
+  const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, sport, eventKey, kind, title, message, targetUrl).run();
+  const created = (inserted.meta?.changes ?? 0) > 0;
+  if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
+  return created;
+}
+function scoreAlertTitle(sport: string): string {
+  const labels: Record<string, string> = {
+    football: "⚽ BUT !", hockey: "🏒 BUT !", basketball: "🏀 PANIER !",
+    cricket: "🏏 RUN !", baseball: "⚾ RUN !", tennis: "🎾 POINT !",
+    "table-tennis": "🏓 POINT !", badminton: "🏸 POINT !"
+  };
+  return labels[sport] ?? "🏆 SCORE !";
+}
+async function syncLiveEvents(env: Env) {
+  for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
+    try {
+      let matches: FeedMatch[] = [];
+      if (LIVE_SPORTS.has(sport)) {
+        try {
+          const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+          if (response.ok) {
+            const payload = await response.json() as { matches?: FeedMatch[] };
+            matches = Array.isArray(payload.matches) ? payload.matches : [];
+          }
+        } catch { /* try the ESPN fallback below */ }
+      }
+      if (!matches.length && ESPN_FEEDS[sport]) {
+        matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10));
+      }
+      if (!matches.length) continue;
+      const stateKey = "sport-notify-state:" + sport;
+      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
+      const next: Record<string, LiveState> = {};
+      for (const match of matches) {
+        const teams = feedTeams(match);
+        const id = String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? (teams.home + "-" + teams.away)).slice(0, 120);
+        const current = { status: feedStatus(match), score: feedScore(match), ...teams };
+        const old = previous[id];
+        if (old) {
+          if (!feedIsLive(old.status) && feedIsLive(current.status)) {
+            await storeSportNotification(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.", "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+          }
+          const oldScore = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+          const newScore = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
+          if (oldScore && newScore) {
+            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+          }
+          if (feedIsLive(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) {
+            await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+          }
+        }
+        if (!old && Object.keys(previous).length > 0 && /scheduled|pre|not started|fixture/i.test(current.status)) {
+          await storeSportNotification(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+        }
+        next[id] = current;
+      }
+      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
+    } catch (error) {
+      console.error("Sports event sync failed", sport, error);
+    }
+  }
+}
+
+
+async function generateDailyAnalyses(env: Env) {
+  const analysisDate = new Date().toISOString().slice(0, 10);
+  for (const sport of DAILY_ANALYSIS_SPORTS) {
+    try {
+      const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
+      if (existing) continue;
+      let sourceMatches: FeedMatch[] = [];
+      if (LIVE_SPORTS.has(sport)) {
+        const feed = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+        if (feed.ok) {
+          const payload = await feed.json() as { matches?: FeedMatch[] };
+          sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
+        }
+      }
+      let analysisProvider = sourceMatches.length ? "SportScore" : "Sources gratuites";
+      if (!sourceMatches.length && ESPN_FEEDS[sport]) {
+        sourceMatches = await fetchEspnMatches(sport, analysisDate);
+        if (sourceMatches.length) analysisProvider = "ESPN · flux public non officiel";
+      }
+      if (!sourceMatches.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
+        const schedule = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+        if (schedule.ok) {
+          const payload = await schedule.json() as { events?: FeedMatch[] | null };
+          sourceMatches = Array.isArray(payload.events) ? payload.events : [];
+          analysisProvider = "TheSportsDB (3 événements max.)";
+        }
+      }
+      const upcoming = sourceMatches.filter((match) => {
+        const status = feedStatus(match);
+        if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
+        const score = feedScore(match);
+        if (score !== "VS" && !/^0\s*[–-]\s*0$/.test(score)) return false;
+        const teams = feedTeams(match);
+        return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
+      }).slice(0, 4);
+      if (!upcoming.length) {
+        const status = sourceMatches.length
+          ? "Aucune rencontre future vérifiée n'a été transmise pour cette discipline aujourd'hui."
+          : "Les sources gratuites n'ont transmis aucun événement pour cette discipline aujourd'hui. Aucun score ni pronostic n'a été inventé.";
+        await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
+          .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
+        continue;
+      }
+      const reservation = await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
+      if ((reservation.meta?.changes ?? 0) < 1) continue;
+      const inputMatches = upcoming.map((match) => ({
+        competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée"),
+        home: feedTeams(match).home,
+        away: feedTeams(match).away,
+        start: feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué"),
+        homeRecentForm: feedText(match.home_form ?? match.homeForm ?? match.form_home ?? match.home_last_5, "Non fournie"),
+        awayRecentForm: feedText(match.away_form ?? match.awayForm ?? match.form_away ?? match.away_last_5, "Non fournie")
+      }));
+      const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+        messages: [
+          { role: "system", content: "Tu es M SPORT, analyste sportif. Analyse uniquement les rencontres futures et les données exactes fournies. Pour chaque match, présente les faits disponibles, la forme récente si elle existe, un scénario ou pronostic prudent seulement si les données suffisent, et le niveau de confiance. N'invente jamais blessures, compositions, résultats, statistiques, probabilités ou confrontations. Si les formes sont absentes, indique clairement qu'aucun pronostic chiffré fiable n'est possible. Aucun conseil de pari. Réponds en français, avec des sections lisibles." },
+          { role: "user", content: "Analyse quotidienne du sport " + sport + " pour le " + analysisDate + ". Voici les rencontres et seules données connues : " + JSON.stringify(inputMatches) }
+        ],
+        max_tokens: 280,
+        temperature: 0.15
+      });
+      const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+      const analysis = response.choices?.[0]?.message?.content ?? response.response ?? "";
+      if (!analysis.trim()) continue;
+      await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
+        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI", upcoming.length, analysis).run();
+      await storeSportNotification(
+        env, sport, "analysis:" + analysisDate + ":" + sport, "analysis",
+        "Nouvelle analyse M SPORT",
+        "Le rapport quotidien " + sport.toUpperCase() + " est prêt (" + upcoming.length + " rencontre(s) examinée(s)).",
+        "/?page=analysis&sport=" + encodeURIComponent(sport)
+      );
+    } catch (error) {
+      console.error("Daily M SPORT analysis failed", sport, error);
+    }
+  }
+}
+
+
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
+function decodeXml(value: string): string {
+  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+function rssTag(block: string, tag: string): string {
+  const match = block.match(new RegExp("<" + tag + "(?:\\s[^>]*)?>([\s\S]*?)</" + tag + ">","i"));
+  return match ? decodeXml(match[1]) : "";
+}
+function parseNewsRss(xml: string): NewsArticle[] {
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0, 20).map((match) => {
+    const block = match[1];
+    const image = block.match(/<(?:media:content|media:thumbnail)[^>]*url=["']([^"']+)["']/i)?.[1];
+    const mediaContent = block.match(/<media:content[^>]*>/i)?.[0] ?? "";
+    const video = /(?:type|medium)=["']video["']/i.test(mediaContent) ? mediaContent.match(/url=["']([^"']+)["']/i)?.[1] : undefined;
+    const source = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] ?? "";
+    return {
+      title: rssTag(block, "title"),
+      link: rssTag(block, "link"),
+      description: rssTag(block, "description"),
+      source: decodeXml(source) || "Source éditoriale",
+      publishedAt: rssTag(block, "pubDate"),
+      ...(image && !video ? { image } : {}),
+      ...(video ? { video } : {})
+    };
+  }).filter((article) => article.title && article.link.startsWith("http"));
+}
+async function syncNewsEvents(env: Env) {
+  const lastSync = Number(await env.CACHE.get("sports-news:last-sync") || "0");
+  if (Date.now() - lastSync < 60 * 60 * 1000) return;
+  await env.CACHE.put("sports-news:last-sync", String(Date.now()), { expirationTtl: 7200 });
+  const queries = [
+    { sport: "football", query: "football latest news injury blessure joueur" },
+    { sport: "basketball", query: "basketball NBA latest news injury player" },
+    { sport: "tennis", query: "tennis latest news injury player" },
+    { sport: "cricket", query: "cricket latest news injury player" },
+    { sport: "rugby", query: "rugby latest news injury player" },
+    { sport: "volleyball", query: "volleyball latest news player injury" },
+    { sport: "handball", query: "handball latest news player injury" },
+    { sport: "baseball", query: "baseball MLB latest news injury player" },
+    { sport: "motorsport", query: "Formula 1 motorsport latest news driver injury" },
+    { sport: "boxing", query: "boxing latest news boxer injury" },
+    { sport: "mma", query: "MMA UFC latest news fighter injury" },
+    { sport: "cycling", query: "cycling latest news rider injury" },
+    { sport: "athletics", query: "athletics latest news athlete injury" },
+    { sport: "swimming", query: "swimming latest news athlete injury" },
+    { sport: "golf", query: "golf latest news player injury" },
+    { sport: "hockey", query: "ice hockey NHL latest news player injury" },
+    { sport: "table-tennis", query: "table tennis latest news player injury" },
+    { sport: "badminton", query: "badminton latest news player injury" },
+    { sport: "esports", query: "esports latest news player injury" },
+    { sport: "ski", query: "winter sports skiing latest news athlete injury" }
+  ];
+  let pushedAlerts = 0;
+  for (const item of queries) {
+    try {
+      const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
+      if (!feed.ok) continue;
+      const xml = await feed.text();
+      const articles = parseNewsRss(xml).filter((article) =>
+        /injur|bless|absent|suspend|transf|signing|signed|out for|will miss|surgery|return|comeback|record|champion|qualif|retire|coach.*(leave|fire|quit)/i.test(article.title + " " + article.description)
+      ).slice(0, 3);
+      for (const article of articles) {
+        if (pushedAlerts >= 6) break;
+        const eventKey = "news:" + article.link;
+        const created = await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/?page=news&q=" + encodeURIComponent(article.title));
+        if (created) pushedAlerts += 1;
+      }
+    } catch (error) {
+      console.error("Sports news sync failed", item.sport, error);
+    }
+    if (pushedAlerts >= 6) break;
+  }
+}
+
+async function syncScheduledFixtures(env: Env) {
+  const date = new Date().toISOString().slice(0, 10);
+  for (const sport of DAILY_SCHEDULE_SPORTS) {
+    try {
+      const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      if (!response.ok) continue;
+      const payload = await response.json() as { events?: FeedMatch[] | null };
+      const events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events }), { expirationTtl: 3600 });
+      const stateKey = "sport-schedule-state:" + sport + ":" + date;
+      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
+      const next: Record<string, boolean> = {};
+      for (const event of events) {
+        const teams = feedTeams(event);
+        const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);
+        if (!id || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+        const status = feedStatus(event);
+        const eventDate = feedText(event.dateEvent ?? event.date, date).slice(0, 10);
+        if (previous[id] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
+          await storeSportNotification(
+            env, sport, "schedule:" + sport + ":" + id, "fixture",
+            "Nouvelle rencontre au programme",
+            teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport),
+            "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores"
+          );
+        }
+        next[id] = true;
+      }
+      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
+    } catch (error) {
+      console.error("Scheduled fixture sync failed", sport, error);
+    }
+  }
+}
+
+async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
+  const mapping = ESPN_FEEDS[sport];
+  if (!mapping) return [];
+  const compactDate = date.replace(/-/g, "");
+  const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + mapping.league + "/scoreboard?dates=" + compactDate;
+  const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("ESPN HTTP " + response.status);
+  const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
+  const leagueName = payload.leagues?.[0]?.name ?? mapping.league.toUpperCase();
+  return (payload.events ?? []).map((event) => {
+    const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
+    const competition = competitions[0] ?? {};
+    const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];
+    const home = competitors.find((item) => item.homeAway === "home") ?? {};
+    const away = competitors.find((item) => item.homeAway === "away") ?? {};
+    const homeTeam = home.team && typeof home.team === "object" ? home.team as Record<string, unknown> : {};
+    const awayTeam = away.team && typeof away.team === "object" ? away.team as Record<string, unknown> : {};
+    const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
+    const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
+    return {
+      id: event.id,
+      home_team: feedText(homeTeam.displayName ?? homeTeam.name, "Équipe à confirmer"),
+      away_team: feedText(awayTeam.displayName ?? awayTeam.name, "Équipe à confirmer"),
+      home_score: statusType.state === "pre" ? null : home.score ?? null,
+      away_score: statusType.state === "pre" ? null : away.score ?? null,
+      home_team_logo: feedText(homeTeam.logo, ""),
+      away_team_logo: feedText(awayTeam.logo, ""),
+      competition: leagueName,
+      status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
+      start_time: feedText(event.date, ""),
+      provider: "ESPN"
+    };
+  });
+}

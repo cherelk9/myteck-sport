@@ -20,3 +20,6 @@ id = "d3b4cdd2f48442e9911541b3ec93e3a6"
 enabled = true
 [ai]
 binding = "AI"
+
+[triggers]
+crons = ["*/5 * * * *", "0 * * * *", "15 * * * *", "0 5 * * *"]

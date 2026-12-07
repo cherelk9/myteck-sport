@@ -1,5 +1,5 @@
-const CACHE_NAME = "myteck-sport-shell-v2";
-const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
+const CACHE_NAME = "myteck-sport-shell-v5";
+const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/myteck-sport-emblem.png", "/icons/icon-192.svg", "/icons/icon-512.svg"];
 async function precacheShell() {
   const cache = await caches.open(CACHE_NAME);
   const response = await fetch("/");
@@ -42,4 +42,25 @@ self.addEventListener("fetch", (event) => {
     }
     return response;
   })));
+});
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch { payload = { title: "MYTECK SPORT", body: event.data ? event.data.text() : "Nouvel événement sportif." }; }
+  event.waitUntil(self.registration.showNotification(payload.title || "MYTECK SPORT", {
+    body: payload.body || "Un nouvel événement sportif est disponible.",
+    icon: payload.icon || "/icons/myteck-sport-emblem.png",
+    badge: payload.badge || "/icons/myteck-sport-emblem.png",
+    tag: payload.tag || "myteck-sport-event",
+    data: { url: payload.url || "/#scores" },
+    vibrate: [120, 60, 120]
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/#scores", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    const existing = clients.find((client) => "focus" in client);
+    if (existing) { existing.navigate(target); return existing.focus(); }
+    return self.clients.openWindow(target);
+  }));
 });

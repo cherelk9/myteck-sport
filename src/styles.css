@@ -642,3 +642,350 @@ body{background:#f5f7f5;color:var(--sport-ink)}
  .team-side b{font-size:10px}
  .team-badge{flex-basis:30px;width:30px;height:30px}
 }
+
+
+/* MYTECK SPORT — Store-inspired navigation system, adapted for sports */
+:root{
+  --sport-accent:#5262df;
+  --sport-accent-strong:#4352cb;
+  --sport-accent-soft:#eef0ff;
+  --sport-ink:#20243a;
+  --sport-muted:#7c8295;
+  --sport-line:#e8eaf1;
+}
+.sports-sidebar{
+  position:fixed;z-index:35;left:18px;top:18px;bottom:18px;
+  width:245px;max-width:calc(100vw - 36px);padding:16px;
+  border:1px solid rgba(30,40,80,.08);border-radius:19px;
+  background:rgba(255,255,255,.96);color:var(--sport-ink);
+  box-shadow:0 16px 48px rgba(24,31,55,.13);
+  backdrop-filter:saturate(180%) blur(22px);-webkit-backdrop-filter:saturate(180%) blur(22px);
+  overflow:auto;overscroll-behavior:contain;
+}
+.sidebar-heading{
+  display:grid;grid-template-columns:42px minmax(0,1fr);grid-template-rows:auto auto;
+  align-items:center;column-gap:10px;row-gap:4px;
+  padding:4px 0 17px;margin-bottom:10px;border-bottom:1px solid var(--sport-line);
+}
+.sidebar-heading:before{
+  content:"⚽";grid-row:1/3;width:42px;height:42px;display:grid;place-items:center;
+  border-radius:13px;background:#eef0ff;color:var(--sport-accent);font-size:20px;
+}
+.sidebar-heading span{align-self:end;color:#8a90a1;font-size:9px;letter-spacing:1px;font-weight:800}
+.sidebar-heading b{align-self:start;color:var(--sport-ink);font-size:12px;letter-spacing:.04em}
+.sidebar-group{padding:13px 0 3px}
+.sidebar-group>span{display:block;padding:0 8px 7px;color:#9297a7;font-size:9px;font-weight:800;letter-spacing:1px}
+.sidebar-link{
+  min-height:48px;display:flex;align-items:center;gap:11px;
+  margin:3px 0;padding:6px 9px;border:0;border-radius:11px;
+  background:transparent;color:#596076;text-align:left;font-size:12px;font-weight:600;
+}
+.sidebar-link i{
+  width:36px;height:36px;flex:0 0 36px;display:grid;place-items:center;
+  border-radius:11px;background:#f1f3ff;color:#5865d8;
+  font-size:17px;font-style:normal;
+}
+.sidebar-link span{flex:1;min-width:0}
+.sidebar-link em{font-size:7px;letter-spacing:.06em;color:#5362d9;font-style:normal;font-weight:850}
+.sidebar-link:hover{background:#f7f8fc;color:#3f4fc3}
+.sidebar-link:hover i{background:#e9ecff}
+.sidebar-link.selected{
+  background:#eef0ff;color:#4655cf;font-weight:800;
+  box-shadow:inset 0 0 0 1px rgba(82,98,223,.06);
+}
+.sidebar-link.selected i{background:#dfe4ff;color:#4352cb}
+.sidebar-tv{
+  min-height:48px;display:flex;align-items:center;gap:10px;margin-top:15px;
+  padding:7px 10px;border:1px solid #e5e8ff;border-radius:12px;
+  background:linear-gradient(110deg,#f0f2ff,#f8f9ff);color:#4655cf;
+  font-size:12px;font-weight:800;
+}
+.sidebar-tv span{flex:1;text-align:left}
+.sidebar-tv b{font-size:7px;letter-spacing:.1em;color:#6d78dc}
+.sidebar-tv:hover,.sidebar-tv.selected{border-color:#cbd2ff;background:#e9edff}
+.sidebar-foot{
+  display:flex;flex-direction:column;gap:5px;margin:20px 4px 4px;padding-top:14px;
+  border-top:1px solid var(--sport-line);color:#596076;font-size:9px;font-weight:850;letter-spacing:.1em;
+}
+.sidebar-foot span{color:#9297a7;font-size:9px;font-weight:500;letter-spacing:0}
+.sidebar-scrim{z-index:30;background:rgba(19,24,47,.28);backdrop-filter:blur(3px)}
+.brand-mark{display:none}
+.brand{gap:0}
+@media(max-width:560px){
+  .sports-sidebar{left:10px;top:10px;bottom:calc(10px + env(safe-area-inset-bottom));width:245px;border-radius:18px;padding:14px}
+}
+
+/* Notification experience — matching Myteck Store surfaces, sport palette */
+.topbar-tools{display:flex;align-items:center;gap:13px}
+.notification-bell{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid #e7eaf2;border-radius:13px;background:#fff;color:#4e5ed2;font-size:19px;box-shadow:0 3px 12px rgba(24,31,55,.05)}
+.notification-bell:hover,.notification-bell.active{background:#eef0ff;border-color:#dce1ff}
+.notification-bell i{position:absolute;right:-5px;top:-5px;min-width:18px;height:18px;padding:0 4px;display:grid;place-items:center;border:2px solid #f4f5fa;border-radius:20px;background:#e34f65;color:#fff;font-size:9px;font-style:normal;font-weight:850}
+.notification-center{position:fixed;z-index:45;right:clamp(12px,3vw,34px);top:88px;width:min(390px,calc(100vw - 24px));max-height:min(72dvh,620px);overflow:auto;padding:17px;border:1px solid #e7eaf2;border-radius:20px;background:rgba(255,255,255,.97);box-shadow:0 20px 65px rgba(24,31,55,.18);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.notification-center-head{display:flex;align-items:center;gap:8px;padding-bottom:13px;border-bottom:1px solid #edf0f5}
+.notification-center-head>div{flex:1}
+.notification-center-head h2{margin:4px 0 0;font-size:20px;letter-spacing:-.04em}
+.notification-center-head button{border:0;border-radius:10px;padding:8px 10px;background:#eef0ff;color:#4d5bd1;font-size:10px;font-weight:800}
+.notification-center-head button:last-child{width:30px;height:30px;padding:0;background:#f4f5f8;color:#747b8e;font-size:18px}
+.notification-item{width:100%;display:grid;gap:6px;margin-top:9px;padding:13px;border:1px solid #e9ecf3;border-radius:13px;background:#fff;text-align:left;color:#20243a}
+.notification-item.unread{border-color:#dce2ff;background:#f8f9ff;box-shadow:inset 3px 0 #5968df}
+.notification-item b{font-size:12px}
+.notification-item span{font-size:11px;line-height:1.5;color:#626a7e}
+.notification-item small{font-size:9px;color:#9298a8}
+.notification-empty{padding:18px 6px;color:#81889b;font-size:11px;line-height:1.7}
+.sport-toast{position:fixed;z-index:60;top:calc(84px + env(safe-area-inset-top));right:clamp(12px,3vw,34px);width:min(370px,calc(100vw - 24px));display:grid;gap:6px;padding:16px 42px 15px 16px;border:1px solid #dfe4ff;border-radius:17px;background:rgba(255,255,255,.97);color:#20243a;text-align:left;box-shadow:0 14px 42px rgba(24,31,55,.17);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:sport-toast-in .24s ease-out}
+.sport-toast:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 5px 5px 0;background:#5965e8}
+.sport-toast.goal:before{background:#20a66b}
+.sport-toast.live:before{background:#e34f65}
+.sport-toast b{font-size:12px;font-weight:850}
+.sport-toast span{font-size:11px;line-height:1.5;color:#60687d}
+.sport-toast small{font-size:9px;color:#5262d9;font-weight:800}
+.sport-toast>i{position:absolute;right:12px;top:10px;width:26px;height:26px;display:grid;place-items:center;border-radius:9px;background:#f1f2f7;color:#73798b;font-size:17px;font-style:normal}
+@keyframes sport-toast-in{from{opacity:0;transform:translateY(-9px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:560px){.topbar-tools{gap:7px}.notification-bell{width:36px;height:36px;border-radius:11px}.notification-center{top:calc(72px + env(safe-area-inset-top));right:10px;width:calc(100vw - 20px);max-height:66dvh}.sport-toast{top:calc(74px + env(safe-area-inset-top));right:10px}}
+
+/* M SPORT daily analysis workspace */
+.daily-analysis-page{padding-top:28px}
+.daily-analysis-hero{padding:clamp(24px,4vw,42px);border:1px solid #242b53;border-radius:24px;background:radial-gradient(circle at 85% 15%,#4b58b2 0,transparent 34%),linear-gradient(120deg,#141a35,#222d5c 72%,#263e70);color:#fff;box-shadow:0 18px 48px rgba(20,27,60,.16)}
+.daily-analysis-hero .eyebrow{color:#aab6ff}
+.daily-analysis-hero h1{margin:12px 0;font-size:clamp(30px,5vw,48px);letter-spacing:-.06em}
+.daily-analysis-hero h1 span{color:#9eafff}
+.daily-analysis-hero p{max-width:620px;color:#d2d8f2;font-size:12px;line-height:1.7}
+.daily-analysis-hero small{color:#aeb8dc;font-size:10px}
+.daily-analysis-sports{display:flex;gap:8px;overflow:auto;margin:20px 0;padding:3px 2px 9px;scrollbar-width:none}
+.daily-analysis-sports::-webkit-scrollbar{display:none}
+.daily-sport-chip{display:flex;align-items:center;gap:8px;white-space:nowrap;padding:9px 12px;border:1px solid #e5e8f0;border-radius:13px;background:#fff;color:#596076;font-size:10px;font-weight:700}
+.daily-sport-chip i{width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:#f0f2ff;color:#5362d9;font-size:15px;font-style:normal}
+.daily-sport-chip b{padding:3px 5px;border-radius:6px;background:#e9f8f0;color:#25845b;font-size:7px}
+.daily-sport-chip small{font-size:7px;color:#969cad}
+.daily-sport-chip.active{border-color:#cbd2ff;background:#eef0ff;color:#4655cf;box-shadow:0 5px 14px rgba(82,98,223,.1)}
+.daily-sport-chip.active i{background:#dfe4ff}
+.daily-analysis-content{padding:clamp(18px,3vw,26px);border:1px solid #e7eaf2;border-radius:20px;background:#fff;box-shadow:0 8px 26px rgba(30,40,80,.045)}
+.daily-analysis-heading{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-bottom:17px}
+.daily-analysis-heading h2{margin:5px 0 0;font-size:26px;letter-spacing:-.05em}
+.daily-analysis-heading>span{padding:7px 10px;border-radius:20px;background:#eef0ff;color:#5262d8;font-size:9px;font-weight:800}
+.daily-analysis-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:11px;background:#f5f6fb;color:#7b8295;font-size:9px}
+.daily-analysis-text{margin:14px 0 0;padding:clamp(14px,2.5vw,22px);border:1px solid #e8eaf2;border-radius:15px;background:#fcfcff;color:#343b55;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.8 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.analysis-data-note{margin:15px 2px;color:#8b91a2;font-size:10px;line-height:1.7}
+@media(max-width:560px){.daily-analysis-hero{padding:22px 18px;border-radius:19px}.daily-analysis-content{padding:16px;border-radius:17px}.daily-analysis-heading{align-items:flex-start;flex-direction:column}.daily-analysis-heading h2{font-size:22px}.daily-analysis-meta{flex-direction:column;gap:5px}}
+
+/* Sports information newsroom */
+.news-page{padding-top:28px}
+.news-hero{padding:clamp(24px,4vw,40px);border:1px solid #252d55;border-radius:23px;background:radial-gradient(circle at 90% 0%,#5264c6 0,transparent 35%),linear-gradient(120deg,#151b37,#25335f);color:#fff}
+.news-hero .eyebrow{color:#b5c0ff}
+.news-hero h1{margin:12px 0;font-size:clamp(30px,5vw,46px);letter-spacing:-.06em}
+.news-hero h1 span{color:#a6b5ff}
+.news-hero p{max-width:620px;color:#d1d8f0;font-size:12px;line-height:1.7}
+.news-search{display:flex;gap:8px;margin:18px 0 10px;padding:7px;border:1px solid #e5e8f0;border-radius:14px;background:#fff}
+.news-search input{flex:1;min-width:0;border:0;outline:0;padding:9px 11px;color:#30364e;font-size:12px}
+.news-search button{border:0;border-radius:10px;padding:0 16px;background:#5262df;color:#fff;font-size:10px;font-weight:800}
+.news-presets{display:flex;gap:7px;overflow:auto;padding:2px 0 12px;scrollbar-width:none}
+.news-presets button{white-space:nowrap;padding:7px 10px;border:1px solid #e6e9f2;border-radius:20px;background:#fff;color:#657087;font-size:9px;font-weight:700}
+.news-list-heading{display:flex;justify-content:space-between;align-items:end;margin:17px 0 12px}
+.news-list-heading h2{margin:4px 0;font-size:23px;letter-spacing:-.05em}
+.news-list-heading>span{color:#858da1;font-size:10px}
+.news-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.news-card{overflow:hidden;border:1px solid #e7eaf2;border-radius:17px;background:#fff;box-shadow:0 7px 20px rgba(30,40,80,.04)}
+.news-card>img{display:block;width:100%;height:155px;object-fit:cover;background:#f0f2f8}
+.news-card-content{padding:15px}
+.news-card-meta{display:flex;justify-content:space-between;gap:8px;color:#8b91a2;font-size:8px}
+.news-card-meta span{color:#5262d8;font-weight:800}
+.news-card h3{margin:10px 0 7px;color:#252b42;font-size:14px;line-height:1.45;letter-spacing:-.02em}
+.news-card p{margin:0 0 12px;color:#6d7589;font-size:10px;line-height:1.65}
+.news-card a{color:#5262d8;font-size:10px;font-weight:850;text-decoration:none}
+.news-card a:hover{text-decoration:underline}
+.news-disclaimer{margin:16px 2px;color:#8a91a2;font-size:9px;line-height:1.7}
+.sport-toast.news:before{background:#8b65d9}
+@media(max-width:640px){.news-grid{grid-template-columns:1fr}.news-card>img{height:190px}.news-hero{padding:22px 18px;border-radius:19px}.news-search button{padding:0 11px}}
+
+/* Interactive M SPORT assistant and stats entry */
+.m-sport-chat{margin-top:17px;padding:clamp(17px,3vw,24px);border:1px solid #e5e8f2;border-radius:20px;background:#fff;box-shadow:0 9px 26px rgba(30,40,80,.05)}
+.m-sport-chat-heading{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.m-sport-chat-heading h2{margin:5px 0;font-size:22px;letter-spacing:-.05em}
+.m-sport-chat-heading p{margin:0;color:#81889a;font-size:10px;line-height:1.6}
+.m-sport-chat-heading>span{padding:7px 9px;border-radius:20px;background:#eef0ff;color:#5262d8;font-size:8px;font-weight:850}
+.m-sport-chat-messages{display:flex;flex-direction:column;gap:9px;max-height:350px;overflow:auto;margin:17px 0;padding:4px}
+.m-sport-chat-message{max-width:88%;padding:12px 14px;border-radius:14px;background:#f3f4fa;color:#30364e}
+.m-sport-chat-message.user{align-self:flex-end;background:#e9edff;color:#3446bd}
+.m-sport-chat-message.assistant{align-self:flex-start;border:1px solid #e9ebf2;background:#fff}
+.m-sport-chat-message b{font-size:9px;color:#5262d8}
+.m-sport-chat-message p{margin:5px 0 0;white-space:pre-wrap;font-size:11px;line-height:1.65}
+.m-sport-chat-empty{padding:16px;border:1px dashed #dce1f2;border-radius:13px;color:#7c8498;font-size:11px;line-height:1.7}
+.m-sport-chat-form{display:flex;gap:8px;padding:6px;border:1px solid #e3e7f0;border-radius:13px;background:#fafbfe}
+.m-sport-chat-form input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:9px;color:#30364e;font-size:11px}
+.m-sport-chat-form button{border:0;border-radius:10px;padding:0 15px;background:#5262df;color:#fff;font-size:10px;font-weight:850}
+.m-sport-chat-form button:disabled{opacity:.45}
+.m-sport-chat-quota{display:block;margin-top:9px;color:#949aab;font-size:8px}
+.stats-ai-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;padding:20px;border:1px solid #dfe4ff;border-radius:17px;background:linear-gradient(115deg,#f0f2ff,#fbfbff)}
+.stats-ai-entry h2{margin:5px 0;font-size:20px;letter-spacing:-.04em;color:#26315b}
+.stats-ai-entry p{margin:0;color:#7d859a;font-size:10px;line-height:1.6}
+.stats-ai-entry button{flex:0 0 auto;border:0;border-radius:11px;padding:12px 15px;background:#5262df;color:#fff;font-size:10px;font-weight:850}
+@media(max-width:560px){.m-sport-chat-heading{flex-direction:column}.m-sport-chat-form button{padding:0 10px}.stats-ai-entry{align-items:flex-start;flex-direction:column}.stats-ai-entry button{width:100%}}
+
+/* Selected Myteck Sport emblem */
+.brand-logo{width:38px;height:38px;flex:0 0 38px;display:block;border-radius:10px;object-fit:contain;background:#fff}
+.sidebar-heading:before{display:none;content:none}
+.sidebar-heading{grid-template-columns:42px minmax(0,1fr)}
+.sidebar-logo{grid-row:1/3;width:42px;height:42px;display:block;border-radius:12px;object-fit:contain;background:#fff}
+
+@media(min-width:1200px){
+  .sports-sidebar,.sports-sidebar.is-open{transform:translateX(0);visibility:visible}
+  .sidebar-scrim{display:none!important}
+  .menu-toggle{display:none}
+  .shell{max-width:1480px;padding-left:290px;padding-right:34px}
+}
+
+.install-app-button{height:38px;padding:0 12px;border:1px solid #dce2ff;border-radius:11px;background:#eef0ff;color:#4e5ed2;font-size:10px;font-weight:850;white-space:nowrap}
+.install-app-button:hover{background:#e2e7ff}
+.install-help-panel{position:fixed;z-index:46;right:clamp(12px,3vw,34px);top:88px;width:min(370px,calc(100vw - 24px));padding:20px;border:1px solid #e7eaf2;border-radius:19px;background:rgba(255,255,255,.98);box-shadow:0 20px 65px rgba(24,31,55,.18);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.install-help-panel h2{margin:7px 0 14px;font-size:21px;letter-spacing:-.04em;color:#20243a}
+.install-help-panel p{margin:10px 0;color:#60697e;font-size:11px;line-height:1.65}
+.install-help-panel p b{color:#313a5d}
+.install-help-panel small{display:block;margin-top:14px;padding-top:12px;border-top:1px solid #edf0f5;color:#9298a8;font-size:9px;line-height:1.6}
+.install-help-close{position:absolute;right:12px;top:12px;width:28px;height:28px;border:0;border-radius:9px;background:#f1f2f7;color:#72798d;font-size:18px}
+@media(max-width:560px){.install-app-button{height:34px;padding:0 9px;font-size:9px}.install-help-panel{top:calc(72px + env(safe-area-inset-top));right:10px;width:calc(100vw - 20px)}}
+
+.sport-tabs button{white-space:nowrap;padding:10px 13px;border:0;border-radius:30px;background:#f1f2f8;color:#596076;font-size:10px;font-weight:750}
+.sport-tabs button.active,.sport-tabs button:hover:not(:disabled){background:#5262df;color:#fff}
+.sport-tabs button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:560px){.status{display:none}.topbar{gap:8px}.brand-logo{width:32px;height:32px;flex-basis:32px}}
+
+.news-card>video{display:block;width:100%;max-height:230px;object-fit:cover;background:#111a38}
+
+
+/* Sidebar adapted from the Myteck Shop seller workspace */
+@media (min-width: 901px) {
+  .shell { display:grid;grid-template-columns:245px minmax(0,1fr);column-gap:18px;align-items:start; }
+  .topbar { grid-column:1 / -1; }
+  .sports-sidebar {
+    grid-column:1;grid-row:2 / span 30;position:sticky;top:20px;left:auto;bottom:auto;
+    width:245px;height:calc(100vh - 40px);min-height:460px;padding:16px;overflow-y:auto;
+    transform:none;transition:none;background:#fff;color:#171923;border:1px solid #e8eaf1;
+    border-radius:19px;box-shadow:0 4px 18px rgba(24,31,55,.045);
+  }
+  .sidebar-scrim { display:none !important; }
+  .shell>.hero,.shell>.section,.shell>.sport-page,.shell>.tv-page,.shell>.analysis-panel,
+  .shell>.standings-section,.shell>.insight,.shell>.mobile-nav,.shell>footer { grid-column:2;min-width:0; }
+  .shell>.hero { margin-top:0; }
+  .menu-toggle { display:none; }
+}
+.sidebar-brand { display:flex;align-items:center;gap:10px;padding:4px 0 18px;border-bottom:1px solid #eef0f5; }
+.sidebar-logo { width:42px;height:42px;flex:0 0 42px;object-fit:cover;border-radius:13px;background:#eef0ff; }
+.sidebar-brand>div { display:grid;gap:4px;min-width:0; }
+.sidebar-brand b { color:#30364b;font-size:12px;letter-spacing:.01em; }
+.sidebar-brand small { color:#8a8fa1;font-size:9px; }
+.sidebar-heading { display:flex;flex-direction:column;gap:5px;padding:20px 8px 8px;border:0; }
+.sidebar-heading span,.sidebar-group>span { color:#8a8fa1;font-size:9px;letter-spacing:1px;font-weight:800; }
+.sidebar-heading b { color:#596076;font-size:10px;letter-spacing:.07em; }
+.sidebar-link { width:100%;display:flex;align-items:center;gap:11px;margin:3px 0;padding:12px 10px;border:0;border-radius:11px;background:transparent;color:#596076;text-align:left;font-size:12px;font-weight:600;cursor:pointer; }
+.sidebar-link span { flex:1; }
+.sidebar-link:hover { background:#f5f6fc;color:#4f5ed4; }
+.sidebar-link.selected { background:#eef0ff;color:#4f5ed4;font-weight:800;box-shadow:none; }
+.sidebar-icon { width:18px;height:18px;flex:0 0 18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round; }
+.sidebar-link em { color:#5965e8;font-size:7px;letter-spacing:.08em;font-style:normal;font-weight:850; }
+.sidebar-group { padding:16px 0 5px; }
+.sidebar-group>span { display:block;padding:0 8px 6px; }
+.sidebar-tv { width:100%;display:flex;align-items:center;gap:11px;margin-top:14px;padding:12px 10px;border:1px solid #dfe2ff;border-radius:11px;background:#eef0ff;color:#4f5ed4;font-size:12px;font-weight:800;cursor:pointer;box-shadow:none; }
+.sidebar-tv span { flex:1;text-align:left; }
+.sidebar-tv b { color:#777fe0;font-size:7px;letter-spacing:.1em; }
+.sidebar-tv:hover,.sidebar-tv.selected { border-color:#b9bef8;background:#e5e7ff;color:#4f5ed4; }
+.sidebar-foot { display:flex;flex-direction:column;gap:5px;margin:20px 8px 4px;padding-top:14px;border-top:1px solid #eef0f5;color:#5965e8;font-size:9px;font-weight:800;letter-spacing:.1em; }
+.sidebar-foot span { color:#8a8fa1;font-size:9px;font-weight:500;letter-spacing:0; }
+@media (max-width:900px) {
+  .sports-sidebar { position:fixed;z-index:35;left:0;top:0;bottom:0;width:min(300px,86vw);height:100dvh;
+    padding:20px 15px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;transform:translateX(-105%);
+    transition:transform .25s ease;background:rgba(255,255,255,.98);color:#171923;
+    border:1px solid #e8eaf1;border-radius:0 19px 19px 0;box-shadow:18px 0 55px rgba(24,31,55,.12);
+    backdrop-filter:blur(24px); }
+  .sports-sidebar.is-open { transform:translateX(0); }
+  .sidebar-link { color:#596076; }
+  .sidebar-link:hover,.sidebar-link.selected { background:#eef0ff;color:#4f5ed4; }
+  .sidebar-link.selected { box-shadow:none; }
+  .sidebar-tv { background:#eef0ff;color:#4f5ed4;border-color:#dfe2ff; }
+  .sidebar-tv b { color:#777fe0; }
+}
+
+.sport-toast.analysis:before{background:#5262df}
+
+
+/* Myteck Shop service-drawer treatment, adapted for sports navigation */
+.shell { display:block;max-width:1480px;padding-left:34px;padding-right:34px; }
+.topbar,.shell>.hero,.shell>.section,.shell>.sport-page,.shell>.tv-page,.shell>.analysis-panel,
+.shell>.standings-section,.shell>.insight,.shell>.mobile-nav,.shell>footer { grid-column:auto; }
+.sports-sidebar,.sports-sidebar.is-open {
+  position:fixed;z-index:40;inset:0 auto 0 0;width:min(370px,88vw);height:100dvh;
+  padding:26px 20px calc(24px + env(safe-area-inset-bottom));overflow-y:auto;
+  background:rgba(250,251,255,.97);color:#20243a;border:0;border-right:1px solid rgba(40,50,90,.1);
+  border-radius:0;box-shadow:24px 0 70px rgba(20,27,58,.18);backdrop-filter:blur(28px);
+  -webkit-backdrop-filter:blur(28px);transform:translateX(-105%);visibility:hidden;
+  transition:transform .22s ease,visibility 0s linear .22s;
+}
+.sports-sidebar.is-open { transform:translateX(0);visibility:visible;transition:transform .22s ease,visibility 0s; }
+.sidebar-scrim { position:fixed;z-index:39;inset:0;display:block;border:0;background:rgba(15,20,38,.34);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px); }
+.menu-toggle { width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border:1px solid #e7eaf2;border-radius:50%;background:#fff;color:#20243a;font-size:18px;box-shadow:0 3px 12px rgba(24,31,55,.05); }
+.menu-toggle:hover { background:#eef0ff;border-color:#dce1ff;color:#4e5ed2; }
+.sidebar-drawer-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:5px 4px 24px;border-bottom:1px solid #e7eaf2;margin-bottom:15px; }
+.sidebar-drawer-brand { display:flex;align-items:center;gap:11px;min-width:0; }
+.sidebar-logo { width:42px;height:42px;flex:0 0 42px;object-fit:cover;border-radius:13px;background:#eef0ff; }
+.sidebar-drawer-brand>div { display:grid;gap:4px;min-width:0; }
+.sidebar-drawer-brand small { font-size:9px;letter-spacing:2px;color:#5362df;font-weight:800; }
+.sidebar-drawer-brand h2 { margin:0;font-size:27px;line-height:1.1;letter-spacing:-1px;color:#20243a; }
+.sidebar-drawer-brand p { margin:2px 0 0;font-size:10px;color:#777d90; }
+.sidebar-close { width:38px;height:38px;flex:0 0 38px;border:1px solid #e7eaf2;border-radius:50%;background:#fff;color:#20243a;font-size:23px;line-height:1; }
+.sidebar-install-card { display:flex;align-items:center;gap:10px;margin:13px 0 8px;padding:12px;border:1px solid #e7eaf2;border-radius:15px;background:#fff; }
+.sidebar-action-icon { width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;border-radius:12px;background:#eef0ff;color:#5362df;font-size:18px;font-weight:800; }
+.sidebar-install-card>div,.sidebar-push-action>div { flex:1;display:grid;gap:5px;min-width:0; }
+.sidebar-install-card b,.sidebar-push-action b { color:#20243a;font-size:11px; }
+.sidebar-install-card small,.sidebar-push-action small { color:#777d90;font-size:9px;line-height:1.4; }
+.sidebar-install-card>button { padding:8px 9px;border:0;border-radius:10px;background:#eef0ff;color:#5362df;font-size:9px;font-weight:850;white-space:nowrap; }
+.sidebar-install-card>button:disabled { opacity:.55; }
+.sidebar-push-action { width:100%;display:flex;align-items:center;gap:10px;margin:5px 0 12px;padding:11px 12px;border:1px solid transparent;border-radius:15px;background:transparent;text-align:left; }
+.sidebar-push-action:hover { background:#eef0ff;border-color:rgba(88,101,232,.12); }
+.sidebar-push-action>i { color:#5362df;font-size:8px;font-style:normal;font-weight:850;letter-spacing:.08em;white-space:nowrap; }
+.sidebar-group-label { margin:20px 8px 7px;color:#9297a8;font-size:9px;font-weight:800;letter-spacing:1.5px; }
+.sidebar-group { padding:0;margin:0; }
+.sidebar-group>span { display:block;margin:18px 8px 7px;color:#9297a8;font-size:9px;font-weight:800;letter-spacing:1.3px; }
+.sidebar-link { width:100%;display:flex;align-items:center;gap:12px;padding:10px;margin:5px 0;border:1px solid transparent;border-radius:14px;background:transparent;text-align:left;color:#20243a;cursor:pointer; }
+.sidebar-link:hover,.sidebar-link.selected { background:#eef0ff;border-color:rgba(88,101,232,.12);color:#29345d; }
+.sidebar-link.selected { box-shadow:inset 3px 0 #5965e8; }
+.sidebar-link>div { display:grid;gap:5px;flex:1;min-width:0; }
+.sidebar-link b { color:#20243a;font-size:13px;font-weight:750; }
+.sidebar-link small { display:block;overflow:hidden;color:#777d90;font-size:10px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap; }
+.drawer-icon { width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border-radius:13px;background:#f0f2ff;color:#5362df; }
+.drawer-icon svg { width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round; }
+.sidebar-link em { margin-left:auto;color:#5362df;font-size:7px;font-style:normal;font-weight:850;letter-spacing:.08em; }
+.sidebar-foot { display:flex;flex-direction:column;gap:5px;margin:22px 8px 4px;padding-top:15px;border-top:1px solid #e7eaf2;color:#5362df;font-size:9px;font-weight:800;letter-spacing:.12em; }
+.sidebar-foot span { color:#9297a8;font-size:9px;font-weight:500;letter-spacing:0; }
+@media(max-width:650px) {
+  .sports-sidebar,.sports-sidebar.is-open { width:min(370px,88vw);padding:22px 15px calc(22px + env(safe-area-inset-bottom)); }
+  .sidebar-drawer-brand h2 { font-size:24px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .sports-sidebar,.sports-sidebar.is-open { transition:none; }
+}
+
+
+/* Myteck Shop live notification toast, recolored for MYTECK SPORT */
+.live-notification-toast.sport-toast {
+  position:fixed;z-index:150;right:24px;top:100px;width:min(390px,calc(100vw - 32px));
+  display:flex;align-items:center;gap:12px;padding:14px 16px;
+  background:#111a38;color:#fff;border:1px solid #33426d;border-radius:15px;
+  box-shadow:0 18px 55px rgba(10,17,42,.28);animation:sportToastIn .25s ease-out;
+}
+.live-notification-toast .live-notification-icon {
+  width:37px;height:37px;flex:0 0 37px;display:grid;place-items:center;
+  border-radius:12px;background:#5965e8;color:#fff;font-size:20px;
+}
+.live-notification-copy { display:grid;gap:5px;min-width:0;flex:1; }
+.live-notification-toast b { color:#fff;font-size:11px;font-weight:850; }
+.live-notification-toast small { color:#c6cee8;font-size:10px;line-height:1.35; }
+.live-notification-action { color:#aeb8ff;font-size:10px;font-weight:800;white-space:nowrap; }
+.live-notification-close { border:0;background:transparent;color:#fff;font-size:20px;line-height:1;padding:4px;cursor:pointer; }
+.live-notification-toast.goal .live-notification-icon { background:#e34f65;color:#fff; }
+.live-notification-toast.news .live-notification-icon { background:#4776d9;color:#fff; }
+.live-notification-toast.analysis .live-notification-icon { background:#7a64d8;color:#fff; }
+@media(max-width:560px){.live-notification-toast.sport-toast{top:8px;right:16px;width:calc(100vw - 32px);}}
+
+@keyframes sportToastIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+
+.notification-bell svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sport-toast.goal:before{background:#20a66b}

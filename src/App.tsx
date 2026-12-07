@@ -10,6 +10,7 @@ const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football"
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
+type SportsNotification = { id: string; type: string; title: string; body: string; href: string; sport?: string | null; created_at: string; read_at?: string | null };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
   { sport: "football", slug: "premier-league", name: "Premier League" },
@@ -138,6 +139,11 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
   const [activePage, setActivePage] = useState<"home" | "sport" | "tv">("home");
+  const [notifications, setNotifications] = useState<SportsNotification[]>([]);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notificationToast, setNotificationToast] = useState<SportsNotification | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sportGender, setSportGender] = useState("Tous");
@@ -175,6 +181,37 @@ export default function App() {
     pruneExpiredSnapshots().catch(() => undefined);
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
     return () => { window.clearInterval(dayClock); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let initialized = false;
+    const seen = new Set<string>();
+    const poll = async () => {
+      try {
+        const response = await fetch("/api/notifications", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json() as { notifications?: SportsNotification[] };
+        if (!active) return;
+        const list = Array.isArray(payload.notifications) ? payload.notifications : [];
+        const fresh = list.filter((item) => !seen.has(item.id));
+        if (initialized && fresh.length) {
+          setNotificationToast(fresh[0]);
+          window.setTimeout(() => setNotificationToast((current) => current?.id === fresh[0].id ? null : current), 5200);
+        }
+        list.forEach((item) => seen.add(item.id));
+        setNotifications(list);
+        const unread = list.filter((item) => !item.read_at).length;
+        if ("setAppBadge" in navigator && typeof navigator.setAppBadge === "function") {
+          if (unread) void navigator.setAppBadge(unread).catch(() => undefined);
+          else if ("clearAppBadge" in navigator && typeof navigator.clearAppBadge === "function") void navigator.clearAppBadge().catch(() => undefined);
+        }
+        initialized = true;
+      } catch { /* Notifications are optional while the app is offline. */ }
+    };
+    void poll();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void poll(); }, 30000);
+    return () => { active = false; window.clearInterval(timer); };
   }, []);
 
   const refresh = async () => {
@@ -361,14 +398,90 @@ export default function App() {
     }
   };
 
+  const openSportsNotification = async (item: SportsNotification) => {
+    setNotifications((current) => current.map((entry) => entry.id === item.id ? { ...entry, read_at: new Date().toISOString() } : entry));
+    void fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id }) }).catch(() => undefined);
+    setNotificationOpen(false);
+    setNotificationToast(null);
+    window.location.assign(item.href || "/#scores");
+  };
+
+  const markAllNotificationsRead = async () => {
+    setNotifications((current) => current.map((item) => ({ ...item, read_at: item.read_at || new Date().toISOString() })));
+    void fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) }).catch(() => undefined);
+  };
+
+  const enableSportsPush = async () => {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushMessage("Les notifications Push ne sont pas prises en charge par ce navigateur.");
+      return;
+    }
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const standalone = Boolean((navigator as Navigator & { standalone?: boolean }).standalone) || window.matchMedia("(display-mode: standalone)").matches;
+    if (isIOS && !standalone) {
+      setPushMessage("Sur iPhone, ajoute d’abord MYTECK SPORT à l’écran d’accueil, puis active les notifications depuis l’application installée.");
+      return;
+    }
+    setPushBusy(true);
+    setPushMessage("");
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("Autorisation des notifications refusée sur cet appareil.");
+      const keyResponse = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyPayload = await keyResponse.json() as { enabled?: boolean; publicKey?: string };
+      if (!keyResponse.ok || !keyPayload.enabled || !keyPayload.publicKey) throw new Error("Le serveur Push doit encore être configuré.");
+      const registration = await navigator.serviceWorker.ready;
+      const normalized = keyPayload.publicKey.replace(/-/g, "+").replace(/_/g, "/");
+      const raw = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+      const applicationServerKey = Uint8Array.from(raw, (char) => char.charCodeAt(0));
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey as BufferSource
+      });
+      const saved = await fetch("/api/push/subscribe", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subscription.toJSON())
+      });
+      if (!saved.ok) {
+        const error = await saved.json().catch(() => ({})) as { error?: string };
+        throw new Error(error.error || "Impossible d’enregistrer cet appareil.");
+      }
+      setPushMessage("Les alertes sportives sont activées sur cet appareil.");
+    } catch (error) {
+      setPushMessage(error instanceof Error ? error.message : "Activation des notifications impossible.");
+    } finally { setPushBusy(false); }
+  };
+
   return (
     <main className="shell">
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
-        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><span className="brand-mark">M</span><span>MYTECK <b>SPORT</b></span></a>
+        <a className="brand sport-wordmark" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil">MYTECK <b>SPORT</b></a>
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><a href="#classements" onClick={() => setActivePage("home")}>Classements</a><a href="#m-sport" onClick={() => setActivePage("home")}>M SPORT</a><button onClick={() => setActivePage("tv")}>SPORT TV</button></nav>
+        <div className="sports-notification-control">
+          <button className={notificationOpen ? "sports-bell is-open" : "sports-bell"} aria-label="Notifications sportives" aria-expanded={notificationOpen} onClick={() => setNotificationOpen((value) => !value)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+            {notifications.filter((item) => !item.read_at).length > 0 && <i>{Math.min(99, notifications.filter((item) => !item.read_at).length)}</i>}
+          </button>
+          {notificationOpen && <div className="sports-notification-popover">
+            <div className="sports-notification-head"><div><b>Notifications</b><small>{notifications.filter((item) => !item.read_at).length} non lue(s)</small></div><button onClick={() => void markAllNotificationsRead()} disabled={!notifications.some((item) => !item.read_at)}>Tout lire</button></div>
+            <button className="sports-push-enable" onClick={() => void enableSportsPush()} disabled={pushBusy}>{pushBusy ? "Activation…" : "♧ Activer les alertes sur cet appareil"}</button>
+            {pushMessage && <p className="sports-push-message">{pushMessage}</p>}
+            <div className="sports-notification-list">
+              {notifications.length ? notifications.slice(0, 15).map((item) => <button key={item.id} className={item.read_at ? "sports-notification-item" : "sports-notification-item unread"} onClick={() => void openSportsNotification(item)}>
+                <span className="sports-notification-item-icon">{item.type === "goal" ? "⚽" : item.type === "match_start" ? "▶" : item.type === "match_end" ? "🏁" : "✦"}</span>
+                <span><b>{item.title}</b><small>{item.body}</small><em>{new Date(item.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</em></span>
+              </button>) : <div className="sports-notification-empty">Les nouveaux matchs, débuts de rencontre et changements de score apparaîtront ici.</div>}
+            </div>
+          </div>}
+        </div>
         <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
       </header>
+      {notificationToast && <div className="sports-live-toast" role="status">
+        <span className="sports-live-toast-icon">{notificationToast.type === "goal" ? "⚽" : notificationToast.type === "match_start" ? "▶" : "✦"}</span>
+        <button className="sports-live-toast-copy" onClick={() => void openSportsNotification(notificationToast)}><b>{notificationToast.title}</b><small>{notificationToast.body}</small><em>Voir dans MYTECK SPORT ↗</em></button>
+        <button className="sports-live-toast-close" aria-label="Fermer la notification" onClick={() => setNotificationToast(null)}>×</button>
+      </div>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Tous les sports">
         <div className="sidebar-heading"><span>EXPLORER</span><b>TOUS LES SPORTS</b></div>
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}>⌂ <span>Accueil & scores</span></button>

@@ -2,6 +2,7 @@ interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
   CACHE: KVNamespace;
+  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
 
 const SPORTS: Record<string, string> = {

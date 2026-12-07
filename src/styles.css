@@ -442,3 +442,61 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .auth-foot{display:block;margin-top:20px;text-align:center;color:var(--soft);font-size:9px;line-height:1.6}
 .auth-loading{display:grid;justify-items:center;gap:12px;color:var(--muted);font-size:11px}
 .profile-logout{padding:9px 12px;border:1px solid #f0d7d9;border-radius:9px;background:#fff;color:#c64b58;font-size:10px;font-weight:750}
+
+/* MYTECK SPORT private access + lightweight football loading states */
+.auth-shell{min-height:100svh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 12% 10%,#e3f3e9 0,transparent 42%),radial-gradient(ellipse at 92% 90%,#e8f0e9 0,transparent 38%),#f5f7f6}
+.login-card{width:min(100%,880px);max-width:880px;padding:0;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;border:1px solid #e4ebe6;border-radius:28px;background:#fff;box-shadow:0 30px 90px rgba(18,54,37,.12)}
+.login-hero{position:relative;min-height:540px;overflow:hidden;padding:42px 38px;background:linear-gradient(150deg,#092e23 0%,#0f5940 56%,#147653 100%);color:#fff;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end}
+.login-brand-mark{position:absolute;top:34px;left:36px;width:58px;height:58px;border:1px solid #ffffff2b;border-radius:18px;background:#ffffff18;display:grid;place-items:center;backdrop-filter:blur(10px)}
+.login-brand-mark img{width:42px;height:42px;object-fit:contain}
+.login-kicker{position:relative;z-index:1;margin-bottom:15px;color:#c6ead6;font-size:9px;font-weight:850;letter-spacing:.18em}
+.login-hero h1{position:relative;z-index:1;margin:0;font-size:clamp(34px,5vw,51px);line-height:.99;letter-spacing:-.065em;font-weight:850}
+.login-hero h1 span{color:#a6e2bd}
+.login-hero>p{position:relative;z-index:1;max-width:280px;margin:18px 0 0;color:#d2e8dc;font-size:12px;line-height:1.75}
+.login-orbit{position:absolute;border:1px solid #ffffff1c;border-radius:50%;pointer-events:none}
+.orbit-one{width:360px;height:360px;right:-115px;top:55px}
+.orbit-two{width:255px;height:255px;right:-62px;top:108px}
+.login-hero-ball{position:absolute;right:75px;top:180px;font-size:112px;opacity:.92;filter:drop-shadow(0 18px 22px #00180e55);animation:login-ball-float 4.2s ease-in-out infinite}
+.login-form-area{padding:48px 42px;display:flex;flex-direction:column;justify-content:center}
+.login-form-heading .eyebrow{color:#147653;font-size:9px;font-weight:850;letter-spacing:.15em}
+.login-form-heading h2{margin:12px 0 7px;color:#17251e;font-size:25px;letter-spacing:-.05em;font-weight:850}
+.login-form-heading p{margin:0 0 24px;color:#829087;font-size:11px;line-height:1.65}
+.login-form-area form{display:grid;gap:15px}
+.login-form-area label{display:grid;gap:7px;color:#66766d;font-size:10px;font-weight:800}
+.login-form-area input{width:100%;height:46px;padding:0 14px;border:1px solid #e5ebe7;border-radius:12px;background:#fafcfb;color:#15261d;font-size:12px;outline:none;transition:border-color .2s,box-shadow .2s}
+.login-form-area input:focus{border-color:#4e9a74;box-shadow:0 0 0 4px #27835612;background:#fff}
+.login-form-area form button{height:48px;margin-top:6px;border:0;border-radius:13px;background:#126844;color:white;font-size:11px;font-weight:850;box-shadow:0 9px 20px #12684424;transition:transform .2s,background .2s}
+.login-form-area form button:hover{background:#0c5738;transform:translateY(-1px)}
+.login-form-area form button:disabled{opacity:.7;transform:none}
+.login-private-note{margin-top:25px;padding-top:16px;border-top:1px solid #edf1ee;color:#87938c;font-size:9px}
+.login-private-note span{margin-right:7px;color:#26935b;font-size:12px}
+.button-ball{display:inline-block;margin-right:7px;animation:football-spin .8s linear infinite}
+.auth-loading{display:grid;justify-items:center;gap:12px;color:#6e7c73;font-size:11px}
+.auth-loading strong{color:#176545;font-size:12px;letter-spacing:.15em}
+.football-loader{display:inline-grid;place-items:center;width:68px;height:68px;border-radius:50%;font-size:45px;filter:drop-shadow(0 8px 14px #103e2920);animation:football-spin 1.15s linear infinite}
+.page-loading-overlay{position:fixed;z-index:120;inset:0;display:grid;place-items:center;padding:20px;background:rgba(247,250,248,.76);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:loading-fade-in .18s ease-out}
+.page-loading-card{min-width:min(290px,90vw);padding:26px 30px;border:1px solid #e4ece6;border-radius:22px;background:#fff;box-shadow:0 20px 65px rgba(18,54,37,.12);display:grid;justify-items:center;gap:10px;text-align:center}
+.page-loading-card .football-loader{width:58px;height:58px;font-size:38px}
+.page-loading-card b{color:#1c3025;font-size:12px;font-weight:800}
+.page-loading-card small{color:#91a097;font-size:9px;letter-spacing:.06em}
+@keyframes football-spin{to{transform:rotate(360deg)}}
+@keyframes login-ball-float{0%,100%{transform:translateY(0) rotate(-8deg)}50%{transform:translateY(-13px) rotate(8deg)}}
+@keyframes loading-fade-in{from{opacity:0}to{opacity:1}}
+@media(max-width:680px){
+ .auth-shell{padding:14px;align-items:start}
+ .login-card{grid-template-columns:1fr;max-width:440px;border-radius:23px}
+ .login-hero{min-height:245px;padding:28px 26px}
+ .login-brand-mark{top:20px;left:24px;width:48px;height:48px;border-radius:15px}
+ .login-brand-mark img{width:36px;height:36px}
+ .login-hero h1{font-size:35px}
+ .login-hero>p{max-width:240px;margin-top:11px;font-size:10px}
+ .login-hero-ball{right:28px;top:64px;font-size:82px}
+ .orbit-one{width:245px;height:245px;right:-110px;top:18px}
+ .orbit-two{width:175px;height:175px;right:-72px;top:53px}
+ .login-form-area{padding:27px 24px 25px}
+ .login-form-heading h2{font-size:22px}
+}
+@media(prefers-reduced-motion:reduce){
+ .football-loader,.button-ball,.login-hero-ball{animation:none!important}
+ .page-loading-overlay{animation:none}
+}

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatAge, pruneExpiredSnapshots, readSnapshot, saveSnapshot } from "./offlineDb";
 
-type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis";
-const sports: Sport[] = ["Tous", "Football", "Basketball", "Cricket", "Tennis"];
-const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis" };
+type Sport = "Tous" | "Football" | "Basketball" | "Cricket" | "Tennis" | "Rugby" | "Volleyball" | "Handball" | "Baseball" | "Motorsport";
+const sports: Sport[] = ["Tous", "Football", "Basketball", "Tennis", "Cricket", "Rugby", "Volleyball", "Handball", "Baseball", "Motorsport"];
+const sportKeys: Record<Exclude<Sport, "Tous">, string> = { Football: "football", Basketball: "basketball", Cricket: "cricket", Tennis: "tennis", Rugby: "rugby", Volleyball: "volleyball", Handball: "handball", Baseball: "baseball", Motorsport: "motorsport" };
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
@@ -16,8 +16,19 @@ function text(value: unknown, fallback = "—"): string {
   return fallback;
 }
 function normalizeMatches(data: MatchResponse): Match[] {
-  const list = data.matches ?? data.events ?? data.data ?? [];
-  return Array.isArray(list) ? list : [];
+  const live = Array.isArray(data.matches) ? data.matches : [];
+  const fixtures = Array.isArray(data.events) ? data.events : Array.isArray(data.data) ? data.data : [];
+  const seen = new Set(live.map((item) => {
+    const teams = matchTeams(item);
+    return (teams.home + "|" + teams.away).toLowerCase();
+  }));
+  return [...live, ...fixtures.filter((item) => {
+    const teams = matchTeams(item);
+    const key = (teams.home + "|" + teams.away).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })];
 }
 function matchTeams(match: Match) {
   return {
@@ -69,7 +80,7 @@ export default function App() {
     await Promise.all(entries.map(async ([, key]) => {
       const storageKey = key + ":" + day;
       try {
-        const response = await fetch("/api/matches?sport=" + key, { cache: "no-store" });
+        const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
         if (!response.ok) throw new Error("Source indisponible");
         const payload = await response.json() as MatchResponse;
         await saveSnapshot(storageKey, payload);

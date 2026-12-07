@@ -1,5 +1,5 @@
 const CACHE_NAME = "myteck-sport-shell-v3";
-const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
+const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/myteck-sport-emblem.png", "/icons/icon-512.svg"];
 async function precacheShell() {
   const cache = await caches.open(CACHE_NAME);
   const response = await fetch("/");
@@ -48,8 +48,8 @@ self.addEventListener("push", (event) => {
   try { payload = event.data ? event.data.json() : {}; } catch { payload = { title: "MYTECK SPORT", body: event.data ? event.data.text() : "Nouvel événement sportif." }; }
   event.waitUntil(self.registration.showNotification(payload.title || "MYTECK SPORT", {
     body: payload.body || "Un nouvel événement sportif est disponible.",
-    icon: payload.icon || "/icons/icon-192.svg",
-    badge: payload.badge || "/icons/icon-192.svg",
+    icon: payload.icon || "/icons/myteck-sport-emblem.png",
+    badge: payload.badge || "/icons/myteck-sport-emblem.png",
     tag: payload.tag || "myteck-sport-event",
     data: { url: payload.url || "/#scores" },
     vibrate: [120, 60, 120]

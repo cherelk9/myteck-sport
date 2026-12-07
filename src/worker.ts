@@ -600,7 +600,7 @@ async function syncNewsEvents(env: Env) {
       const articles = parseNewsRss(xml).slice(0, 8);
       for (const article of articles) {
         const eventKey = "news:" + article.link;
-        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/#news");
+        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/?page=news&q=" + encodeURIComponent(article.title));
       }
     } catch (error) {
       console.error("Sports news sync failed", item.sport, error);

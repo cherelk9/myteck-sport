@@ -85,7 +85,7 @@ export default {
         if (!reservation) {
           return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
         }
-        const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+        const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
           messages: [
             {
               role: "system",
@@ -102,7 +102,7 @@ export default {
         const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
         const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
         if (!answer) throw new Error("Réponse IA vide");
-        return Response.json({ answer, model: "@cf/meta/llama-3.1-8b-instruct", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer, model: "@cf/zai-org/glm-4.7-flash", quota: { dailyLimit: 5, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
       }

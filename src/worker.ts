@@ -375,7 +375,8 @@ export default {
   },
   async scheduled(controller: ScheduledController, env: Env) {
     if (controller.cron === "0 5 * * *") await generateDailyAnalyses(env);
-    else if (controller.cron === "*/15 * * * *") await syncNewsEvents(env);
+    else if (controller.cron === "0 * * * *") await syncScheduledFixtures(env);
+    else if (controller.cron === "15 * * * *") await syncNewsEvents(env);
     else await syncLiveEvents(env);
   }
 };
@@ -647,6 +648,41 @@ async function syncNewsEvents(env: Env) {
   }
 }
 
+
+async function syncScheduledFixtures(env: Env) {
+  const date = new Date().toISOString().slice(0, 10);
+  for (const sport of DAILY_SCHEDULE_SPORTS) {
+    try {
+      const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      if (!response.ok) continue;
+      const payload = await response.json() as { events?: FeedMatch[] | null };
+      const events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+      const stateKey = "sport-schedule-state:" + sport + ":" + date;
+      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
+      const next: Record<string, boolean> = {};
+      for (const event of events) {
+        const teams = feedTeams(event);
+        const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);
+        if (!id || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+        const status = feedStatus(event);
+        const eventDate = feedText(event.dateEvent ?? event.date, date).slice(0, 10);
+        if (previous[id] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
+          await storeSportNotification(
+            env, sport, "schedule:" + sport + ":" + id, "fixture",
+            "Nouvelle rencontre au programme",
+            teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport),
+            "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores"
+          );
+        }
+        next[id] = true;
+      }
+      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
+    } catch (error) {
+      console.error("Scheduled fixture sync failed", sport, error);
+    }
+  }
+}
 
 async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];

@@ -28,7 +28,7 @@ import { formLabel, formPoints, recentForm } from "./analysis";
 describe("M SPORT transparent recent-form analysis", () => {
   it("normalizes provider form values and keeps only the latest five results", () => {
     expect(recentForm({ home_form: "W-W-D-L-W-W" }, "home")).toBe("WDLWW");
-    expect(recentForm({ awayForm: ["win", "D", "loss", "W", "W"] }, "away")).toBe("DLWW");
+    expect(recentForm({ awayForm: ["win", "D", "loss", "W", "W"] }, "away")).toBe("WDLWW");
   });
 
   it("scores wins, draws and losses without presenting them as probabilities", () => {

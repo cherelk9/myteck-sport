@@ -694,7 +694,7 @@ export default function App() {
         </div>
         <div className="hero-visual" aria-hidden="true"><div className="hero-score-preview"><span className="live-dot">● EN DIRECT</span><div className="preview-teams"><span>⚽</span><b>LE MATCH<br />COMMENCE ICI</b><span>🏆</span></div><small>SCORES · STATS · ANALYSES</small></div></div>
       </section>
-      <section className={activePage === "tv" ? "section page-hidden" : "section"} id="scores">
+      <section className={activePage === "home" || activePage === "sport" ? "section scores-section" : "section page-hidden"} id="scores">
         <div className="section-heading"><div><div className="eyebrow">CENTRE DE MATCHS</div><h2>{activePage === "sport" ? (SPORT_CATALOG.find((item) => item.slug === selectedCatalogSport)?.name + " · rencontres") : dayOffset === 0 ? "Les rencontres du jour" : "Dernière journée enregistrée"}</h2></div><span className="storage-label">STOCKAGE LOCAL · 48 H</span></div>
         <nav className="filters day-filters" aria-label="Choisir une journée"><button className={dayOffset === 0 ? "filter active" : "filter"} onClick={() => setDayOffset(0)}>Aujourd’hui</button><button className={dayOffset === -1 ? "filter active" : "filter"} onClick={() => setDayOffset(-1)}>Hier</button></nav>
         {activePage === "home" && <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>}
@@ -727,7 +727,7 @@ export default function App() {
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
         <p className="attribution">Sports data: <a href="https://sportscore.com/" rel="dofollow">SportScore</a> · <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a> · <a href="https://www.espn.com/" rel="dofollow">ESPN public feed</a></p>
       </section>
-      {selectedMatch && <section className={activePage === "tv" ? "section analysis-panel page-hidden" : "section analysis-panel"} aria-live="polite">
+      {selectedMatch && (activePage === "home" || activePage === "sport") && <section className="section analysis-panel" aria-live="polite">
         <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
         <p className="data-note">État du match : {matchStatus(selectedMatch)} · Score observé : {matchScore(selectedMatch)}. M SPORT n'invente pas de données manquantes.</p>
         {(() => {
@@ -749,7 +749,9 @@ export default function App() {
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
       </section>}
-      <section className={activePage === "tv" || activePage === "sport" || activePage === "analysis" || activePage === "news" ? "section standings-section page-hidden" : "section standings-section"} id="classements">
+      <section className={activePage === "stats" ? "section standings-section" : "section standings-section page-hidden"} id="classements">
+        <div className="stats-page-heading"><div className="eyebrow">DONNÉES & PERFORMANCES</div><h1>Classements <span>et statistiques</span></h1><p>Les tableaux sont affichés uniquement lorsque la source transmet des données vérifiables.</p></div>
+        <div className="competition-switcher" aria-label="Choisir une compétition">{competitions.map((competition, index) => <button key={competition.slug} className={competitionIndex === index ? "active" : ""} onClick={() => setCompetitionIndex(index)}>{competition.name}</button>)}</div>
         {activePage === "stats" && <div className="stats-ai-entry"><div><div className="eyebrow">INTELLIGENCE SPORTIVE</div><h2>Analyse IA M SPORT</h2><p>Consulte les rapports quotidiens par discipline avant de parcourir les classements et les statistiques disponibles.</p></div><button onClick={() => setActivePage("analysis")}>Ouvrir les analyses IA ↗</button></div>}
         {standingsLoading && <div className="empty-state">Chargement du classement…</div>}
         {standingsError && <div className="empty-state">{standingsError}</div>}
@@ -784,8 +786,7 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight" id="m-sport" style={{ display: activePage === "tv" ? "none" : undefined }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 40 / JOUR</span></section>
-      <nav className="mobile-nav" aria-label="Navigation rapide"><a href="#scores" onClick={() => setActivePage("home")}><span>◷</span>Scores</a><button onClick={() => setActivePage("stats")}><span>▤</span>Stats</button><button onClick={() => setActivePage("news")}><span>▧</span>Infos</button><button onClick={() => setActivePage("analysis")}><span>✳</span>M SPORT</button><button onClick={() => setActivePage("tv")}><span>▣</span>TV</button></nav>
+      <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 40 / JOUR</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

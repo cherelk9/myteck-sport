@@ -826,3 +826,10 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 .sidebar-heading:before{display:none;content:none}
 .sidebar-heading{grid-template-columns:42px minmax(0,1fr)}
 .sidebar-logo{grid-row:1/3;width:42px;height:42px;display:block;border-radius:12px;object-fit:contain;background:#fff}
+
+@media(min-width:1200px){
+  .sports-sidebar,.sports-sidebar.is-open{transform:translateX(0);visibility:visible}
+  .sidebar-scrim{display:none!important}
+  .menu-toggle{display:none}
+  .shell{max-width:1480px;padding-left:290px;padding-right:34px}
+}

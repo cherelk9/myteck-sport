@@ -418,7 +418,7 @@ export default {
       if (!allowedSports[sport]?.includes(league) || !leaguePaths[league]) {
         return Response.json({ error: "Cette compétition n'est pas encore couverte par le flux de pronostics gratuit." }, { status: 400, headers: JSON_HEADERS });
       }
-      const cacheKey = "betbetter:picks:" + sport + ":" + league;
+      const cacheKey = "betbetter:picks:v2:" + sport + ":" + league;
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });

@@ -632,22 +632,27 @@ async function syncNewsEvents(env: Env) {
     { sport: "esports", query: "esports latest news player injury" },
     { sport: "ski", query: "winter sports skiing latest news athlete injury" }
   ];
+  let pushedAlerts = 0;
   for (const item of queries) {
     try {
       const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
       if (!feed.ok) continue;
       const xml = await feed.text();
-      const articles = parseNewsRss(xml).slice(0, 8);
+      const articles = parseNewsRss(xml).filter((article) =>
+        /injur|bless|absent|suspend|transf|signing|signed|out for|will miss|surgery|return|comeback|record|champion|qualif|retire|coach.*(leave|fire|quit)/i.test(article.title + " " + article.description)
+      ).slice(0, 3);
       for (const article of articles) {
+        if (pushedAlerts >= 6) break;
         const eventKey = "news:" + article.link;
-        await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/?page=news&q=" + encodeURIComponent(article.title));
+        const created = await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/?page=news&q=" + encodeURIComponent(article.title));
+        if (created) pushedAlerts += 1;
       }
     } catch (error) {
       console.error("Sports news sync failed", item.sport, error);
     }
+    if (pushedAlerts >= 6) break;
   }
 }
-
 
 async function syncScheduledFixtures(env: Env) {
   const date = new Date().toISOString().slice(0, 10);

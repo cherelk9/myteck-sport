@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -43,18 +44,6 @@ function decodeBase64Url(value: string): Uint8Array {
 }
 async function sha256Base64Url(value: string): Promise<string> {
   return encodeBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
-}
-async function verifyStoredPassword(password: string, salt: string, expected: string): Promise<boolean> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
-  const actual = encodeBase64Url(new Uint8Array(bits));
-  return actual.length === expected.length && actual === expected;
-}
-async function createStoredPassword(password: string): Promise<{ salt: string; hash: string }> {
-  const salt = encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: decodeBase64Url(salt), iterations: 210000 }, key, 256);
-  return { salt, hash: encodeBase64Url(new Uint8Array(bits)) };
 }
 
 function sessionCookie(request: Request): string {

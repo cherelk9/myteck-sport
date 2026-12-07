@@ -511,7 +511,7 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
     try {
       const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
       const payload = await buildPushPayload({
-        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.png" },
+        data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.svg" },
         options: { ttl: 300, urgency: "high", topic: notification.id.slice(0, 32) }
       }, subscription, vapid);
       const response = await fetch(subscription.endpoint, payload);

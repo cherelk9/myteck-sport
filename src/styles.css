@@ -714,3 +714,31 @@ body{background:#f5f7f5;color:var(--sport-ink)}
 @media(max-width:560px){
   .sports-sidebar{left:10px;top:10px;bottom:calc(10px + env(safe-area-inset-bottom));width:245px;border-radius:18px;padding:14px}
 }
+
+/* Notification experience — matching Myteck Store surfaces, sport palette */
+.topbar-tools{display:flex;align-items:center;gap:13px}
+.notification-bell{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid #e7eaf2;border-radius:13px;background:#fff;color:#4e5ed2;font-size:19px;box-shadow:0 3px 12px rgba(24,31,55,.05)}
+.notification-bell:hover,.notification-bell.active{background:#eef0ff;border-color:#dce1ff}
+.notification-bell i{position:absolute;right:-5px;top:-5px;min-width:18px;height:18px;padding:0 4px;display:grid;place-items:center;border:2px solid #f4f5fa;border-radius:20px;background:#e34f65;color:#fff;font-size:9px;font-style:normal;font-weight:850}
+.notification-center{position:fixed;z-index:45;right:clamp(12px,3vw,34px);top:88px;width:min(390px,calc(100vw - 24px));max-height:min(72dvh,620px);overflow:auto;padding:17px;border:1px solid #e7eaf2;border-radius:20px;background:rgba(255,255,255,.97);box-shadow:0 20px 65px rgba(24,31,55,.18);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.notification-center-head{display:flex;align-items:center;gap:8px;padding-bottom:13px;border-bottom:1px solid #edf0f5}
+.notification-center-head>div{flex:1}
+.notification-center-head h2{margin:4px 0 0;font-size:20px;letter-spacing:-.04em}
+.notification-center-head button{border:0;border-radius:10px;padding:8px 10px;background:#eef0ff;color:#4d5bd1;font-size:10px;font-weight:800}
+.notification-center-head button:last-child{width:30px;height:30px;padding:0;background:#f4f5f8;color:#747b8e;font-size:18px}
+.notification-item{width:100%;display:grid;gap:6px;margin-top:9px;padding:13px;border:1px solid #e9ecf3;border-radius:13px;background:#fff;text-align:left;color:#20243a}
+.notification-item.unread{border-color:#dce2ff;background:#f8f9ff;box-shadow:inset 3px 0 #5968df}
+.notification-item b{font-size:12px}
+.notification-item span{font-size:11px;line-height:1.5;color:#626a7e}
+.notification-item small{font-size:9px;color:#9298a8}
+.notification-empty{padding:18px 6px;color:#81889b;font-size:11px;line-height:1.7}
+.sport-toast{position:fixed;z-index:60;top:calc(84px + env(safe-area-inset-top));right:clamp(12px,3vw,34px);width:min(370px,calc(100vw - 24px));display:grid;gap:6px;padding:16px 42px 15px 16px;border:1px solid #dfe4ff;border-radius:17px;background:rgba(255,255,255,.97);color:#20243a;text-align:left;box-shadow:0 14px 42px rgba(24,31,55,.17);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);animation:sport-toast-in .24s ease-out}
+.sport-toast:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 5px 5px 0;background:#5965e8}
+.sport-toast.goal:before{background:#20a66b}
+.sport-toast.live:before{background:#e34f65}
+.sport-toast b{font-size:12px;font-weight:850}
+.sport-toast span{font-size:11px;line-height:1.5;color:#60687d}
+.sport-toast small{font-size:9px;color:#5262d9;font-weight:800}
+.sport-toast>i{position:absolute;right:12px;top:10px;width:26px;height:26px;display:grid;place-items:center;border-radius:9px;background:#f1f2f7;color:#73798b;font-size:17px;font-style:normal}
+@keyframes sport-toast-in{from{opacity:0;transform:translateY(-9px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:560px){.topbar-tools{gap:7px}.notification-bell{width:36px;height:36px;border-radius:11px}.notification-center{top:calc(72px + env(safe-area-inset-top));right:10px;width:calc(100vw - 20px);max-height:66dvh}.sport-toast{top:calc(74px + env(safe-area-inset-top));right:10px}}

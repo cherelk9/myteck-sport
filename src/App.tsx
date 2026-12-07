@@ -619,9 +619,7 @@ export default function App() {
       });
       const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
       if (!response.ok) throw new Error(payload.error || "M SPORT ne peut pas répondre.");
-      setChatMessages((current) => [...current, { role: "assistant", content: (payload.answer || "Je n'ai pas de réponse pour le moment.") + (payload.quota ? "
-
-Quota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " requêtes aujourd'hui." : "") }]);
+      setChatMessages((current) => [...current, { role: "assistant", content: (payload.answer || "Je n'ai pas de réponse pour le moment.") + (payload.quota ? "\n\nQuota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " requêtes aujourd'hui." : "") }]);
     } catch (error) {
       setChatError(error instanceof Error ? error.message : "Connexion à M SPORT impossible.");
     } finally {
@@ -655,9 +653,7 @@ Quota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " r
       });
       const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
       if (!response.ok) throw new Error(payload.error || "Analyse indisponible.");
-      setAiAnswer((payload.answer || "") + (payload.quota ? "
-
-Quota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " analyses aujourd'hui (partagé entre les utilisateurs)." : ""));
+      setAiAnswer((payload.answer || "") + (payload.quota ? "\n\nQuota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " analyses aujourd'hui (partagé entre les utilisateurs)." : ""));
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "M SPORT est momentanément indisponible.");
     } finally {
@@ -798,7 +794,7 @@ Quota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLim
         </div>}
         {tvMode==="replay" && <div className="tv-replay-board"><div className="eyebrow">REDIFFUSIONS OFFICIELLES</div><h2>Revoir les temps forts</h2><p>Les replays dépendent du diffuseur et des droits dans ton pays. MYTECK SPORT ne copie ni n'héberge de flux vidéo.</p></div>}
         <div className="tv-toolbar"><div><div className="eyebrow">PLATEFORMES OFFICIELLES</div><h2>{tvMode==="live"?"Regarder en direct":"Voir les rediffusions"}</h2></div><input value={tvQuery} onChange={(event) => setTvQuery(event.target.value)} placeholder="Rechercher un sport ou une chaîne…" aria-label="Rechercher une chaîne ou un sport" /></div>
-        <div className="tv-grid">{TV_SOURCES.filter((source) => (source.name + " " + source.category + " " + source.description).toLowerCase().includes(tvQuery.toLowerCase())).map((source) => <article className="tv-card" key={source.name}><div className="tv-card-icon">▶</div><div className="eyebrow">{source.category.toUpperCase()}</div><h3>{source.name}</h3><p>{source.description}</p><div className="tv-availability"><span className="tv-live-star">★ Direct selon droits</span><span className="tv-replay-star">★ Replay selon droits</span></div><span>{source.availability}</span><a href={source.url} target="_blank" rel="noreferrer">Ouvrir la plateforme officielle ↗</a></article>)}</div>
+        <div className="tv-grid">{TV_SOURCES.filter((source) => (source.name + " " + source.category + " " + source.description).toLowerCase().includes(tvQuery.toLowerCase())).map((source) => <article className="tv-card" key={source.name}><div className="tv-card-icon">▶</div><div className="eyebrow">{source.category.toUpperCase()}</div><h3>{source.name}</h3><p>{source.description}</p><div className="tv-availability">{source.live && <span className="tv-live-star">★ Direct selon droits</span>}{source.replay && <span className="tv-replay-star">★ Replay selon droits</span>}</div><span>{source.availability}</span><a href={source.url} target="_blank" rel="noreferrer">Ouvrir la plateforme officielle ↗</a></article>)}</div>
         <div className="tv-legal-note"><b>Transparence</b><p>Les indicateurs signalent que la plateforme propose parfois ces formats, pas qu'un match précis est disponible gratuitement au Cameroun. Le centre tactique affiche uniquement les données de match effectivement fournies par les API. La vidéo intégrée dépend des droits et des lecteurs officiels.</p></div>
       </section>}
       <section className="hero" style={{ display: activePage === "home" ? undefined : "none" }}>

@@ -11,7 +11,7 @@ type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news"; createdAt: number; read: boolean };
-type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string };
+type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 type Competition = { sport: string; slug: string; name: string };
@@ -590,7 +590,7 @@ export default function App() {
         {newsLoading && <div className="empty-state">Recherche des dernières informations…</div>}
         {newsError && <div className="empty-state">{newsError}</div>}
         {!newsLoading && !newsError && !newsArticles.length && <div className="empty-state">Aucun article trouvé pour cette recherche. Essaie le nom d'un joueur, d'un club ou d'une compétition.</div>}
-        <div className="news-grid">{newsArticles.map((article) => <article className="news-card" key={article.link}>{article.image && <img src={article.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}<div className="news-card-content"><div className="news-card-meta"><span>{article.source}</span><time>{article.publishedAt ? new Date(article.publishedAt).toLocaleString("fr-FR") : "Date non communiquée"}</time></div><h3>{article.title}</h3><p>{article.description || "Ouvre la publication pour consulter les détails et les informations complètes auprès de la source."}</p><a href={article.link} target="_blank" rel="noopener noreferrer">Lire l'information à la source ↗</a></div></article>)}</div>
+        <div className="news-grid">{newsArticles.map((article) => <article className="news-card" key={article.link}>{article.video ? <video controls playsInline preload="none" src={article.video} /> : article.image && <img src={article.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}<div className="news-card-content"><div className="news-card-meta"><span>{article.source}</span><time>{article.publishedAt ? new Date(article.publishedAt).toLocaleString("fr-FR") : "Date non communiquée"}</time></div><h3>{article.title}</h3><p>{article.description || "Ouvre la publication pour consulter les détails et les informations complètes auprès de la source."}</p><a href={article.link} target="_blank" rel="noopener noreferrer">Lire l'information à la source ↗</a></div></article>)}</div>
         <p className="news-disclaimer">Les titres et extraits sont agrégés depuis Google News RSS et renvoient vers les éditeurs d'origine. Une blessure ou une information sensible doit être confirmée dans l'article source ; MYTECK SPORT ne transforme pas un titre non vérifié en fait établi.</p>
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">

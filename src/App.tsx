@@ -172,8 +172,8 @@ export default function App() {
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
-  const [newsQuery, setNewsQuery] = useState("football blessure joueur injury");
-  const [newsSearchTerm, setNewsSearchTerm] = useState("football blessure joueur injury");
+  const [newsQuery, setNewsQuery] = useState("sports actualités blessures injury");
+  const [newsSearchTerm, setNewsSearchTerm] = useState("sports actualités blessures injury");
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState("");

@@ -1183,7 +1183,7 @@ async function syncScheduledFixtures(env: Env) {
 async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];
-  const range = date.match(/^(\\d{4}-\\d{2}-\\d{2})-(\\d{4}-\\d{2}-\\d{2})$/);
+  const range = date.match(/^(\d{4}-\d{2}-\d{2})-(\d{4}-\d{2}-\d{2})$/);
   const compactDate = range ? range[1].replace(/-/g, "") + "-" + range[2].replace(/-/g, "") : date.replace(/-/g, "");
   const leagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
   const results = await Promise.all(leagues.map(async (league) => {

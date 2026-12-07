@@ -169,6 +169,30 @@ export default function App() {
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void pruneExpiredSnapshots().then(async () => {
+        const entries: Array<[string, string]> = active === "Tous"
+          ? Object.entries(sportKeys)
+          : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
+        const refreshed: Record<string, Saved | null> = {};
+        for (const [, key] of entries) {
+          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+          refreshed[key] = cached ? { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } : null;
+        }
+        setItems((current) => {
+          const next = { ...current };
+          for (const [key, value] of Object.entries(refreshed)) {
+            if (value) next[key] = value;
+            else delete next[key];
+          }
+          return next;
+        });
+      }).catch(() => undefined);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [active, day]);
+
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
     if (active !== "Tous" && sportLabel !== active) return [];

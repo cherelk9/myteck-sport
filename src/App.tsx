@@ -600,8 +600,8 @@ export default function App() {
     setSetupLoading(true); setSetupError("");
     try {
       const response = await fetch("/api/auth/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: setupToken, emails: [setupEmailOne.trim(), setupEmailTwo.trim()], password: setupPassword }) });
-      const payload = await response.json() as { configured?: boolean; error?: string };
-      if (!response.ok || !payload.configured) throw new Error(payload.error || "Configuration impossible.");
+      const payload = await response.json() as { configured?: boolean; error?: string; code?: string };
+      if (!response.ok || !payload.configured) throw new Error(payload.code ? `${payload.error || "Configuration impossible."} (étape : ${payload.code})` : payload.error || "Configuration impossible.");
       window.location.href = "/";
     } catch (error) {
       setSetupError(error instanceof Error ? error.message : "Configuration impossible.");

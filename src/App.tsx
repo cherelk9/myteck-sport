@@ -7,6 +7,7 @@ import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
+const DAILY_AI_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "rugby", "baseball", "hockey", "motorsport"]);
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
 type Saved = { payload: MatchResponse; savedAt: number };
@@ -281,6 +282,11 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "analysis") return;
+    if (!DAILY_AI_SPORTS.has(analysisSport)) {
+      setDailyAnalysis(null);
+      setDailyAnalysisError("Le flux de données gratuit de cette discipline n’est pas encore connecté à l’analyse quotidienne. L’assistant M SPORT reste disponible pour les questions générales.");
+      return;
+    }
     let cancelled = false;
     setDailyAnalysisLoading(true);
     setDailyAnalysisError("");
@@ -649,7 +655,7 @@ export default function App() {
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
-        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}<b>AUTO</b></button>)}</div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>AUTO</b> : <small>À connecter</small>}</button>)}</div>
         <div className="daily-analysis-content">
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
@@ -657,6 +663,7 @@ export default function App() {
           {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport fiable n’est disponible pour cette discipline aujourd’hui. Cela peut venir d’une absence de rencontres futures ou d’une source momentanément indisponible ; M SPORT n’invente ni match ni pronostic.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : {dailyAnalysis.provider}</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
+        <div className="analysis-data-note">Rapports automatiques actuellement connectés : football, basketball, cricket, tennis, rugby, baseball, hockey et sports automobiles. Les autres disciplines restent au catalogue ; aucun rapport automatique n’est affiché sans flux fiable.</div>
         <section className="m-sport-chat">
           <div className="m-sport-chat-heading"><div><div className="eyebrow">ASSISTANT SPORTIF INTERACTIF</div><h2>Parler avec M SPORT</h2><p>Pose une question sur les règles, les performances ou le rapport du sport sélectionné.</p></div><span>IA · GRATUIT</span></div>
           <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>

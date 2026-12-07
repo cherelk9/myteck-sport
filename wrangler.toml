@@ -21,5 +21,11 @@ enabled = true
 [ai]
 binding = "AI"
 
-[triggers]
-crons = ["*/5 * * * *", "0 * * * *", "15 * * * *", "0 5 * * *"]
+
+[[durable_objects.bindings]]
+name = "SPORTS_SCHEDULER"
+class_name = "SportsScheduler"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SportsScheduler"]

@@ -1895,12 +1895,17 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
 
 async function syncScheduledFixtures(env: Env) {
   const date = new Date().toISOString().slice(0, 10);
-  for (const sport of DAILY_SCHEDULE_SPORTS) {
+  const allSports = [...DAILY_SCHEDULE_SPORTS];
+  const cursorKey = "sports-schedule:rotation-cursor";
+  const cursor = Number(await env.CACHE.get(cursorKey) || "0") % allSports.length;
+  const selectedSports = Array.from({ length: Math.min(5, allSports.length) }, (_, index) => allSports[(cursor + index) % allSports.length]);
+  await env.CACHE.put(cursorKey, String((cursor + selectedSports.length) % allSports.length), { expirationTtl: 7 * 86400 });
+  for (const sport of selectedSports) {
     let provider = "TheSportsDB";
     try {
       let events: FeedMatch[] = [];
       const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
       if (response.ok) {
         const payload = await response.json() as { events?: FeedMatch[] | null };
         events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];

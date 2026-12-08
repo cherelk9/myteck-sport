@@ -1018,13 +1018,15 @@ export default {
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       try {
-        const [stateRows, latestRun, teamCount, fixtureCount, openFootballCount, providerRows] = await Promise.all([
+        const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, providerRows, trainingDataBySport] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
           env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10").all(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
-          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all()
+          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all(),
+          env.DB.prepare("SELECT sport, COUNT(*) AS sampleCount, COUNT(DISTINCT lower(home_team)) AS teams, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM m_sports_training_fixtures GROUP BY sport ORDER BY sampleCount DESC").all()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
@@ -1046,6 +1048,8 @@ export default {
           lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
           lastError: state.last_error || latestRun?.errorMessage || null,
           latestRun: latestRun || null,
+          recentRuns: recentRuns.results ?? [],
+          trainingDataBySport: trainingDataBySport.results ?? [],
           providers: providerRows.results ?? [],
           contextualSamples: Number(state.contextual_samples || 0),
           featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),

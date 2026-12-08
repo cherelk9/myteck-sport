@@ -319,6 +319,8 @@ export default function App() {
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState("");
+  const [newsNotice, setNewsNotice] = useState("");
+  const [newsProvider, setNewsProvider] = useState("");
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
@@ -630,14 +632,20 @@ export default function App() {
     let cancelled = false;
     setNewsLoading(true);
     setNewsError("");
+    setNewsNotice("");
     fetch("/api/news?q=" + encodeURIComponent(newsSearchTerm), { cache: "no-store" })
       .then(async (response) => {
-        const payload = await response.json() as { articles?: NewsArticle[]; error?: string };
+        const payload = await response.json() as { articles?: NewsArticle[]; error?: string; notice?: string; provider?: string };
         if (!response.ok) throw new Error(payload.error || "Actualités indisponibles.");
         return payload;
       })
-      .then((payload) => { if (!cancelled) setNewsArticles(payload.articles ?? []); })
-      .catch((error: unknown) => { if (!cancelled) setNewsError(error instanceof Error ? error.message : "Actualités indisponibles."); })
+      .then((payload) => {
+        if (cancelled) return;
+        setNewsArticles(payload.articles ?? []);
+        setNewsNotice(payload.notice || "");
+        setNewsProvider(payload.provider || "");
+      })
+      .catch((error: unknown) => { if (!cancelled) { setNewsArticles([]); setNewsError(error instanceof Error ? error.message : "Actualités indisponibles."); } })
       .finally(() => { if (!cancelled) setNewsLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, newsSearchTerm, online]);
@@ -1204,12 +1212,12 @@ export default function App() {
         <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>
         <form className="news-search" onSubmit={(event) => { event.preventDefault(); setNewsSearchTerm(newsQuery.trim()); }}><input value={newsQuery} onChange={(event) => setNewsQuery(event.target.value)} aria-label="Rechercher une actualité, un joueur ou un club" placeholder="Ex. Manchester City blessure joueur…" /><button type="submit">Rechercher ↗</button></form>
         <div className="news-presets"><button onClick={() => { setNewsQuery("Manchester City injury OR blessure"); setNewsSearchTerm("Manchester City injury OR blessure"); }}>Manchester City</button><button onClick={() => { setNewsQuery("football injuries OR blessure football"); setNewsSearchTerm("football injuries OR blessure football"); }}>Blessures football</button><button onClick={() => { setNewsQuery("basketball NBA injury news"); setNewsSearchTerm("basketball NBA injury news"); }}>NBA</button><button onClick={() => { setNewsQuery("tennis player injury news"); setNewsSearchTerm("tennis player injury news"); }}>Tennis</button></div>
-        <div className="news-list-heading"><div><div className="eyebrow">DERNIÈRES PUBLICATIONS</div><h2>Informations sportives</h2></div><span>{newsArticles.length} article(s)</span></div>
+        <div className="news-list-heading"><div><div className="eyebrow">DERNIÈRES PUBLICATIONS</div><h2>Informations sportives</h2>{newsProvider && <small>Source active : {newsProvider}</small>}</div><span>{newsArticles.length} article(s)</span></div>
         {newsLoading && <div className="empty-state">Recherche des dernières informations…</div>}
-        {newsError && <div className="empty-state">{newsError}</div>}
+        {newsError && <div className="empty-state">{newsError}</div>}{newsNotice && <div className="empty-state">{newsNotice}</div>}
         {!newsLoading && !newsError && !newsArticles.length && <div className="empty-state">Aucun article trouvé pour cette recherche. Essaie le nom d'un joueur, d'un club ou d'une compétition.</div>}
         <div className="news-grid">{newsArticles.map((article) => <article className="news-card" key={article.link}>{article.video ? <video controls playsInline preload="none" src={article.video} /> : article.image && <img src={article.image} alt="" loading="lazy" referrerPolicy="no-referrer" />}<div className="news-card-content"><div className="news-card-meta"><span>{article.source}</span><time>{article.publishedAt ? new Date(article.publishedAt).toLocaleString("fr-FR") : "Date non communiquée"}</time></div><h3>{article.title}</h3><p>{article.description || "Ouvre la publication pour consulter les détails et les informations complètes auprès de la source."}</p><a href={article.link} target="_blank" rel="noopener noreferrer">Lire l'information à la source ↗</a></div></article>)}</div>
-        <p className="news-disclaimer">Les titres et extraits sont agrégés depuis Google News RSS et renvoient vers les éditeurs d'origine. Une blessure ou une information sensible doit être confirmée dans l'article source ; MYTECK SPORT ne transforme pas un titre non vérifié en fait établi.</p>
+        <p className="news-disclaimer">Les titres et extraits sont agrégés depuis plusieurs flux sportifs de secours et renvoient vers les éditeurs d’origine. Une blessure ou une information sensible doit être confirmée dans l'article source ; MYTECK SPORT ne transforme pas un titre non vérifié en fait établi.</p>
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M SPORT</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>

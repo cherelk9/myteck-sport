@@ -169,6 +169,7 @@ export default {
             database: "connected",
             cache: Boolean(env.CACHE),
             workersAI: Boolean(env.AI),
+            aiProviders: { groq: Boolean(env.GROQ_API_KEY), gemini: Boolean(env.GEMINI_API_KEY), openRouter: Boolean(env.OPENROUTER_API_KEY) },
             pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
             apiSports: Boolean(env.API_SPORTS_KEY)
           },
@@ -730,7 +731,7 @@ export default {
           providerMatches = daily.flat();
           if (providerMatches.length) provider = "TheSportsDB · historique récent (couverture gratuite limitée)";
         }
-        if (providerMatches.length && env.API_SPORTS_KEY && sport === "football") {
+        if (providerMatches.length && provider.startsWith("API-SPORTS") && sport === "football") {
           await persistProviderFixtures(env, sport, "API-SPORTS", providerMatches).catch((error) => console.warn("Historical fixture persistence failed", error));
         }
         const all = [...providerMatches, ...localMatches];
@@ -1239,10 +1240,6 @@ async function generateDailyAnalyses(env: Env) {
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
         continue;
       }
-      const globalReservation = await env.DB.prepare(
-        "INSERT INTO ai_daily_auto_quota (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
-      ).bind(analysisDate).first<{ request_count: number }>();
-      if (!globalReservation) break;
       await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
       const inputMatches = upcoming.map((match) => ({
         competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée"),

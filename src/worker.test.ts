@@ -289,7 +289,7 @@ describe("M Sports contextual learning factors", () => {
   });
 });
 
-import { normalizeStatus, isLiveMatch, isFinishedMatch, matchStartTimestamp } from "./mSportsIntelligence";
+import { normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
 describe("M Sports cross-sport live status normalization", () => {
   it("keeps only genuinely active events and excludes completed or scheduled games", () => {
     for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);

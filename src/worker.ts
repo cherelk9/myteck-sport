@@ -906,7 +906,13 @@ export default {
           lastError: state.last_error || latestRun?.errorMessage || null,
           latestRun: latestRun || null,
           providers: providerRows.results ?? [],
-          note: "L'exactitude et le score de Brier sont mesurés sur la tranche chronologique de validation, pas garantis pour les prochains matchs."
+          contextualSamples: Number(state.contextual_samples || 0),
+          featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),
+          activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+          awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
+          bookmakerOdds: { provider: "API-Football / API-Sports", freePlan: true, configured: Boolean(env.API_SPORTS_KEY), dailyRequestLimit: 100, note: "Clé gratuite nécessaire pour accéder aux cotes et blessures." },
+          weatherProvider: { provider: "Open-Meteo", apiKeyRequired: false },
+          note: "Précision et Brier mesurés sur une validation chronologique ; aucune garantie sur les prochains matchs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
@@ -2038,8 +2044,8 @@ async function runMSportsTraining(env: Env): Promise<void> {
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Elo v1"],
-      ["algorithm", "Elo online · K=24 · avantage domicile football=55"],
+      ["model_version", "M Sports Contextual Elo v2"],
+      ["algorithm", "Elo chronologique + forme récente pondérée par phase de saison + récupération + congestion sur 7 jours · K=24"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
@@ -2047,7 +2053,9 @@ async function runMSportsTraining(env: Env): Promise<void> {
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
-      ["data_sources", "OpenFootball CC0 + SportScore/ESPN API + fixtures D1"],
+      ["contextual_samples", String(trained.contextualSamples)],
+      ["feature_coverage", JSON.stringify(trained.featureCoverage)],
+      ["data_sources", "OpenFootball CC0 + SportScore/ESPN + résultats D1 ; contexte dérivé des calendriers"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
@@ -2169,6 +2177,11 @@ export class SportsScheduler extends DurableObject<Env> {
         await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
       }
       const openFootballBootstrapKey = "m-sports:training:openfootball-v3";
+      const contextualBootstrapKey = "m-sports:training:contextual-v1";
+      if (!(await this.env.CACHE.get(contextualBootstrapKey))) {
+        await runMSportsTraining(this.env);
+        await this.env.CACHE.put(contextualBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+      }
       if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });

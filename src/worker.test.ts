@@ -288,3 +288,18 @@ describe("M Sports contextual learning factors", () => {
     expect(seasonProgress("invalid", "football")).toBeNull();
   });
 });
+
+import { normalizeStatus, isLiveMatch, isFinishedMatch, matchStartTimestamp } from "./mSportsIntelligence";
+describe("M Sports cross-sport live status normalization", () => {
+  it("keeps only genuinely active events and excludes completed or scheduled games", () => {
+    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","Set 2","Innings 1"]) expect(isLiveMatch({status})).toBe(true);
+    expect(isLiveMatch({status:"Scheduled"})).toBe(false);
+    expect(isFinishedMatch({status:{short:"FT",long:"Match Finished"}})).toBe(true);
+    expect(normalizeStatus({status:{short:"2H",long:"Second Half"}})).toBe("2h");
+  });
+  it("uses kickoff timestamps to place the most recently started live events first", () => {
+    const events=[{start_time:"2026-12-08T10:00:00Z"},{start_time:"2026-12-08T19:00:00Z"},{start_time:"2026-12-08T15:00:00Z"}];
+    expect([...events].sort((a,b)=>matchStartTimestamp(b)-matchStartTimestamp(a))[0].start_time).toContain("19:00");
+  });
+});

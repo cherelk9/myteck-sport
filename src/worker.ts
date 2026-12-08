@@ -270,23 +270,18 @@ export default {
         const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
         const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
         if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
-        if (!env.AI) return Response.json({ error: "Le service IA n'est pas activé." }, { status: 503, headers: JSON_HEADERS });
+        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "Aucun fournisseur IA n'est configuré." }, { status: 503, headers: JSON_HEADERS });
         const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
           role: message.role === "assistant" ? "assistant" : "user",
           content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
         })).filter((message) => message.content) : [];
-        const usageDay = new Date().toISOString().slice(0, 10);
-        const reservation = await env.DB.prepare(
-          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
-        ).bind(usageDay).first<{ request_count: number }>();
-        if (!reservation) return Response.json({ error: "Le quota gratuit partagé de M SPORT (40 requêtes par jour) est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
         const completion = await runMSportAI(env, [
           { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Un autre modèle peut reprendre la conversation : conserve exactement le même rôle, le ton et les consignes. L'historique fourni est ta mémoire de travail ; résume mentalement les faits utiles avant de répondre, sans annoncer un changement de modèle. N'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Aucun conseil de pari, aucune certitude de résultat." },
           { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
           ...history,
           { role: "user", content: question }
         ], 350, 0.25);
-        return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
@@ -317,21 +312,14 @@ export default {
         if (!matchData.homeTeam || !matchData.awayTeam) {
           return Response.json({ error: "Les deux équipes sont nécessaires pour lancer une analyse." }, { status: 400, headers: JSON_HEADERS });
         }
-        if (!env.AI) return Response.json({ error: "Le service IA n'est pas encore activé sur ce Worker." }, { status: 503, headers: JSON_HEADERS });
-        const usageDay = new Date().toISOString().slice(0, 10);
-        const reservation = await env.DB.prepare(
-          "INSERT INTO ai_daily_usage (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 40 RETURNING request_count"
-        ).bind(usageDay).first<{ request_count: number }>();
-        if (!reservation) {
-          return Response.json({ error: "Le quota gratuit de M SPORT pour aujourd'hui est atteint. Réessaie demain." }, { status: 429, headers: JSON_HEADERS });
-        }
+        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "Aucun fournisseur IA n'est configuré." }, { status: 503, headers: JSON_HEADERS });
         const completion = await runMSportAI(env, [
           { role: "system", content: "Tu es M SPORT, analyste sportif multisport. Un autre modèle peut reprendre cette tâche : applique les mêmes consignes sans annoncer de changement. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites." },
           { role: "user", content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData) }
         ], 700, 0.2);
         return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
-        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "Tous les fournisseurs IA configurés sont momentanément indisponibles. La demande pourra être relancée automatiquement." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -359,12 +347,12 @@ export default {
       try {
         const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
         const requestedProvider = (url.searchParams.get("provider") || "").trim().toUpperCase();
-        const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
+        const cacheKey = "sportdetail:v2:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
 
         if (detail.endpoint === "match" && requestedProvider === "API-SPORTS" && sport === "football") {
-          if (!env.API_SPORTS_KEY || !/^\\d{1,12}$/.test(identifier)) {
+          if (!env.API_SPORTS_KEY || !/^[0-9]{1,12}$/.test(identifier)) {
             return Response.json({ provider: "API-SPORTS", statistics: [], events: [], notice: "La clé API-SPORTS ou l'identifiant de rencontre est indisponible." }, { headers: JSON_HEADERS });
           }
           const endpoint = "https://v3.football.api-sports.io/fixtures?id=" + encodeURIComponent(identifier);

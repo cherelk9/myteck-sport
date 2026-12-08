@@ -5,7 +5,7 @@ export type Prediction={home:number;draw:number|null;away:number;favorite:"home"
 type Match=Record<string,unknown>;
 function strength(f:string):number{const a=[...f].map((x,i)=>({p:x==="W"?1:x==="D"?.5:0,w:i+1})),s=a.reduce((t,x)=>t+x.w,0);return s?a.reduce((t,x)=>t+x.p*x.w,0)/s:.5;}
 function num(m:Match,...ks:string[]):number|undefined{for(const k of ks){const v=m[k];if(typeof v==="number"&&Number.isFinite(v))return v;if(typeof v==="string"&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}return undefined;}
-function pct(a:number[]):number[]{const s=a.reduce((x,y)=>x+y,0);return a.map(x=>Math.round(x/s*100));}
+function pct(a:number[]):number[]{const s=a.reduce((x,y)=>x+y,0),raw=a.map(x=>x/s*100),out=raw.map(Math.floor);let left=100-out.reduce((x,y)=>x+y,0);const order=raw.map((v,i)=>({i,rest:v-Math.floor(v)})).sort((x,y)=>y.rest-x.rest);for(let n=0;n<left;n++)out[order[n%order.length].i]++;return out;}
 export function buildPrediction(m:Match,sport:string):Prediction|null{
  if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
  const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;

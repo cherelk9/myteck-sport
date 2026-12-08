@@ -1,103 +1,24 @@
-import { recentForm } from "./analysis";
-import { contextualRatingAdjustment, weatherDrawAdjustment, type MatchContext } from "./mSportsContext";
-
-export type Prediction = {
-  home: number;
-  draw: number | null;
-  away: number;
-  favorite: "home" | "draw" | "away";
-  label: string;
-  confidence: "faible" | "modérée";
-  sampleSize: number;
-  explanation: string;
-};
-
-type Match = Record<string, unknown>;
-
-function formStrength(form: string): number {
-  const values = [...form].map((value, index) => ({
-    points: value === "W" ? 1 : value === "D" ? 0.5 : 0,
-    weight: index + 1
-  }));
-  const totalWeight = values.reduce((sum, item) => sum + item.weight, 0);
-  return totalWeight ? values.reduce((sum, item) => sum + item.points * item.weight, 0) / totalWeight : 0.5;
-}
-
-function percentages(home: number, away: number, drawRate: number, contextAdjustment = 0): [number, number, number] {
-  const difference = home - away + 0.08 + contextAdjustment / 250;
-  const homeShare = 1 / (1 + Math.exp(-difference * 2.4));
-  const homePct = Math.round(homeShare * (1 - drawRate) * 100);
-  const drawPct = Math.round(drawRate * 100);
-  return [homePct, drawPct, 100 - homePct - drawPct];
-}
-
-/** Indicative contextual estimate; the live feed is not yet calibrated against the full trained Elo model. */
-export function buildPrediction(match: Match, sport: string): Prediction | null {
-  const status = String(match.status ?? match.state ?? match.strStatus ?? "").toLowerCase();
-  if (/live|in progress|finished|complete|full.?time|cancel|postpon|abandon|en cours|terminé|final/.test(status)) return null;
-  const eventDate = String(match.dateEvent ?? match.date ?? match.start_time ?? "").slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(eventDate) && eventDate < new Date().toISOString().slice(0, 10)) return null;
-  const scoreKeys = ["home_score", "homeScore", "intHomeScore", "score_home", "away_score", "awayScore", "intAwayScore", "score_away"];
-  if (scoreKeys.some((key) => match[key] !== undefined && match[key] !== null && match[key] !== "")) return null;
-
-  const homeForm = recentForm(match, "home");
-  const awayForm = recentForm(match, "away");
-  if (homeForm.length < 3 || awayForm.length < 3) return null;
-
-  const homeStrength = formStrength(homeForm);
-  const awayStrength = formStrength(awayForm);
-  const numberField = (...keys: string[]): number | undefined => {
-    for (const key of keys) {
-      const value = match[key];
-      if (typeof value === "number" && Number.isFinite(value)) return value;
-      if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
-    }
-    return undefined;
-  };
-  const rawWeather = match.weather && typeof match.weather === "object" ? match.weather as Record<string, unknown> : {};
-  const context: MatchContext = {
-    homeRecentForm: homeStrength, awayRecentForm: awayStrength,
-    homeRestDays: numberField("home_rest_days", "homeRestDays"),
-    awayRestDays: numberField("away_rest_days", "awayRestDays"),
-    homeMatchesLast7Days: numberField("home_matches_last_7_days", "homeMatchesLast7Days"),
-    awayMatchesLast7Days: numberField("away_matches_last_7_days", "awayMatchesLast7Days"),
-    homeInjuryImpact: numberField("home_injury_impact", "homeInjuryImpact"),
-    awayInjuryImpact: numberField("away_injury_impact", "awayInjuryImpact"),
-    homeSuspensionImpact: numberField("home_suspension_impact", "homeSuspensionImpact"),
-    awaySuspensionImpact: numberField("away_suspension_impact", "awaySuspensionImpact"),
-    homeLineupStrength: numberField("home_lineup_strength", "homeLineupStrength"),
-    awayLineupStrength: numberField("away_lineup_strength", "awayLineupStrength"),
-    homeTravelKm: numberField("home_travel_km", "homeTravelKm"),
-    awayTravelKm: numberField("away_travel_km", "awayTravelKm"),
-    homeAltitudeAdaptation: numberField("home_altitude_adaptation", "homeAltitudeAdaptation"),
-    awayAltitudeAdaptation: numberField("away_altitude_adaptation", "awayAltitudeAdaptation"),
-    attendanceRatio: numberField("attendance_ratio", "attendanceRatio"),
-    seasonProgress: numberField("season_progress", "seasonProgress"),
-    weather: {
-      precipitationMm: typeof rawWeather.precipitationMm === "number" ? rawWeather.precipitationMm : undefined,
-      windKph: typeof rawWeather.windKph === "number" ? rawWeather.windKph : undefined,
-      temperatureC: typeof rawWeather.temperatureC === "number" ? rawWeather.temperatureC : undefined,
-      humidityPct: typeof rawWeather.humidityPct === "number" ? rawWeather.humidityPct : undefined
-    }
-  };
-  const contextAdjustment = contextualRatingAdjustment(context);
-  const drawRate = Math.min(0.4, (sport === "football" ? 0.24 : sport === "rugby" ? 0.12 : 0) + weatherDrawAdjustment(context.weather));
-  const [home, drawPct, away] = percentages(0.5, 0.5, drawRate, contextAdjustment);
-  const draw = drawRate ? drawPct : null;
-  const candidates = [
-    { key: "home" as const, value: home },
-    ...(draw !== null ? [{ key: "draw" as const, value: draw }] : []),
-    { key: "away" as const, value: away }
-  ];
-  const favorite = candidates.reduce((best, current) => current.value > best.value ? current : best).key;
-  const homeName = String(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? "équipe à domicile");
-  const awayName = String(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? "équipe extérieure");
-  const label = favorite === "home" ? "Avantage " + homeName
-    : favorite === "away" ? "Avantage " + awayName
-    : "Match nul envisageable";
-  const sampleSize = Math.min(homeForm.length, awayForm.length);
-  const confidence = sampleSize >= 5 ? "modérée" : "faible";
-  const suppliedContext = [context.homeRestDays !== undefined && context.awayRestDays !== undefined ? "récupération" : "", context.homeMatchesLast7Days !== undefined && context.awayMatchesLast7Days !== undefined ? "charge du calendrier" : "", context.homeInjuryImpact !== undefined && context.awayInjuryImpact !== undefined ? "blessures" : "", Object.values(context.weather || {}).some(value => value !== undefined) ? "météo" : ""].filter(Boolean);
-  const explanation = "Basé sur " + homeForm.length + " résultats récents côté domicile et " + awayForm.length + " côté extérieur, avec avantage domicile. Facteurs contextuels disponibles : " + (suppliedContext.join(", ") || "aucun autre facteur externe fourni") + ".";
-  return { home, draw, away, favorite, label, confidence, sampleSize, explanation };
+import {recentForm} from "./analysis";
+import {contextualRatingAdjustment,weatherDrawAdjustment,type MatchContext} from "./mSportsContext";
+import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
+export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:"M Sports Elo"|"M Sports forme"};
+type Match=Record<string,unknown>;
+function strength(f:string):number{const a=[...f].map((x,i)=>({p:x==="W"?1:x==="D"?.5:0,w:i+1})),s=a.reduce((t,x)=>t+x.w,0);return s?a.reduce((t,x)=>t+x.p*x.w,0)/s:.5;}
+function num(m:Match,...ks:string[]):number|undefined{for(const k of ks){const v=m[k];if(typeof v==="number"&&Number.isFinite(v))return v;if(typeof v==="string"&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}return undefined;}
+function pct(a:number[]):number[]{const s=a.reduce((x,y)=>x+y,0);return a.map(x=>Math.round(x/s*100));}
+export function buildPrediction(m:Match,sport:string):Prediction|null{
+ if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
+ const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;
+ if(["home_score","homeScore","intHomeScore","score_home","away_score","awayScore","intAwayScore","score_away"].some(k=>m[k]!==undefined&&m[k]!==null&&m[k]!==""))return null;
+ const hf=recentForm(m,"home"),af=recentForm(m,"away"),hr=num(m,"home_elo_rating","homeEloRating"),ar=num(m,"away_elo_rating","awayEloRating"),hm=num(m,"home_elo_matches","homeEloMatches")??0,am=num(m,"away_elo_matches","awayEloMatches")??0,elo=hr!==undefined&&ar!==undefined;
+ if(!elo&&(hf.length<3||af.length<3))return null;if(elo&&Math.min(hm,am)<3&&(hf.length<3||af.length<3))return null;
+ const hs=strength(hf),as=strength(af),w=m.weather&&typeof m.weather==="object"?m.weather as Record<string,unknown>:{};
+ const c:MatchContext={homeRecentForm:hf.length?hs:undefined,awayRecentForm:af.length?as:undefined,homeRestDays:num(m,"home_rest_days","homeRestDays"),awayRestDays:num(m,"away_rest_days","awayRestDays"),homeMatchesLast7Days:num(m,"home_matches_last_7_days","homeMatchesLast7Days"),awayMatchesLast7Days:num(m,"away_matches_last_7_days","awayMatchesLast7Days"),homeInjuryImpact:num(m,"home_injury_impact","homeInjuryImpact"),awayInjuryImpact:num(m,"away_injury_impact","awayInjuryImpact"),homeSuspensionImpact:num(m,"home_suspension_impact","homeSuspensionImpact"),awaySuspensionImpact:num(m,"away_suspension_impact","awaySuspensionImpact"),homeLineupStrength:num(m,"home_lineup_strength","homeLineupStrength"),awayLineupStrength:num(m,"away_lineup_strength","awayLineupStrength"),homeTravelKm:num(m,"home_travel_km","homeTravelKm"),awayTravelKm:num(m,"away_travel_km","awayTravelKm"),homeAltitudeAdaptation:num(m,"home_altitude_adaptation","homeAltitudeAdaptation"),awayAltitudeAdaptation:num(m,"away_altitude_adaptation","awayAltitudeAdaptation"),attendanceRatio:num(m,"attendance_ratio","attendanceRatio"),seasonProgress:num(m,"season_progress","seasonProgress"),weather:{precipitationMm:typeof w.precipitationMm==="number"?w.precipitationMm:undefined,windKph:typeof w.windKph==="number"?w.windKph:undefined,temperatureC:typeof w.temperatureC==="number"?w.temperatureC:undefined,humidityPct:typeof w.humidityPct==="number"?w.humidityPct:undefined}};
+ const adj=contextualRatingAdjustment(c),drawRate=Math.min(.4,(sport==="football"?.25:sport==="rugby"?.12:0)+weatherDrawAdjustment(c.weather)),share=elo?1/(1+Math.pow(10,-(hr!-ar!+(sport==="football"?55:0)+adj)/400)):1/(1+Math.exp(-((hs-as)+.08+adj/250)*2.4));
+ const p=sport==="football"||sport==="rugby"?pct([share*(1-drawRate),drawRate,(1-share)*(1-drawRate)]):pct([share,1-share]),home=p[0],draw=p.length===3?p[1]:null,away=p[p.length-1];
+ const choices=[{key:"home" as const,value:home},...(draw!==null?[{key:"draw" as const,value:draw}]:[]),{key:"away" as const,value:away}],favorite=choices.reduce((a,b)=>b.value>a.value?b:a).key;
+ const hn=String(m.home_team??m.homeTeam??m.strHomeTeam??"équipe à domicile"),an=String(m.away_team??m.awayTeam??m.strAwayTeam??"équipe extérieure"),label=favorite==="home"?"Avantage "+hn:favorite==="away"?"Avantage "+an:"Match nul envisageable",sample=elo?Math.min(hm,am):Math.min(hf.length,af.length),confidence=sample>=10?"bonne":sample>=5?"modérée":"faible",engine=elo?"M Sports Elo":"M Sports forme";
+ const factors=[c.homeRestDays!==undefined&&c.awayRestDays!==undefined?"récupération":"",c.homeMatchesLast7Days!==undefined&&c.awayMatchesLast7Days!==undefined?"charge du calendrier":"",c.homeInjuryImpact!==undefined&&c.awayInjuryImpact!==undefined?"blessures":"",Object.values(c.weather||{}).some(x=>x!==undefined)?"météo":""].filter(Boolean);
+ const explanation=(elo?"Notes Elo apprises · "+sample+" matchs minimum par équipe. ":"Forme récente · "+hf.length+" résultats domicile et "+af.length+" extérieur. ")+"Avantage domicile intégré. Facteurs contextuels : "+(factors.join(", ")||"aucun autre facteur fourni")+".";
+ return{home,draw,away,favorite,label,confidence,sampleSize:sample,explanation,engine};
 }

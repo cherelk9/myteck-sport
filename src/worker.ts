@@ -719,21 +719,18 @@ export default {
     }
 
     if (url.pathname === "/api/news" && request.method === "GET") {
-      const query = (url.searchParams.get("q") || "sports latest news injuries").trim().slice(0, 120);
-      if (!query) return Response.json({ articles: [] }, { headers: JSON_HEADERS });
-      const cacheKey = "sports-news:" + encodeURIComponent(query.toLowerCase());
-      const cached = await env.CACHE.get(cacheKey);
-      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      const query = (url.searchParams.get("q") || "sports actualités football basketball tennis").trim().slice(0, 120);
+      const cacheKey = "sports-news:v2:" + encodeURIComponent(query.toLowerCase());
       try {
-        const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
-        if (!feed.ok) throw new Error("Flux d'actualités indisponible.");
-        const xml = await feed.text();
-        const articles = parseNewsRss(xml);
-        const body = JSON.stringify({ query, articles, fetchedAt: new Date().toISOString(), provider: "Google News RSS · sources éditoriales originales" });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 });
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const result = await getSportsNews(query);
+        const body = JSON.stringify({ query, articles: result.articles, fetchedAt: new Date().toISOString(), provider: result.provider, notice: result.notice ?? null });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: result.articles.length ? 300 : 60 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
-        return Response.json({ error: "Les actualités ne sont pas disponibles pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Sports news aggregation failed", error);
+        return Response.json({ query, articles: [], provider: "Mode de secours", notice: "Les sources d'actualités sont momentanément injoignables. Réessaie dans quelques instants." }, { headers: JSON_HEADERS });
       }
     }
 
@@ -1428,6 +1425,106 @@ function parseNewsRss(xml: string): NewsArticle[] {
     };
   }).filter((article) => article.title && article.link.startsWith("http"));
 }
+
+const SPORTS_NEWS_TERMS = /\\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\\b/i;
+const SPORTS_NEWS_STOP_WORDS = new Set(["actualite","actualites","information","informations","news","sport","sports","latest","dernieres","dernier","les","des","pour","avec","sur","dans","the","and","for","from","une","un","du","de","la","le","et","vs","contre"]);
+function isSportsNewsQuery(query: string): boolean {
+  return !query.trim() || SPORTS_NEWS_TERMS.test(query);
+}
+function isSportsNewsArticle(article: NewsArticle): boolean {
+  return SPORTS_NEWS_TERMS.test(article.title + " " + article.description + " " + article.source);
+}
+function filterAndDedupeSportsNews(articles: NewsArticle[], query: string): NewsArticle[] {
+  const terms = query.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").match(/[a-z0-9]{3,}/g) ?? [];
+  const usefulTerms = [...new Set(terms.filter((term) => !SPORTS_NEWS_STOP_WORDS.has(term)))];
+  const seen = new Set<string>();
+  return articles.filter((article) => {
+    if (!article.title || !/^https?:\\/\\//i.test(article.link) || !isSportsNewsArticle(article)) return false;
+    const text = (article.title + " " + article.description + " " + article.source).toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    if (usefulTerms.length && !usefulTerms.some((term) => text.includes(term))) return false;
+    const canonical = article.link.toLowerCase().replace(/[?#].*$/, "").replace(/\\/$/, "");
+    const title = article.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const key = canonical || title;
+    if (seen.has(key) || seen.has("title:" + title)) return false;
+    seen.add(key); seen.add("title:" + title);
+    return true;
+  }).sort((a, b) => {
+    const ta = Date.parse(a.publishedAt) || 0;
+    const tb = Date.parse(b.publishedAt) || 0;
+    return tb - ta;
+  }).slice(0, 24);
+}
+async function fetchNewsRss(url: string, provider: string): Promise<NewsArticle[]> {
+  const response = await fetch(url, {
+    headers: { Accept: "application/rss+xml, application/xml, text/xml, application/atom+xml" },
+    signal: AbortSignal.timeout(3500)
+  });
+  if (!response.ok) throw new Error(provider + " HTTP " + response.status);
+  return parseNewsRss(await response.text());
+}
+async function fetchEspnNews(query: string): Promise<NewsArticle[]> {
+  const normalized = query.toLowerCase();
+  const feeds = /nba|basket|basketball|lebron|curry/.test(normalized)
+    ? ["basketball/nba"]
+    : /tennis|djokovic|alcaraz/.test(normalized)
+      ? ["tennis/atp"]
+      : /f1|formula|formule|motorsport/.test(normalized)
+        ? ["racing/f1"]
+        : ["soccer/eng.1", "soccer/uefa.champions", "basketball/nba"];
+  for (const feedPath of feeds) {
+    try {
+      const response = await fetch("https://site.api.espn.com/apis/site/v2/sports/" + feedPath + "/news", {
+        headers: { Accept: "application/json" }, signal: AbortSignal.timeout(3500)
+      });
+      if (!response.ok) continue;
+      const payload = await response.json() as { articles?: Array<Record<string, unknown>> };
+      const articles = (payload.articles ?? []).map((item): NewsArticle => {
+        const links = item.links as Record<string, unknown> | undefined;
+        const web = links?.web as Record<string, unknown> | undefined;
+        const images = Array.isArray(item.images) ? item.images as Array<Record<string, unknown>> : [];
+        const image = images.find((candidate) => typeof candidate.url === "string")?.url;
+        return {
+          title: String(item.headline ?? item.title ?? ""),
+          link: String(web?.href ?? item.link ?? ""),
+          description: String(item.description ?? item.summary ?? ""),
+          source: "ESPN",
+          publishedAt: String(item.published ?? item.lastModified ?? ""),
+          ...(typeof image === "string" ? { image } : {})
+        };
+      });
+      if (articles.length) return articles;
+    } catch (error) { console.warn("ESPN news fallback failed", feedPath, error); }
+  }
+  return [];
+}
+async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; provider: string; notice?: string }> {
+  if (!isSportsNewsQuery(query)) return {
+    articles: [], provider: "Filtre sportif MYTECK SPORT",
+    notice: "Cette recherche ne semble pas concerner le sport. Essaie avec un sport, une équipe, un joueur ou une compétition."
+  };
+  const providers: Array<{ name: string; run: () => Promise<NewsArticle[]> }> = [
+    { name: "Google News RSS", run: () => fetchNewsRss("https://news.google.com/rss/search?q=" + encodeURIComponent(query + " sport") + "&hl=fr&gl=CM&ceid=CM:fr", "Google News") },
+    { name: "Bing News RSS", run: () => fetchNewsRss("https://www.bing.com/news/search?q=" + encodeURIComponent(query + " sport") + "&format=rss&setlang=fr&cc=CM", "Bing News") },
+    { name: "ESPN", run: () => fetchEspnNews(query) }
+  ];
+  const failures: string[] = [];
+  for (const provider of providers) {
+    try {
+      const raw = await provider.run();
+      const articles = filterAndDedupeSportsNews(raw, query);
+      if (articles.length) return { articles, provider: provider.name };
+      failures.push(provider.name + ": aucun résultat pertinent");
+    } catch (error) {
+      failures.push(provider.name + ": " + (error instanceof Error ? error.message : "indisponible"));
+      console.warn("Sports news provider fallback", provider.name, error);
+    }
+  }
+  return {
+    articles: [], provider: "Sources sportives vérifiées",
+    notice: "Aucun article sportif suffisamment pertinent n'a été trouvé pour cette recherche. Les sources ont été essayées automatiquement ; reformule avec le nom d'une équipe, d'un joueur ou d'une compétition."
+  };
+}
+
 async function syncNewsEvents(env: Env) {
   const lastSync = Number(await env.CACHE.get("sports-news:last-sync") || "0");
   if (Date.now() - lastSync < 60 * 60 * 1000) return;

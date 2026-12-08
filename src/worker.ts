@@ -3,6 +3,7 @@ import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { teamIdentity } from "./analysis";
+import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -375,7 +376,7 @@ export default {
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
         }, matchData.sport || "football");
-        const live = /live|in.?progress|in.?play|1h|2h|q[1-4]|period|en cours/i.test(matchData.status);
+        const live = isLiveMatch({status:matchData.status});\n        const finished = isFinishedMatch({status:matchData.status});
         const answer = live
           ? "### Analyse M SPORTS · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
@@ -635,76 +636,30 @@ export default {
     }
 
     if (url.pathname === "/api/picks" && request.method === "GET") {
-      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const league = (url.searchParams.get("league") || "epl").toLowerCase();
-      const leaguePaths: Record<string, string> = {
-        epl: "soccer/epl", championship: "soccer/championship", laliga: "soccer/laliga",
-        seriea: "soccer/seriea", bundesliga: "soccer/bundesliga", ligue1: "soccer/ligue1",
-        mls: "soccer/mls", brasileirao: "soccer/brasileirao", worldcup: "soccer/worldcup", aleague: "soccer/aleague",
-        nba: "nba", wnba: "wnba", ncaab: "ncaab", mlb: "mlb", nhl: "nhl", cricket: "cricket", tennis: "tennis/wta",
-        nfl: "nfl", ncaaf: "ncaaf", afl: "afl", nrl: "nrl", ufc: "ufc"
-      };
-      const allowedSports: Record<string, string[]> = {
-        football: ["epl", "championship", "laliga", "seriea", "bundesliga", "ligue1", "mls", "brasileirao", "worldcup", "aleague"],
-        basketball: ["nba", "wnba", "ncaab"], baseball: ["mlb"], hockey: ["nhl"], cricket: ["cricket"], tennis: ["tennis"],
-        "american-football": ["nfl", "ncaaf"], "australian-football": ["afl"], rugby: ["nrl"], combat: ["ufc"]
-      };
-      if (!allowedSports[sport]?.includes(league) || !leaguePaths[league]) {
-        return Response.json({ error: "Cette compétition n'est pas encore couverte par le flux de pronostics gratuit." }, { status: 400, headers: JSON_HEADERS });
-      }
-      const cacheKey = "betbetter:picks:v2:" + sport + ":" + league;
-      try {
-        const cached = await env.CACHE.get(cacheKey);
-        if (cached) return new Response(cached, { headers: JSON_HEADERS });
-        const upstreamUrl = "https://betbetter.world/" + leaguePaths[league] + "/picks?format=json&free=1";
-        const upstream = await fetch(upstreamUrl, { headers: { Accept: "application/json" } });
-        if (!upstream.ok) throw new Error("Bet Better HTTP " + upstream.status);
-        const raw = await upstream.json() as Record<string, unknown>;
-        if (raw.error) throw new Error(String(raw.error));
-        const now = Date.now();
-        const picks = Array.isArray(raw.picks) ? raw.picks.filter((pick): pick is Record<string, unknown> => {
-          if (!pick || typeof pick !== "object" || Array.isArray(pick) || (pick as Record<string, unknown>).locked === true) return false;
-          const kickoff = (pick as Record<string, unknown>).gameTimeUtc;
-          return typeof kickoff === "string" && Number.isFinite(Date.parse(kickoff)) && Date.parse(kickoff) > now;
-        }) : [];
-        const persistStatements = picks.map((pick) => {
-          const game = typeof pick.game === "string" ? pick.game.slice(0, 240) : "";
-          const market = typeof pick.market === "string" ? pick.market.slice(0, 120) : "Head to Head";
-          const selection = typeof pick.selection === "string" ? pick.selection.slice(0, 120) : "";
-          const kickoff = typeof pick.gameTimeUtc === "string" ? pick.gameTimeUtc : null;
-          const predictionKey = [sport, league, game, kickoff, market, selection].join("|").slice(0, 900);
-          return env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id, prediction_key, sport, league, game, game_time_utc, market, selection, model_probability_pct, fair_odds, confidence, verdict, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Bet Better')")
-            .bind(crypto.randomUUID(), predictionKey, sport, league, game, kickoff, market, selection,
-              typeof pick.modelProbabilityPct === "number" ? pick.modelProbabilityPct : null,
-              typeof pick.fairOdds === "number" ? pick.fairOdds : null,
-              typeof pick.confidence === "string" ? pick.confidence : "LEAN",
-              typeof pick.verdict === "string" ? pick.verdict.slice(0, 500) : "");
+      const sport=(url.searchParams.get("sport")||"football").toLowerCase(),league=(url.searchParams.get("league")||"epl").toLowerCase();
+      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],"american-football":["nfl","ncaaf"],"australian-football":["afl"],rugby:["nrl"],combat:["ufc"]};
+      if(!allowed[sport]?.includes(league)||!SPORTS[sport])return Response.json({error:"Cette discipline ou compétition n'est pas encore couverte par le moteur local."},{status:400,headers:JSON_HEADERS});
+      const cacheKey="m-sports:picks:v1:"+sport+":"+league;
+      try{
+        const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        const fixtures=await env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 250").bind(sport,new Date().toISOString()).all<{id:string;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
+        const ratings=await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+        const ratingFor=(name:string)=> (ratings.results??[]).find(row=>teamIdentity(row.team_name)===teamIdentity(name));
+        const leagueTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"cricket",tennis:"tennis",nfl:"nfl",ncaaf:"ncaa",afl:"afl",nrl:"nrl",ufc:"ufc"};
+        const term=leagueTerms[league];
+        const picks=(fixtures.results??[]).filter(f=>!term||String(f.competition||"").toLowerCase().includes(term)).flatMap(f=>{
+          const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
+          const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
+          if(!prediction)return[];
+          const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
+          if(probability<=0)return[];
+          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,leanOnly:false,provider:"M Sports local"}];
         });
-        for (let index = 0; index < persistStatements.length; index += 80) await env.DB.batch(persistStatements.slice(index, index + 80));
-        const body = JSON.stringify({
-          sport, league, provider: "Bet Better",
-          attribution: "Bet Better · CC BY 4.0",
-          updatedAt: raw.updatedUtc ?? null,
-          disclaimer: raw.disclaimer ?? "Estimations statistiques, non garanties. Les fairOdds sont des cotes théoriques du modèle et non des cotes de bookmaker.",
-          picks: picks.filter((pick) => pick.locked !== true).map((pick) => ({
-            game: typeof pick.game === "string" ? pick.game : "",
-            gameTimeUtc: typeof pick.gameTimeUtc === "string" ? pick.gameTimeUtc : null,
-            market: typeof pick.market === "string" ? pick.market : "Head to Head",
-            selection: typeof pick.selection === "string" ? pick.selection : "",
-            line: typeof pick.line === "number" ? pick.line : null,
-            modelProbabilityPct: typeof pick.modelProbabilityPct === "number" ? pick.modelProbabilityPct : null,
-            fairOdds: typeof pick.fairOdds === "number" ? pick.fairOdds : null,
-            confidence: typeof pick.confidence === "string" ? pick.confidence : "LEAN",
-            verdict: typeof pick.verdict === "string" ? pick.verdict : "",
-            leanOnly: pick.leanOnly === true
-          }))
-        });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
-        return new Response(body, { headers: JSON_HEADERS });
-      } catch (error) {
-        console.error("Bet Better picks unavailable", error);
-        return Response.json({ error: "Le flux de pronostics est momentanément indisponible. Réessaie plus tard." }, { status: 502, headers: JSON_HEADERS });
-      }
+        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,league,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,league,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local"));
+        for(let offset=0;offset<inserts.length;offset+=80)await env.DB.batch(inserts.slice(offset,offset+80));
+        const body=JSON.stringify({sport,league,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks});
+        await env.CACHE.put(cacheKey,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+      }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }
 
     if (url.pathname === "/api/tv/videos" && request.method === "GET") {
@@ -1066,7 +1021,7 @@ export default {
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
         if (view === "picks") {
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
           return Response.json({ predictions: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
         }

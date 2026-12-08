@@ -620,7 +620,7 @@ export default function App() {
           sport: match.sport || "football",
           source: match.source || "Source sportive connectée"
         }));
-        setUpcomingMatches(results.sort((a, b) => Date.parse(upcomingKickoff(a.match)) - Date.parse(upcomingKickoff(b.match))));
+        setUpcomingMatches(results.sort((a, b) => Date.parse(upcomingKickoff(b.match)) - Date.parse(upcomingKickoff(a.match))));
         if (!results.length) {
           setUpcomingError(payload.apiSportsConfigured
             ? "Aucune rencontre future vérifiée n'a été retournée par les fournisseurs pour ces sept jours."

@@ -214,6 +214,9 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(result.balancedAccuracyPct).not.toBeNull();
     expect(result.validationBySport.football.sampleCount).toBe(8);
     expect(result.validationBySport.football.baselineAccuracyPct).toBeGreaterThanOrEqual(0);
+    expect(result.validationBySport.football.classRecallPct.homeWin).not.toBeNull();
+    expect(result.validationBySport.football.classRecallPct.draw).not.toBeNull();
+    expect(result.validationBySport.football.classRecallPct.awayWin).not.toBeNull();
   });
 
   it("removes duplicate cross-provider fixtures and invalid dates before training", () => {

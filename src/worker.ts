@@ -11,6 +11,9 @@ interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   API_SPORTS_KEY?: string;
+  GEMINI_API_KEY?: string;
+  GROQ_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
 }
 
 const SPORTS: Record<string, string> = {
@@ -45,21 +48,61 @@ const M_SPORT_AI_MODELS = [
   "@cf/meta/llama-3.1-8b-instruct-fp8"
 ] as const;
 
-async function runMSportAI(env: Env, messages: Array<{ role: string; content: string }>, maxTokens: number, temperature: number) {
+type AIMessage = { role: string; content: string };
+async function runOpenAICompatibleAI(provider: "Groq" | "OpenRouter", key: string, model: string, messages: AIMessage[], maxTokens: number, temperature: number) {
+  const endpoint = provider === "Groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json",
+      ...(provider === "OpenRouter" ? { "HTTP-Referer": "https://myteck-sport.cherel-ongouda.workers.dev", "X-Title": "MYTECK SPORT" } : {}) },
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: false })
+  });
+  if (!response.ok) throw new Error(provider + " HTTP " + response.status);
+  const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const answer = payload.choices?.[0]?.message?.content?.trim();
+  if (!answer) throw new Error(provider + " a retourné une réponse vide");
+  return { answer, model: provider + " · " + model };
+}
+async function runGeminiAI(key: string, messages: AIMessage[], maxTokens: number, temperature: number) {
+  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
+  const contents = messages.filter((message) => message.role !== "system").map((message) => ({
+    role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }]
+  }));
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, temperature } })
+  });
+  if (!response.ok) throw new Error("Gemini HTTP " + response.status);
+  const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  const answer = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
+  if (!answer) throw new Error("Gemini a retourné une réponse vide");
+  return { answer, model: "Gemini · 2.5 Flash" };
+}
+async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, temperature: number) {
+  const attempts: Array<{ name: string; run: () => Promise<{ answer: string; model: string }> }> = [];
+  if (env.GROQ_API_KEY) attempts.push({ name: "groq", run: () => runOpenAICompatibleAI("Groq", env.GROQ_API_KEY!, "openai/gpt-oss-120b", messages, maxTokens, temperature) });
+  if (env.GEMINI_API_KEY) attempts.push({ name: "gemini", run: () => runGeminiAI(env.GEMINI_API_KEY!, messages, maxTokens, temperature) });
+  if (env.OPENROUTER_API_KEY) attempts.push({ name: "openrouter", run: () => runOpenAICompatibleAI("OpenRouter", env.OPENROUTER_API_KEY!, "openrouter/free", messages, maxTokens, temperature) });
+  if (env.AI) for (const model of M_SPORT_AI_MODELS) attempts.push({ name: "workers-ai:" + model, run: async () => {
+    const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature });
+    const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+    const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
+    if (!answer.trim()) throw new Error("Réponse IA vide pour " + model);
+    return { answer: answer.trim(), model: "Workers AI · " + model };
+  }});
   let lastError: unknown;
-  for (const model of M_SPORT_AI_MODELS) {
-    try {
-      const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature });
-      const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-      const answer = response.choices?.[0]?.message?.content ?? response.response ?? "";
-      if (answer.trim()) return { answer: answer.trim(), model };
-      lastError = new Error("Réponse IA vide pour " + model);
-    } catch (error) {
+  for (const attempt of attempts) {
+    if (await env.CACHE.get("ai:cooldown:" + attempt.name)) continue;
+    try { return await attempt.run(); }
+    catch (error) {
       lastError = error;
-      console.warn("M SPORT provider fallback", model, error);
+      console.warn("M SPORT provider fallback", attempt.name, error);
+      if (/429|402|rate.?limit|quota|capacity|overloaded/i.test(String(error))) {
+        await env.CACHE.put("ai:cooldown:" + attempt.name, "1", { expirationTtl: 3600 }).catch(() => undefined);
+      }
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("Aucun modèle Workers AI disponible");
+  throw lastError instanceof Error ? lastError : new Error("Aucun fournisseur IA configuré ou disponible");
 }
 
 
@@ -317,7 +360,7 @@ export default {
           { role: "system", content: "Tu es M SPORT, analyste sportif multisport. Un autre modèle peut reprendre cette tâche : applique les mêmes consignes sans annoncer de changement. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites." },
           { role: "user", content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData) }
         ], 700, 0.2);
-        return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
+        return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Tous les fournisseurs IA configurés sont momentanément indisponibles. La demande pourra être relancée automatiquement." }, { status: 503, headers: JSON_HEADERS });
       }

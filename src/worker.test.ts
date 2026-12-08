@@ -192,6 +192,26 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
 import { trainEloModel, type LearningFixture } from "./mSportsLearning";
 
 describe("M Sports lightweight chronological Elo learning", () => {
+  it("uses one shared probability formula and allows balanced football draws to be the favorite", () => {
+    const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
+    expect(probabilities).toHaveLength(3);
+    expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+    expect(eloOutcomeProbabilities(1500, 1500, "rugby")).toHaveLength(3);
+  });
+
+  it("keeps valid rugby draws in the learning history", () => {
+    const fixtures = Array.from({ length: 20 }, (_, index) => ({
+      id: "rugby-" + index, sport: "rugby", home: index % 2 ? "Lions" : "Tigers",
+      away: index % 2 ? "Tigers" : "Lions", homeScore: index % 2 ? 18 : 15,
+      awayScore: index % 2 ? 18 : 12, startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+    }));
+    const result = trainEloModel(fixtures);
+    expect(result.sampleCount).toBe(20);
+    expect(result.validationBySport.rugby).toBeDefined();
+  });
+
   it("trains team ratings and evaluates only the later chronological holdout", () => {
     const fixtures: LearningFixture[] = Array.from({ length: 40 }, (_, index) => ({
       id: String(index),

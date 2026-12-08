@@ -40,6 +40,8 @@ jobs:
         run: npm run check
       - name: Tests
         run: npm test
+      - name: Validate service worker syntax
+        run: node --check public/sw.js
       - name: Production build
         run: npm run build
 

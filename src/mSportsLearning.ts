@@ -35,6 +35,7 @@ export function parseOpenFootballSeason(season: string, league: string, payload:
     const match = raw as Record<string, unknown>;
     const teamsScore = match.score && typeof match.score === "object" ? (match.score as Record<string, unknown>).ft : null;
     if (!Array.isArray(teamsScore) || teamsScore.length < 2) continue;
+    if (teamsScore[0] === null || teamsScore[0] === undefined || teamsScore[1] === null || teamsScore[1] === undefined || teamsScore[0] === "" || teamsScore[1] === "") continue;
     const homeScore = Number(teamsScore[0]);
     const awayScore = Number(teamsScore[1]);
     const date = typeof match.date === "string" ? match.date.slice(0, 10) : "";

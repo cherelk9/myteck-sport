@@ -622,7 +622,7 @@ export default function App() {
         const from = dateKey(0);
         const to = dateKey(6);
         const response = await fetch("/api/upcoming?from=" + from + "&to=" + to + "&sport=all", { cache: "no-store" });
-        const payload = await response.json() as { matches?: Array<Match & { sport?: string; source?: string }>; apiSportsConfigured?: boolean; error?: string };
+        const payload = await response.json() as { matches?: Array<Match & { sport?: string }>; error?: string };
         if (!response.ok) throw new Error(payload.error || "Agenda sportive indisponible.");
         if (cancelled) return;
         const results = (payload.matches || []).filter((match) => isUpcomingFixture(match)).map((match) => ({
@@ -631,9 +631,7 @@ export default function App() {
         }));
         setUpcomingMatches(results.sort((a, b) => Date.parse(upcomingKickoff(b.match)) - Date.parse(upcomingKickoff(a.match))));
         if (!results.length) {
-          setUpcomingError(payload.apiSportsConfigured
-            ? "Aucune rencontre confirmée n’est disponible pour cette période."
-            : "Aucune rencontre confirmée n’est disponible pour cette période. Réessaie ultérieurement ou consulte une autre discipline.");
+          setUpcomingError("Aucune rencontre confirmée n’est disponible pour cette période. Réessaie ultérieurement ou consulte une autre discipline.");
         }
       } catch (error) {
         if (!cancelled) {

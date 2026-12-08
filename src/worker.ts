@@ -1937,7 +1937,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
   let imported = 0;
   for (const season of seasons) {
     const isCurrent = season === "2026-27";
-    const seasonKey = "m-sports:openfootball:imported:" + season;
+    const seasonKey = "m-sports:openfootball:imported-v2:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
     let successfulFiles = 0;
     for (const league of leagues) {
@@ -1956,19 +1956,21 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
           await env.CACHE.put(dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
         }
         const matches = parseOpenFootballSeason(season, league, payload);
-        successfulFiles += 1;
-        for (let offset = 0; offset < matches.length; offset += 80) {
-          const chunk = matches.slice(offset, offset + 80);
+        const statements: Array<ReturnType<typeof env.DB.prepare>> = [];
+        for (let offset = 0; offset < matches.length; offset += 10) {
+          const chunk = matches.slice(offset, offset + 10);
           if (!chunk.length) continue;
           const values: unknown[] = [];
           const placeholders = chunk.map(() => "(?,?,?,?,?,?,?,?,?)").join(",");
           for (const match of chunk) values.push(match.id, match.sport, match.competition, match.home, match.away, match.startsAt, match.homeScore, match.awayScore, match.source);
           const sql = "INSERT INTO m_sports_training_fixtures (fixture_key, sport, competition, home_team, away_team, starts_at, home_score, away_score, source) VALUES " + placeholders +
             " ON CONFLICT(fixture_key) DO UPDATE SET competition=excluded.competition, home_team=excluded.home_team, away_team=excluded.away_team, starts_at=excluded.starts_at, home_score=excluded.home_score, away_score=excluded.away_score, updated_at=CURRENT_TIMESTAMP";
-          await env.DB.prepare(sql).bind(...values).run();
-          imported += chunk.length;
+          statements.push(env.DB.prepare(sql).bind(...values));
         }
-      } catch (error) { console.warn("OpenFootball import failed", season, league, error); }
+        if (statements.length) await env.DB.batch(statements);
+        successfulFiles += 1;
+        imported += matches.length;
+      } catch (error) { console.warn("OpenFootball import failed", season, league, String(error)); }
     }
     if (successfulFiles > 0) await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
   }
@@ -2166,7 +2168,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
       }
-      const openFootballBootstrapKey = "m-sports:training:openfootball-v1";
+      const openFootballBootstrapKey = "m-sports:training:openfootball-v2";
       if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });

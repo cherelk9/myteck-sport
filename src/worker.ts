@@ -790,6 +790,50 @@ export default {
         await persistProviderFixtures(env, sport, "TheSportsDB", dayEvents).catch((error) => console.error("Schedule fixture persistence failed", error));
       }
 
+      let fallbackRange = false;
+      if (!liveMatches.length && !dayEvents.length && parsedDate.getTime() >= Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) {
+        const rangeEnd = new Date(parsedDate.getTime() + 6 * 86400000).toISOString().slice(0, 10);
+        if (ESPN_FEEDS[sport]) {
+          try {
+            const ranged = await fetchEspnMatches(sport, date + "-" + rangeEnd);
+            if (ranged.length) {
+              liveMatches = ranged;
+              liveSource = "ESPN · prochaines rencontres vérifiées (7 jours)";
+              fallbackRange = true;
+            }
+          } catch {
+            // Continue to the daily schedule provider below.
+          }
+        }
+        if (!liveMatches.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
+          const dates = Array.from({ length: 7 }, (_, index) => new Date(parsedDate.getTime() + index * 86400000).toISOString().slice(0, 10));
+          const rangedDays = await Promise.all(dates.map(async (day) => {
+            const key = "thesportsdb:day:" + sport + ":" + day;
+            try {
+              const cached = await env.CACHE.get(key);
+              if (cached) {
+                const parsed = JSON.parse(cached) as { events?: unknown[] };
+                return Array.isArray(parsed.events) ? parsed.events : [];
+              }
+              const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + day + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+              if (!response.ok) return [];
+              const payload = await response.json() as { events?: unknown[] | null };
+              const events = Array.isArray(payload.events) ? payload.events : [];
+              await env.CACHE.put(key, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
+              return events;
+            } catch {
+              return [];
+            }
+          }));
+          const upcoming = rangedDays.flat();
+          if (upcoming.length) {
+            dayEvents = upcoming;
+            scheduleSource = "TheSportsDB · prochaines rencontres vérifiées (7 jours)";
+            fallbackRange = true;
+          }
+        }
+      }
+
       if (!liveMatches.length && !dayEvents.length) {
         const tomorrow = new Date(parsedDate.getTime() + 86400000).toISOString().slice(0, 10);
         const stored = await env.DB.prepare(
@@ -818,6 +862,7 @@ export default {
         events: dayEvents,
         provider,
         sources: { live: liveSource, schedule: scheduleSource },
+        fallbackRange,
         notice: !liveMatches.length && !dayEvents.length
           ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
           : undefined,

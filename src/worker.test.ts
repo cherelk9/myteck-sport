@@ -183,7 +183,7 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(result.trainCount).toBe(32);
     expect(result.validationCount).toBe(8);
     expect(result.ratings.length).toBe(2);
-    expect(result.ratings.find(team => team.team === "strong fc")?.rating).toBeGreaterThan(1500);
+    expect(result.ratings.find(team => team.team === "Strong FC")?.rating).toBeGreaterThan(1500);
     expect(result.accuracyPct).not.toBeNull();
     expect(result.brierScore).not.toBeNull();
   });

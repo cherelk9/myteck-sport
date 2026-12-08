@@ -358,9 +358,49 @@ export default {
       const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
       try {
         const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
+        const requestedProvider = (url.searchParams.get("provider") || "").trim().toUpperCase();
         const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
+
+        if (detail.endpoint === "match" && requestedProvider === "API-SPORTS" && sport === "football") {
+          if (!env.API_SPORTS_KEY || !/^\\d{1,12}$/.test(identifier)) {
+            return Response.json({ provider: "API-SPORTS", statistics: [], events: [], notice: "La clé API-SPORTS ou l'identifiant de rencontre est indisponible." }, { headers: JSON_HEADERS });
+          }
+          const endpoint = "https://v3.football.api-sports.io/fixtures?id=" + encodeURIComponent(identifier);
+          const upstream = await fetch(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+          if (!upstream.ok) throw new Error("API-SPORTS live fixture HTTP " + upstream.status);
+          const payload = await upstream.json() as { response?: Array<Record<string, unknown>> };
+          const fixture = payload.response?.[0] ?? {};
+          const teams = fixture.teams && typeof fixture.teams === "object" ? fixture.teams as Record<string, unknown> : {};
+          const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : {};
+          const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : {};
+          const statisticsRaw = Array.isArray(fixture.statistics) ? fixture.statistics as Array<Record<string, unknown>> : [];
+          const statMap = new Map<string, { home: string | null; away: string | null }>();
+          for (const teamStats of statisticsRaw) {
+            const team = teamStats.team && typeof teamStats.team === "object" ? teamStats.team as Record<string, unknown> : {};
+            const isHome = String(team.id ?? team.name ?? "") === String(home.id ?? home.name ?? "");
+            const values = Array.isArray(teamStats.statistics) ? teamStats.statistics as Array<Record<string, unknown>> : [];
+            for (const stat of values) {
+              const name = String(stat.type ?? stat.name ?? "").trim();
+              if (!name) continue;
+              const row = statMap.get(name) ?? { home: null, away: null };
+              if (isHome) row.home = stat.value == null ? null : String(stat.value);
+              else row.away = stat.value == null ? null : String(stat.value);
+              statMap.set(name, row);
+            }
+          }
+          const statistics = [...statMap.entries()].map(([name, values]) => ({ name, home: values.home, away: values.away }));
+          const events = Array.isArray(fixture.events) ? fixture.events : [];
+          const body = JSON.stringify({
+            provider: "API-SPORTS", eventId: identifier, statistics, events,
+            header: { home: home.name ?? null, away: away.name ?? null, status: fixture.fixture && typeof fixture.fixture === "object" ? (fixture.fixture as Record<string, unknown>).status ?? null : null },
+            notice: statistics.length ? null : "Le fournisseur n'a pas encore publié de statistiques chiffrées pour cette rencontre ou cette compétition.",
+            updatedAt: new Date().toISOString()
+          });
+          await env.CACHE.put(cacheKey, body, { expirationTtl: 60 }).catch(() => undefined);
+          return new Response(body, { headers: JSON_HEADERS });
+        }
 
         // ESPN scoreboard fixtures carry ESPN event IDs, not SportScore IDs.
         // When the originating league is supplied, resolve those IDs through
@@ -610,24 +650,40 @@ export default {
 
     if (url.pathname === "/api/stats/history" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const days = Math.min(90, Math.max(7, Number(url.searchParams.get("days") || 7)));
+      const days = Math.min(90, Math.max(7, Number(url.searchParams.get("days") || 90)));
       if (!SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
       const end = new Date();
       const start = new Date(end.getTime() - (days - 1) * 86400000);
       const from = start.toISOString().slice(0, 10);
       const to = end.toISOString().slice(0, 10);
-      const cacheKey = "stats-history:v2:" + sport + ":" + from + ":" + to;
+      const cacheKey = "stats-history:v3:" + sport + ":" + from + ":" + to;
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
-        let matches: FeedMatch[] = [];
-        let provider = "Sources gratuites";
-        if (ESPN_FEEDS[sport]) {
-          matches = await fetchEspnMatches(sport, from + "-" + to);
-          if (matches.length) provider = "ESPN · flux public";
-        }
+        let providerMatches: FeedMatch[] = [];
+        let provider = "Historique local Cloudflare D1";
         let coverageFrom = from;
-        if (!matches.length) {
+        const stored = await env.DB.prepare(
+          "SELECT f.id, f.provider_fixture_id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, h.name AS home_team, h.provider_team_id AS home_team_id, h.logo_url AS home_team_logo, a.name AS away_team, a.provider_team_id AS away_team_id, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? AND lower(f.status) IN ('finished','complete','final') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL ORDER BY f.starts_at DESC LIMIT 1500"
+        ).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+        const localMatches = (stored.results ?? []).map((row) => ({
+          ...row, id: row.provider_fixture_id ?? row.id, start_time: row.starts_at,
+          home_score: row.home_score, away_score: row.away_score,
+          status: row.status, provider: row.provider
+        }));
+        if (sport === "football" && env.API_SPORTS_KEY) {
+          try {
+            providerMatches = await fetchApiSportsFootball(env, from, to);
+            if (providerMatches.length) provider = "API-SPORTS · API-Football (historique)";
+          } catch (error) { console.warn("API-SPORTS historical football fallback", error); }
+        }
+        if (!providerMatches.length && ESPN_FEEDS[sport]) {
+          try {
+            providerMatches = await fetchEspnMatches(sport, from + "-" + to);
+            if (providerMatches.length) provider = "ESPN · historique public";
+          } catch (error) { console.warn("ESPN historical fallback", sport, error); }
+        }
+        if (!providerMatches.length && !localMatches.length) {
           const fallbackDays = Math.min(days, 14);
           const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
           coverageFrom = fallbackStart.toISOString().slice(0, 10);
@@ -640,18 +696,22 @@ export default {
               return Array.isArray(payload.events) ? payload.events : [];
             } catch { return []; }
           }));
-          matches = daily.flat();
-          if (matches.length) provider = "TheSportsDB · historique quotidien (couverture limitée)";
+          providerMatches = daily.flat();
+          if (providerMatches.length) provider = "TheSportsDB · historique récent (couverture gratuite limitée)";
         }
+        if (providerMatches.length && env.API_SPORTS_KEY && sport === "football") {
+          await persistProviderFixtures(env, sport, "API-SPORTS", providerMatches).catch((error) => console.warn("Historical fixture persistence failed", error));
+        }
+        const all = [...providerMatches, ...localMatches];
         const seen = new Set<string>();
-        const results = matches.filter((match) => {
+        const results = all.filter((match) => {
           const date = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10);
           const status = feedStatus(match);
           const teams = feedTeams(match);
-          const id = feedText(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id, teams.home + "|" + teams.away + "|" + date);
-          if (!date || date < from || date > to || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer" || seen.has(id)) return false;
+          const identity = [sport, teams.home, teams.away, date].join("|").toLowerCase();
+          if (!date || date < coverageFrom || date > to || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer" || seen.has(identity)) return false;
           if (!/finished|full time|ended|final|ft|terminé|match terminé|complete/i.test(status)) return false;
-          seen.add(id);
+          seen.add(identity);
           return true;
         }).map((match) => ({
           id: feedText(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id, ""),
@@ -663,15 +723,13 @@ export default {
           status: feedStatus(match)
         })).filter((match) => Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore))
           .sort((a, b) => b.date.localeCompare(a.date));
+        if (localMatches.length && providerMatches.length) provider += " + historique D1";
+        else if (localMatches.length && !providerMatches.length) provider = "Cloudflare D1 · résultats conservés";
         const body = JSON.stringify({
-          sport,
-          from: coverageFrom,
-          to,
-          requestedDays: days,
+          sport, from: coverageFrom, to, requestedDays: days,
           coverageDays: Math.max(1, Math.floor((new Date(to + "T00:00:00Z").getTime() - new Date(coverageFrom + "T00:00:00Z").getTime()) / 86400000) + 1),
-          provider,
-          matches: results,
-          fetchedAt: new Date().toISOString()
+          provider, matches: results, fetchedAt: new Date().toISOString(),
+          coverage: { requestedDays: days, returnedMatches: results.length, historicalApiConfigured: Boolean(env.API_SPORTS_KEY && sport === "football"), localArchiveUsed: localMatches.length > 0 }
         });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });

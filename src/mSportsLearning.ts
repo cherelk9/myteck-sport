@@ -220,11 +220,11 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   }
   const pct = (count: number) => ordered.length ? Math.round(count / ordered.length * 1000) / 10 : 0;
   const validationBySport: EloTrainingResult["validationBySport"] = {};
-  const balancedScores: number[] = [];
+  const balancedScores: Array<{ score: number; count: number }> = [];
   for (const [sport, metrics] of sportValidation) {
     const recalls = metrics.classCounts.map((count, index) => count ? metrics.classCorrect[index] / count : null).filter((value): value is number => value !== null);
     const balanced = recalls.length ? recalls.reduce((sum, value) => sum + value, 0) / recalls.length * 100 : 0;
-    balancedScores.push(balanced);
+    balancedScores.push({ score: balanced, count: metrics.count });
     const classNames = sport === "football" || sport === "rugby" ? ["homeWin", "draw", "awayWin"] : ["homeWin", "awayWin"];
     const classRecallPct = Object.fromEntries(metrics.classCounts.map((count, index) => [
       classNames[index],
@@ -239,8 +239,9 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000
     };
   }
-  balancedAccuracyPct = balancedScores.length
-    ? Math.round(balancedScores.reduce((sum, value) => sum + value, 0) / balancedScores.length * 100) / 100
+  const balancedSampleCount = balancedScores.reduce((sum, item) => sum + item.count, 0);
+  balancedAccuracyPct = balancedSampleCount
+    ? Math.round(balancedScores.reduce((sum, item) => sum + item.score * item.count, 0) / balancedSampleCount * 100) / 100
     : null;
   return {
     ratings: ratingRows.sort((a, b) => a.sport.localeCompare(b.sport) || a.team.localeCompare(b.team)),

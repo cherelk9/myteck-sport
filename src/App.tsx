@@ -131,6 +131,68 @@ function rowField(row: Match, keys: string[], fallback = "—"): string {
   return fallback;
 }
 
+function extractMatchStatistics(value: unknown): Array<{ label: string; home: string; away: string }> {
+  const rows: Array<{ label: string; home: string; away: string }> = [];
+  const seen = new Set<string>();
+  const isRecord = (item: unknown): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item);
+  const add = (label: unknown, home: unknown, away: unknown) => {
+    if (label == null || (home == null && away == null)) return;
+    const name = text(label, "");
+    const left = text(home, "");
+    const right = text(away, "");
+    const key = (name + "|" + left + "|" + right).toLowerCase();
+    if (!name || (!left && !right) || seen.has(key)) return;
+    seen.add(key);
+    rows.push({ label: name, home: left || "—", away: right || "—" });
+  };
+  const visit = (node: unknown, depth = 0, parentKey = "") => {
+    if (depth > 6 || node == null) return;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (!isRecord(item)) continue;
+        const label = item.name ?? item.label ?? item.title ?? item.key ?? item.type;
+        const home = item.home ?? item.home_value ?? item.homeValue ?? item.team1 ?? item.value_home;
+        const away = item.away ?? item.away_value ?? item.awayValue ?? item.team2 ?? item.value_away;
+        if (label != null && (home != null || away != null)) add(label, home, away);
+        else visit(item, depth + 1, parentKey);
+      }
+      return;
+    }
+    if (!isRecord(node)) return;
+    const home = node.home ?? node.home_value ?? node.homeValue ?? node.team1 ?? node.value_home;
+    const away = node.away ?? node.away_value ?? node.awayValue ?? node.team2 ?? node.value_away;
+    if (/(stat|metric)/i.test(parentKey) && (home != null || away != null)) {
+      add(node.name ?? node.label ?? node.title ?? node.key ?? parentKey, home, away);
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (/(statistics|stats|teamstats|matchstats|periods|groups|items)/i.test(key)) visit(child, depth + 1, key);
+      else if (isRecord(child) || Array.isArray(child)) visit(child, depth + 1, key);
+    }
+  };
+  visit(value);
+  return rows.slice(0, 32);
+}
+
+function extractMatchEvents(value: unknown): Match[] {
+  const found: Match[] = [];
+  const visit = (node: unknown, depth = 0, parentKey = "") => {
+    if (depth > 6 || node == null) return;
+    if (Array.isArray(node)) {
+      if (/(events|timeline|incidents|plays|commentary)/i.test(parentKey)) {
+        for (const item of node) if (item && typeof item === "object" && !Array.isArray(item)) found.push(item as Match);
+      } else for (const item of node) visit(item, depth + 1, parentKey);
+      return;
+    }
+    if (typeof node !== "object") return;
+    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+      if (/(events|timeline|incidents|plays|commentary)/i.test(key)) visit(child, depth + 1, key);
+      else if (child && typeof child === "object") visit(child, depth + 1, key);
+    }
+  };
+  visit(value);
+  return found.slice(0, 24);
+}
+
 function pickOutcomeLabel(pick: { game: string; market: string; selection: string }, sport: string): string {
   if (sport !== "football" || !/head to head|moneyline|match winner/i.test(pick.market)) return pick.selection;
   const [away, home] = pick.game.split(" @ ");
@@ -205,6 +267,7 @@ export default function App() {
   const [tvSelectedMatch, setTvSelectedMatch] = useState<Match | null>(null);
   const [tvDetails, setTvDetails] = useState<unknown>(null);
   const [tvDetailsLoading, setTvDetailsLoading] = useState(false);
+  const [tvDetailsUpdatedAt, setTvDetailsUpdatedAt] = useState<string | null>(null);
   const [tvVideos, setTvVideos] = useState<Array<{ id: string; title: string; published: string; embedUrl: string }>>([]);
   const [tvVideosLoading, setTvVideosLoading] = useState(false);
   const [tvExpandedVideo, setTvExpandedVideo] = useState<string | null>(null);
@@ -522,18 +585,32 @@ export default function App() {
   }, [activePage, online]);
 
   useEffect(() => {
-    if (!tvSelectedMatch || !online) { setTvDetails(null); return; }
+    if (!tvSelectedMatch || !online) { setTvDetails(null); setTvDetailsUpdatedAt(null); return; }
     const id = text(tvSelectedMatch.id ?? tvSelectedMatch.eventId ?? tvSelectedMatch.idEvent ?? tvSelectedMatch.fixture_id, "");
     const sport = selectedSport;
-    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); return; }
+    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); setTvDetailsUpdatedAt(null); return; }
     let cancelled = false;
-    setTvDetailsLoading(true);
-    fetch("/api/match?sport=" + encodeURIComponent(sport) + "&id=" + encodeURIComponent(id), { cache: "no-store" })
-      .then(async response => { const payload = await response.json() as Record<string, unknown>; if (!response.ok) throw new Error("Détails du match indisponibles"); return payload; })
-      .then(payload => { if (!cancelled) setTvDetails(payload); })
-      .catch(() => { if (!cancelled) setTvDetails(null); })
-      .finally(() => { if (!cancelled) setTvDetailsLoading(false); });
-    return () => { cancelled = true; };
+    let firstLoad = true;
+    const refreshDetails = async () => {
+      if (firstLoad && !cancelled) setTvDetailsLoading(true);
+      try {
+        const response = await fetch("/api/match?sport=" + encodeURIComponent(sport) + "&id=" + encodeURIComponent(id), { cache: "no-store" });
+        const payload = await response.json() as Record<string, unknown>;
+        if (!response.ok) throw new Error(text(payload.error, "Détails du match indisponibles"));
+        if (!cancelled) {
+          setTvDetails(payload);
+          setTvDetailsUpdatedAt(new Date().toISOString());
+        }
+      } catch {
+        if (!cancelled && firstLoad) setTvDetails(null);
+      } finally {
+        firstLoad = false;
+        if (!cancelled) setTvDetailsLoading(false);
+      }
+    };
+    void refreshDetails();
+    const timer = window.setInterval(() => { void refreshDetails(); }, 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, [tvSelectedMatch, online, selectedSport]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
@@ -1018,7 +1095,16 @@ export default function App() {
           <div className="tv-toolbar"><div><div className="eyebrow">SUIVI EN DIRECT</div><h2>Rencontres en cours</h2></div><span>{shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).length} rencontre(s)</span></div>
           {shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).map(({match,key,sportLabel})=><article className="tv-live-match" key={key}><div><small>{text(match.competition ?? match.league,sportLabel)} · {matchStatus(match)}</small><b>{matchTeams(match).home} <span>{matchScore(match)}</span> {matchTeams(match).away}</b></div><button onClick={()=>{setTvSelectedMatch(match);setSelectedSport(sportKeys[sportLabel as Exclude<Sport,"Tous">]||"football");}}>Voir les statistiques ↓</button></article>)}
           {!shown.some(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))) && <div className="empty-state">Aucune rencontre en direct n'est signalée par les flux sportifs pour le moment.</div>}
-          {tvSelectedMatch && <div className="tv-tactical-screen"><div className="tv-tactical-head"><div><div className="eyebrow">STATISTIQUES & COMMENTAIRES DISPONIBLES</div><h3>{matchTeams(tvSelectedMatch).home} – {matchTeams(tvSelectedMatch).away}</h3></div><button onClick={()=>setTvSelectedMatch(null)}>Fermer ×</button></div><div className="tv-scoreboard"><b>{matchTeams(tvSelectedMatch).home}</b><strong>{matchScore(tvSelectedMatch)}</strong><b>{matchTeams(tvSelectedMatch).away}</b><small>{matchStatus(tvSelectedMatch)} · {matchTime(tvSelectedMatch)}</small></div><div className="tv-event-feed"><b>Actions & statistiques transmises</b>{tvDetailsLoading&&<p>Actualisation des informations…</p>}{findRows(tvDetails).length>0?findRows(tvDetails).slice(0,16).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed"],"•")}′ · {rowField(event,["type","event","detail","description","name"],"Événement communiqué par la source")}</p>):!tvDetailsLoading&&<p>Aucune chronologie détaillée n'est fournie pour ce match. Le score et le statut sont affichés sans inventer d'événements.</p>}</div></div>}
+          {tvSelectedMatch && <div className="tv-tactical-screen">
+            <div className="tv-tactical-head"><div><div className="eyebrow">STATISTIQUES EN DIRECT · ACTUALISATION AUTOMATIQUE</div><h3>{matchTeams(tvSelectedMatch).home} – {matchTeams(tvSelectedMatch).away}</h3></div><button onClick={()=>setTvSelectedMatch(null)}>Fermer ×</button></div>
+            <div className="tv-scoreboard"><b>{matchTeams(tvSelectedMatch).home}</b><strong>{matchScore(tvSelectedMatch)}</strong><b>{matchTeams(tvSelectedMatch).away}</b><small>{matchStatus(tvSelectedMatch)} · {matchTime(tvSelectedMatch)}</small></div>
+            <div className="tv-live-stats"><div className="tv-stats-heading"><b>Comparatif des équipes</b><small>{tvDetailsLoading?"Chargement…":tvDetailsUpdatedAt?"Mis à jour à "+new Date(tvDetailsUpdatedAt).toLocaleTimeString("fr-FR"):"En attente des données"}</small></div>
+              {extractMatchStatistics(tvDetails).length>0 ? extractMatchStatistics(tvDetails).map((stat,index)=><div className="tv-stat-row" key={stat.label+"-"+index}><span>{stat.home}</span><div><b>{stat.label}</b><div className="tv-stat-track"><i style={{width:"50%"}}/><i style={{width:"50%"}}/></div></div><span>{stat.away}</span></div>)
+              : <p className="tv-no-stats">{tvDetailsLoading?"Récupération des statistiques officielles…":"La source n'a transmis aucune statistique chiffrée pour cette rencontre à cet instant. Le score n'est pas remplacé par des estimations."}</p>}
+            </div>
+            <div className="tv-event-feed"><b>Actions et chronologie du match</b>{extractMatchEvents(tvDetails).length>0?extractMatchEvents(tvDetails).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed","clock"],"•")} · {rowField(event,["type","event","detail","description","name","text"],"Événement communiqué par la source")}</p>):<p>Aucune action détaillée n'a été transmise pour le moment.</p>}</div>
+            <div className="tv-stats-attribution">Données live fournies par <a href="https://sportscore.com/" target="_blank" rel="dofollow noreferrer">SportScore</a>. Actualisation automatique toutes les 60 secondes ; disponibilité selon le flux de la rencontre.</div>
+          </div>}
           <div className="tv-player-note"><b>Lecteur de direct</b><p>Aucun flux vidéo en direct intégrable et autorisé n'a encore été identifié pour cette rencontre. Les scores et statistiques restent accessibles ici ; les vidéos officielles disponibles sont proposées dans l'onglet « Vidéos officielles ».</p></div>
         </div>}
         {tvMode==="replay" && <div className="tv-replay-board"><div className="eyebrow">LECTEUR OFFICIEL INTÉGRÉ</div><h2>Vidéos sportives récentes</h2><p>Les aperçus sont chargés depuis la chaîne officielle World Athletics. Ils ne sont pas présentés comme des directs.</p></div>}

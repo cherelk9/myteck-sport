@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
+import { trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -877,6 +878,40 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
+      try {
+        const [stateRows, latestRun, teamCount, fixtureCount, providerRows] = await Promise.all([
+          env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
+          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
+          env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
+          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all()
+        ]);
+        const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
+        return Response.json({
+          model: state.model_version || "M Sports Elo v1 · initialisation",
+          algorithm: state.algorithm || "Elo en ligne · apprentissage chronologique",
+          status: state.training_status || latestRun?.status || "collecting",
+          sampleCount: Number(state.sample_count || latestRun?.sampleCount || 0),
+          trainCount: Number(state.train_count || latestRun?.trainCount || 0),
+          validationCount: Number(state.validation_count || latestRun?.validationCount || 0),
+          accuracyPct: state.accuracy_pct ? Number(state.accuracy_pct) : latestRun?.accuracyPct ?? null,
+          brierScore: state.brier_score ? Number(state.brier_score) : latestRun?.brierScore ?? null,
+          teamCount: teamCount?.total ?? 0,
+          finishedFixtureCount: fixtureCount?.total ?? 0,
+          trainedAt: state.trained_at || latestRun?.completedAt || null,
+          lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
+          lastError: state.last_error || latestRun?.errorMessage || null,
+          latestRun: latestRun || null,
+          providers: providerRows.results ?? [],
+          note: "L'exactitude et le score de Brier sont mesurés sur la tranche chronologique de validation, pas garantis pour les prochains matchs."
+        }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("M Sports model status unavailable", error);
+        return Response.json({ error: "État du modèle indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/ai-predictions" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "all").toLowerCase();
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
@@ -957,7 +992,7 @@ export default {
                   AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
               )
           `).bind(now).run();
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
         }
@@ -1892,6 +1927,73 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
   return results;
 }
 
+
+async function runMSportsTraining(env: Env): Promise<void> {
+  const startedAt = new Date().toISOString();
+  const runId = crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
+    .bind(runId, startedAt, "SportScore public fixtures API + historique D1").run();
+  try {
+    const now = new Date();
+    const to = now.toISOString().slice(0, 10);
+    for (const sport of ["football", "basketball", "tennis", "cricket"]) {
+      const days = sport === "football" ? 30 : 14;
+      const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
+      try {
+        const matches = await fetchSportScoreHistory(env, sport, from, to);
+        if (matches.length) await persistProviderFixtures(env, sport, "SportScore", matches);
+      } catch (error) { console.warn("M Sports history ingestion failed", sport, error); }
+    }
+    const history = await env.DB.prepare(`
+      SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
+             f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt
+      FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
+      WHERE lower(f.status) = 'finished' AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+        AND date(f.starts_at) >= date('now', '-3 years')
+      ORDER BY f.starts_at ASC LIMIT 20000
+    `).all<LearningFixture>();
+    const fixtures = history.results ?? [];
+    if (fixtures.length < 20) {
+      await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, status = 'insufficient_data', error_message = ? WHERE id = ?")
+        .bind(new Date().toISOString(), fixtures.length, "Au moins 20 résultats terminés sont nécessaires pour initialiser le modèle.", runId).run();
+      await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
+        .bind(new Date().toISOString()).run();
+      return;
+    }
+    const trained = trainEloModel(fixtures);
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings").run();
+    const ratingStatements = trained.ratings.map(row => env.DB.prepare(
+      "INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)"
+    ).bind(row.sport, row.team, row.rating, row.matches));
+    for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
+    const state = [
+      ["model_version", "M Sports Elo v1"],
+      ["algorithm", "Elo online · K=24 · avantage domicile football=55"],
+      ["sample_count", String(trained.sampleCount)],
+      ["train_count", String(trained.trainCount)],
+      ["validation_count", String(trained.validationCount)],
+      ["accuracy_pct", trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
+      ["brier_score", trained.brierScore === null ? "" : String(trained.brierScore)],
+      ["team_count", String(trained.ratings.length)],
+      ["trained_at", trained.trainedAt],
+      ["data_sources", "SportScore API + fixtures D1"],
+      ["training_status", "trained"]
+    ];
+    await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
+      "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
+    ).bind(key, value)));
+    await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
+      .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, trained.accuracyPct, trained.brierScore, runId).run();
+  } catch (error) {
+    const message = String(error).slice(0, 500);
+    await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
+      .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
+    await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
+      .bind(message).run().catch(() => undefined);
+    console.error("M Sports training failed", error);
+  }
+}
+
 async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
   if (!env.API_SPORTS_KEY) return [];
   const cacheKey = liveOnly ? "api-sports:football:live" : "api-sports:football:range:" + from + ":" + to;
@@ -1994,7 +2096,7 @@ export class SportsScheduler extends DurableObject<Env> {
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (now.getUTCHours() === 5 && minute === 6) await generateDailyAnalyses(this.env);
+      else if (now.getUTCHours() === 5 && minute === 6) {\n        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 10);\n        if (!(await this.env.CACHE.get(learningKey))) {\n          await runMSportsTraining(this.env);\n          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });\n        }\n        await generateDailyAnalyses(this.env);\n      }
     } catch (error) {
       console.error("Myteck Sport scheduler alarm failed", error);
     } finally {

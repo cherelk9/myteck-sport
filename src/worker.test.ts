@@ -169,7 +169,7 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
     expect(result?.[1]).toBeCloseTo(0.45);
   });
   it("scores probability forecasts and rejects invalid actual outcomes", () => {
-    expect(brierScore([0.8,0.2],0)).toBeCloseTo(0.04);
+    expect(brierScore([0.8,0.2],0)).toBeCloseTo(0.08);
     expect(brierScore([0.8,0.2],3)).toBeNull();
   });
   it("excludes finished matches from the live view", () => {

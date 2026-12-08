@@ -256,7 +256,7 @@ export default function App() {
   const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string;source:string}>>([]);
+  const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
   const [upcomingLoading, setUpcomingLoading] = useState(false);
   const [upcomingError, setUpcomingError] = useState("");
   const [upcomingSport, setUpcomingSport] = useState("all");
@@ -628,7 +628,6 @@ export default function App() {
         const results = (payload.matches || []).filter((match) => isUpcomingFixture(match)).map((match) => ({
           match,
           sport: match.sport || "football",
-          source: match.source || "Source sportive connectée"
         }));
         setUpcomingMatches(results.sort((a, b) => Date.parse(upcomingKickoff(b.match)) - Date.parse(upcomingKickoff(a.match))));
         if (!results.length) {

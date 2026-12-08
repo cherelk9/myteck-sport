@@ -1379,7 +1379,7 @@ export default function App() {
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
       <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · MULTI-MODÈLES</span></section>
-      <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
+      <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span><a href="https://sportscore.com/" target="_blank" rel="dofollow noopener noreferrer" aria-label="Données sportives fournies par SportScore">Data from SportScore ↗</a></footer>
     </main>
   );
 }

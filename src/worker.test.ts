@@ -148,7 +148,7 @@ describe("cross-provider team identity matching", () => {
 });
 
 
-import { probabilityBand, normalizeOdds, blendProbabilities, brierScore, independentCombinationProbability, isLiveMatch, isFinishedMatch, sortSportEvents } from "./mSportsIntelligence";
+import { probabilityBand, normalizeOdds, blendProbabilities, brierScore, independentCombinationProbability, isLiveMatch, isFinishedMatch, sortSportEvents, normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
 describe("M Sports Intelligence probability and live-event safeguards", () => {
   it("uses transparent probability bands", () => {
     expect(probabilityBand(80)).toBe("high");
@@ -289,7 +289,6 @@ describe("M Sports contextual learning factors", () => {
   });
 });
 
-import { normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
 describe("M Sports cross-sport live status normalization", () => {
   it("keeps only genuinely active events and excludes completed or scheduled games", () => {
     for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);

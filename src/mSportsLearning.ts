@@ -87,10 +87,13 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     // Cross-provider imports can contain the same event under different IDs or reversed team order.
     const teams = [teamIdentity(f.home), teamIdentity(f.away)].sort();
     const kickoff = new Date(at).toISOString();
-    // Baseball can have legitimate same-day doubleheaders, so retain the kickoff hour there.
-    const timeKey = f.sport === "baseball" ? kickoff.slice(0, 13) : kickoff.slice(0, 10);
+    // Preserve same-day doubleheaders for every sport, while tolerating small
+    // kickoff-time differences between providers when identifying duplicate events.
+    const hourBucket = Math.floor(new Date(at).getUTCHours() / 3) * 3;
+    const timeKey = kickoff.slice(0, 10) + "T" + String(hourBucket).padStart(2, "0");
     const identity = f.sport + "|" + teams.join("|") + "|" + timeKey;
-    const key = f.id || identity;
+    // Provider event IDs are only unique inside their sport/provider namespace.
+    const key = f.id ? f.sport + "|" + f.id : identity;
     if (seenFixtures.has(identity) || seenFixtures.has(key)) return false;
     seenFixtures.add(identity);
     seenFixtures.add(key);

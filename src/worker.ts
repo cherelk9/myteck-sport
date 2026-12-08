@@ -927,6 +927,40 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/match-injuries" && request.method === "GET") {
+      const fixtureId = url.searchParams.get("fixture") || "";
+      if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY) return Response.json({ provider: "API-Football", available: false, requiresFreeApiKey: true, dailyRequestLimit: 100, message: "Une clé API-Sports gratuite est nécessaire pour vérifier les blessures et suspensions." }, { status: 503, headers: JSON_HEADERS });
+      try {
+        const cacheKey = "api-sports:football:injuries:" + fixtureId;
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const response = await fetch("https://v3.football.api-sports.io/injuries?fixture=" + encodeURIComponent(fixtureId), {
+          headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" }
+        });
+        if (!response.ok) throw new Error("API-Football injuries HTTP " + response.status);
+        const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+        if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
+        const injuries = (Array.isArray(payload.response) ? payload.response : []).map(item => {
+          const player = item.player && typeof item.player === "object" ? item.player as Record<string, unknown> : {};
+          const team = item.team && typeof item.team === "object" ? item.team as Record<string, unknown> : {};
+          return {
+            player: feedText(player.name, "Joueur non identifié"),
+            team: feedText(team.name, "Équipe non identifiée"),
+            type: feedText(player.type ?? player.reason, "Indisponibilité non précisée"),
+            reason: feedText(player.reason, "Non communiqué"),
+            photo: feedText(player.photo, "")
+          };
+        });
+        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 21600, dailyRequestLimit: 100, message: injuries.length ? "Indisponibilités publiées par le fournisseur ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée par le fournisseur pour cette rencontre." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.warn("API-Football injuries unavailable", fixtureId, error);
+        return Response.json({ provider: "API-Football", available: false, error: "Les blessures et suspensions sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
       if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });

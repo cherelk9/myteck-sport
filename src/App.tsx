@@ -10,7 +10,7 @@ const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((
 const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
 type Match = Record<string, unknown>;
-type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string };
+type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
 type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };

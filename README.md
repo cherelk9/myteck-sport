@@ -30,10 +30,10 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 
 ## Agenda multisport et API-SPORTS
 - L'agenda « À venir » utilise maintenant un seul endpoint agrégé sur sept jours, au lieu de 56 appels navigateur indépendants.
-- Pour le football, API-SPORTS / API-Football est prioritaire dès que le secret Cloudflare `API_SPORTS_KEY` est configuré. L'intégration récupère les rencontres par plage de dates, les scores, les statuts, les compétitions, les identifiants et les logos.
-- La clé API-SPORTS est personnelle et ne doit jamais être commise dans GitHub ni exposée au navigateur. Le plan gratuit officiel annonce 100 requêtes/jour par API et 10 requêtes/minute ; l'intégration met les calendriers en cache 6 heures et le flux live 20 minutes pour respecter le quota.
+- API-SPORTS est prioritaire dès que le secret Cloudflare `API_SPORTS_KEY` est configuré : API-Football (football), API-Basketball, API-Baseball, API-Hockey et API-Rugby. Les calendriers, scores, statuts, compétitions, identifiants et logos sont normalisés côté serveur.
+- La clé API-SPORTS est personnelle et ne doit jamais être commise dans GitHub ni exposée au navigateur. Le plan gratuit officiel annonce 100 requêtes/jour par API et 10 requêtes/minute ; les calendriers multisports sont mis en cache 24 heures (football 6 heures) et les flux live 20 minutes pour rester sous les quotas.
 - Sans clé, les sources publiques ESPN (non officielles) et TheSportsDB restent des solutions de secours avec leur couverture limitée. L'interface ne fabrique aucun résultat.
-- L'API-SPORTS couvre plusieurs autres disciplines par des API distinctes ; l'extension à ces services nécessite de valider leurs endpoints et leurs quotas avant activation.
+- Tennis, cricket et sports automobiles conservent ESPN/TheSportsDB en secours selon leur couverture. Les disciplines restantes nécessitent encore une source vérifiée ; elles ne sont jamais remplies par des scores inventés.
 
 ## Notifications push PWA
 - Les abonnements Web Push sont conservés dans Cloudflare D1 ; les clés VAPID sont des secrets Cloudflare Worker, jamais des variables publiques du dépôt.

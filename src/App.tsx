@@ -261,7 +261,6 @@ export default function App() {
   const [upcomingError, setUpcomingError] = useState("");
   const [upcomingSport, setUpcomingSport] = useState("all");
   const [upcomingDay, setUpcomingDay] = useState("all");
-  const [upcomingPredictions, setUpcomingPredictions] = useState<Record<string,Array<{game:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;market:string}>>>({});
   const [upcomingPredictionOpen, setUpcomingPredictionOpen] = useState<string | null>(null);
   const [upcomingOddsNotice, setUpcomingOddsNotice] = useState("Aucune connexion à un flux de cotes bookmakers n'est configurée. Les cotes théoriques de l'IA ne sont pas des cotes réelles.");
 

@@ -1988,7 +1988,7 @@ async function runMSportsTraining(env: Env): Promise<void> {
     });
     const to = now.toISOString().slice(0, 10);
     for (const sport of ["football", "basketball", "tennis", "cricket"]) {
-      const days = sport === "football" ? 30 : 14;
+      const days = sport === "football" ? 14 : 7;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {
         let matches = await fetchSportScoreHistory(env, sport, from, to);

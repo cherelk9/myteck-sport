@@ -591,6 +591,25 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/push/test" && request.method === "POST") {
+      try {
+        const email = await authenticatedEmail(request, env);
+        if (!email) return Response.json({ error: "Connecte-toi pour tester les notifications de cet appareil." }, { status: 401, headers: JSON_HEADERS });
+        const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM push_subscriptions").first<{ count: number }>();
+        if (!count?.count) return Response.json({ error: "Aucun téléphone n’est encore enregistré pour les notifications." }, { status: 409, headers: JSON_HEADERS });
+        const delivery = await sendSportPush(env, {
+          id: "push-test-" + crypto.randomUUID(),
+          title: "MYTECK SPORT",
+          message: "Les notifications système sont bien reliées à cet appareil.",
+          href: "/#scores"
+        });
+        if (delivery.sent < 1) return Response.json({ error: "Le serveur n’a pas réussi à transmettre le test au service de notifications.", delivery }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ ok: true, sent: delivery.sent, failed: delivery.failed }, { headers: JSON_HEADERS });
+      } catch {
+        return Response.json({ error: "Le test de notification distante a échoué." }, { status: 500, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/push/unsubscribe" && request.method === "POST") {
       try {
         const body = await request.json() as { endpoint?: string };
@@ -1158,11 +1177,11 @@ function feedTeams(match: FeedMatch) {
 function feedIsLive(status: string): boolean {
   return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status);
 }
-async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }) {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return;
+async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }): Promise<{ sent: number; failed: number; expired: number }> {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return { sent: 0, failed: 0, expired: 0 };
   const vapid: VapidKeys = { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
   const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
-  await Promise.all((rows.results ?? []).map(async (row) => {
+  const outcomes = await Promise.all((rows.results ?? []).map(async (row) => {
     try {
       const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
       const payload = await buildPushPayload({
@@ -1172,11 +1191,25 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
       const response = await fetch(subscription.endpoint, payload);
       if (response.status === 404 || response.status === 410) {
         await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(row.endpoint).run();
+        return "expired" as const;
       }
+      if (!response.ok) {
+        const detail = (await response.text()).slice(0, 300);
+        console.error("Push provider rejected delivery", response.status, detail);
+        return "failed" as const;
+      }
+      await env.DB.prepare("UPDATE push_subscriptions SET last_seen_at = CURRENT_TIMESTAMP WHERE endpoint = ?").bind(row.endpoint).run();
+      return "sent" as const;
     } catch (error) {
       console.error("Push delivery failed", error);
+      return "failed" as const;
     }
   }));
+  return {
+    sent: outcomes.filter((value) => value === "sent").length,
+    failed: outcomes.filter((value) => value === "failed").length,
+    expired: outcomes.filter((value) => value === "expired").length
+  };
 }
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();

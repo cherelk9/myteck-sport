@@ -2029,6 +2029,7 @@ async function runMSportsTraining(env: Env): Promise<void> {
       return;
     }
     const trained = trainEloModel(fixtures);
+    const validationIsLargeEnough = trained.validationCount >= 30;
     await env.DB.prepare("DELETE FROM m_sports_team_ratings").run();
     const ratingStatements = trained.ratings.map(row => env.DB.prepare(
       "INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)"
@@ -2040,8 +2041,8 @@ async function runMSportsTraining(env: Env): Promise<void> {
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
-      ["accuracy_pct", trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
-      ["brier_score", trained.brierScore === null ? "" : String(trained.brierScore)],
+      ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
+      ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
       ["data_sources", "OpenFootball CC0 + SportScore/ESPN API + fixtures D1"],
@@ -2051,7 +2052,7 @@ async function runMSportsTraining(env: Env): Promise<void> {
       "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
     ).bind(key, value)));
     await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
-      .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, trained.accuracyPct, trained.brierScore, runId).run();
+      .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
   } catch (error) {
     const message = String(error).slice(0, 500);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")

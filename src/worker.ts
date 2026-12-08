@@ -1940,8 +1940,13 @@ async function runMSportsTraining(env: Env): Promise<void> {
       const days = sport === "football" ? 30 : 14;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {
-        const matches = await fetchSportScoreHistory(env, sport, from, to);
-        if (matches.length) await persistProviderFixtures(env, sport, "SportScore", matches);
+        let matches = await fetchSportScoreHistory(env, sport, from, to);
+        let source = "SportScore-" + sport;
+        if (!matches.length && ESPN_FEEDS[sport]) {
+          matches = await fetchEspnMatches(sport, from + "-" + to);
+          source = "ESPN-" + sport;
+        }
+        if (matches.length) await persistProviderFixtures(env, sport, source, matches);
       } catch (error) { console.warn("M Sports history ingestion failed", sport, error); }
     }
     const history = await env.DB.prepare(`

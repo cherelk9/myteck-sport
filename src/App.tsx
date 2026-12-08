@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
-import { isFinishedMatch, isLiveMatch, sortSportEvents, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
+import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
 type Sport = "Tous" | string;
@@ -338,6 +338,7 @@ export default function App() {
   const [entityDetailError, setEntityDetailError] = useState("");
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
+  const [modelRatings, setModelRatings] = useState<Record<string,{rating:number;matches:number}>>({});
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [selectedSport, setSelectedSport] = useState("football");
   const [aiAnswer, setAiAnswer] = useState("");
@@ -490,6 +491,15 @@ export default function App() {
       .finally(() => { if (!cancelled) setStandingsLoading(false); });
     return () => { cancelled = true; };
   }, [competitionIndex, online]);
+
+  useEffect(() => {
+    if (!online || !["home","sport","picks","upcoming"].includes(activePage)) return;
+    let cancelled = false;
+    fetch("/api/intelligence/ratings", { cache: "no-store" }).then(async response => response.ok ? await response.json() as {ratings?:Array<{sport:string;team:string;rating:number;matches:number}>} : null)
+      .then(payload => { if(cancelled||!Array.isArray(payload?.ratings)) return; const next:Record<string,{rating:number;matches:number}>={}; for(const row of payload.ratings) next[row.sport+"|"+teamIdentity(row.team)]={rating:row.rating,matches:row.matches}; setModelRatings(next); })
+      .catch(()=>undefined);
+    return()=>{cancelled=true;};
+  }, [activePage, online]);
 
   useEffect(() => {
     if (activePage !== "stats") return;
@@ -858,7 +868,7 @@ export default function App() {
       match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
       provider: saved.payload.provider ?? "Source sportive"
     }));
-  }).sort((a,b)=>Date.parse(String(a.match.start_time ?? a.match.date ?? a.match.dateEvent ?? ""))-Date.parse(String(b.match.start_time ?? b.match.date ?? b.match.dateEvent ?? ""))), [items, active, activePage, selectedCatalogSport]);
+  }), [items, active, activePage, selectedCatalogSport]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -882,7 +892,7 @@ export default function App() {
     const ageMatch = sportAge === "Tous" || !age || age.includes(sportAge.toLocaleLowerCase());
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
-  }).sort((a,b)=>liveOnly ? sortSportEvents([a.match,b.match],true)[0]===a.match ? -1 : 1 : 0), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+  }).sort((a,b)=>liveOnly ? matchStartTimestamp(b.match)-matchStartTimestamp(a.match) : matchStartTimestamp(a.match)-matchStartTimestamp(b.match)), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
   const submitPrivateSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1375,9 +1385,12 @@ export default function App() {
             <div className="teams"><div className="team-side"><TeamBadge src={teamLogo(match, "home")} sport={sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"} /><b>{teams.home}</b></div><strong className="score">{matchScore(match)}</strong><div className="team-side"><TeamBadge src={teamLogo(match, "away")} sport={sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"} /><b>{teams.away}</b></div></div>
             <div className="match-footer"><span>{matchTime(match)}</span><span>{formatAge(savedAt)} · {text(provider)}</span></div>
             {(() => {
-              const prediction = buildPrediction(match, sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football");
+              const predictionSport = sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football";
+              const modelHome = modelRatings[predictionSport + "|" + teamIdentity(teams.home)];
+              const modelAway = modelRatings[predictionSport + "|" + teamIdentity(teams.away)];
+              const prediction = buildPrediction({ ...match, home_elo_rating: modelHome?.rating, away_elo_rating: modelAway?.rating, home_elo_matches: modelHome?.matches, away_elo_matches: modelAway?.matches }, predictionSport);
               return prediction ? <div className="prediction-card" aria-label="Pronostic indicatif M SPORT">
-                <div className="prediction-heading"><span>✳ M SPORT · PRONOSTIC</span><b>Fiabilité des données : {prediction.confidence}</b></div>
+                <div className="prediction-heading"><span>✳ {prediction.engine} · PRONOSTIC</span><b>Fiabilité des données : {prediction.confidence}</b></div>
                 <div className="prediction-probabilities">
                   <span><b>{prediction.home}%</b><small>1 · Domicile</small></span>
                   {prediction.draw !== null && <span><b>{prediction.draw}%</b><small>N · Nul</small></span>}

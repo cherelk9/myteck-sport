@@ -28,6 +28,19 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - Le quota applicatif est techniquement limité à 5 analyses automatiques par jour pour l'ensemble de l'application. Les disciplines tournent quotidiennement afin de répartir l'accès à Workers AI gratuit.
 - L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
 
+## Agenda multisport et API-SPORTS
+- L'agenda « À venir » utilise maintenant un seul endpoint agrégé sur sept jours, au lieu de 56 appels navigateur indépendants.
+- Pour le football, API-SPORTS / API-Football est prioritaire dès que le secret Cloudflare `API_SPORTS_KEY` est configuré. L'intégration récupère les rencontres par plage de dates, les scores, les statuts, les compétitions, les identifiants et les logos.
+- La clé API-SPORTS est personnelle et ne doit jamais être commise dans GitHub ni exposée au navigateur. Le plan gratuit officiel annonce 100 requêtes/jour par API et 10 requêtes/minute ; l'intégration met les calendriers en cache 6 heures et le flux live 20 minutes pour respecter le quota.
+- Sans clé, les sources publiques ESPN (non officielles) et TheSportsDB restent des solutions de secours avec leur couverture limitée. L'interface ne fabrique aucun résultat.
+- L'API-SPORTS couvre plusieurs autres disciplines par des API distinctes ; l'extension à ces services nécessite de valider leurs endpoints et leurs quotas avant activation.
+
+## Notifications push PWA
+- Les abonnements Web Push sont conservés dans Cloudflare D1 ; les clés VAPID sont des secrets Cloudflare Worker, jamais des variables publiques du dépôt.
+- Le Worker envoie les notifications de buts, débuts/fins de rencontres, nouvelles rencontres et actualités détectées par le planificateur.
+- Sur iPhone/iPad, l'utilisateur doit installer la PWA depuis Safari, ouvrir l'application installée et autoriser les notifications. Web Push iOS nécessite iOS/iPadOS 16.4 ou ultérieur.
+- L'envoi est déclenché côté serveur même lorsque l'application est fermée ; la livraison finale dépend toutefois des autorisations et du service push Apple/navigateur.
+
 ## Base de données distante
 - Cloudflare D1 contient les tables sports, compétitions, équipes, rencontres, événements, prédictions et état de synchronisation des fournisseurs.
 - Des tables de quotas protègent l'utilisation quotidienne de TheSportsDB et Workers AI.

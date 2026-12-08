@@ -1207,10 +1207,33 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
     try {
       const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + league + "/scoreboard?dates=" + compactDate;
       const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
-      if (!response.ok) return [];
-      const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
-      const leagueName = payload.leagues?.[0]?.name ?? league.toUpperCase();
-      return (payload.events ?? []).map((event) => {
+      let events: Array<Record<string, unknown>> = [];
+      let leagueName = league.toUpperCase();
+      if (response.ok) {
+        const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
+        events = Array.isArray(payload.events) ? payload.events : [];
+        leagueName = payload.leagues?.[0]?.name ?? leagueName;
+      }
+      // ESPN's public CDN scoreboard is a second no-key route. It uses the same
+      // scoreboard payload nested under content.sbData and helps when Site API
+      // returns an empty response for a competition that does have fixtures.
+      if (!events.length && mapping.sport === "soccer") {
+        try {
+          const cdnUrl = "https://cdn.espn.com/core/" + league + "/scoreboard?xhr=1&date=" + compactDate;
+          const cdnResponse = await fetch(cdnUrl, { headers: { Accept: "application/json" } });
+          if (cdnResponse.ok) {
+            const cdnPayload = await cdnResponse.json() as { content?: Record<string, unknown>; events?: Array<Record<string, unknown>> };
+            const content = cdnPayload.content && typeof cdnPayload.content === "object" ? cdnPayload.content : {};
+            const sbData = content.sbData && typeof content.sbData === "object" ? content.sbData as Record<string, unknown> : content;
+            events = Array.isArray(sbData.events) ? sbData.events as Array<Record<string, unknown>> : Array.isArray(cdnPayload.events) ? cdnPayload.events : [];
+            const cdnLeagues = Array.isArray(sbData.leagues) ? sbData.leagues as Array<{ name?: string }> : [];
+            leagueName = cdnLeagues[0]?.name ?? leagueName;
+          }
+        } catch {
+          // Keep the original Site API result (empty) and let other providers run.
+        }
+      }
+      return events.map((event) => {
         const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
         const competition = competitions[0] ?? {};
         const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];

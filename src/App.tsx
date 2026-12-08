@@ -117,6 +117,23 @@ function matchScore(match: Match) {
 function matchTime(match: Match) {
   return text(match.start_time ?? match.date ?? match.dateEvent ?? match.time ?? match.strTime, "Horaire à confirmer");
 }
+function upcomingKickoff(match: Match): string {
+  const raw = text(match.start_time ?? match.strTimestamp ?? match.date_utc ?? match.date ?? match.dateEvent, "");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const time = text(match.strTime ?? match.time, "");
+    if (/^\d{2}:\d{2}/.test(time)) return raw + "T" + time.slice(0, 8);
+  }
+  return raw;
+}
+function isUpcomingFixture(match: Match, now = Date.now()): boolean {
+  const kickoff = upcomingKickoff(match);
+  if (!kickoff) return false;
+  const status = text(match.status ?? match.state ?? match.strStatus ?? match.status_short, "").toLowerCase();
+  if (/finished|ended|final|postponed|cancelled|canceled|terminé|annulé|abandoned/i.test(status)) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(kickoff)) return kickoff >= dateKey(0);
+  const timestamp = Date.parse(kickoff);
+  return Number.isFinite(timestamp) && timestamp >= now;
+}
 function findRows(value: unknown, depth = 0): Match[] {
   if (depth > 4 || !value || typeof value !== "object") return [];
   if (Array.isArray(value)) return value.filter((row): row is Match => Boolean(row) && typeof row === "object" && !Array.isArray(row));
@@ -543,14 +560,14 @@ export default function App() {
         const kickoff=text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"");
         const teams=matchTeams(item);
         const key=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|").toLowerCase();
-        if(teams.home!=="Équipe à confirmer"&&teams.away!=="Équipe à confirmer"&&kickoff&&Date.parse(kickoff)>=Date.now())unique.set(key,item);
+        if(teams.home!=="Équipe à confirmer"&&teams.away!=="Équipe à confirmer"&&isUpcomingFixture(item.match))unique.set(key,item);
       }
       setUpcomingMatches([...unique.values()].sort((a,b)=>Date.parse(text(a.match.start_time??a.match.date??a.match.dateEvent??a.match.date_utc))-Date.parse(text(b.match.start_time??b.match.date??b.match.dateEvent??b.match.date_utc))));
       if(!unique.size)setUpcomingError("Aucune rencontre future vérifiée n'a été retournée par les sources connectées pour les sept prochains jours.");
       setUpcomingLoading(false);
     };
     void load();
-    const timer=window.setInterval(()=>void load(),5*60*1000);
+    const timer=window.setInterval(()=>void load(),15*60*1000);
     return()=>{cancelled=true;window.clearInterval(timer);};
   },[activePage,online]);
   useEffect(()=>{
@@ -1051,7 +1068,7 @@ export default function App() {
         {upcomingLoading&&<div className="empty-state">Recherche des calendriers sportifs et vérification des rencontres…</div>}
         {upcomingError&&<div className="empty-state">{upcomingError}</div>}
         <div className="upcoming-grid">{upcomingMatches.filter(item=>(upcomingSport==="all"||item.sport===upcomingSport)&&(upcomingDay==="all"||text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"").slice(0,10)===upcomingDay)).map((item,index)=>{
-          const teams=matchTeams(item.match);const kickoff=text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"");const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");const leagueKey=item.sport==="football"?( /premier/i.test(league)?"epl":/liga/i.test(league)?"laliga":/serie/i.test(league)?"seriea":/bundes/i.test(league)?"bundesliga":"ligue1"):item.sport==="basketball"?"nba":item.sport==="cricket"?"cricket":"tennis";const picks=upcomingPredictions[item.sport+":"+leagueKey]||[];
+          const teams=matchTeams(item.match);const kickoff=upcomingKickoff(item.match);const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");const leagueKey=item.sport==="football"?( /premier/i.test(league)?"epl":/liga/i.test(league)?"laliga":/serie/i.test(league)?"seriea":/bundes/i.test(league)?"bundesliga":"ligue1"):item.sport==="basketball"?"nba":item.sport==="cricket"?"cricket":"tennis";const picks=upcomingPredictions[item.sport+":"+leagueKey]||[];
           const prediction=picks.find(p=>String(p.game||"").toLowerCase().includes(teams.home.toLowerCase())&&String(p.game||"").toLowerCase().includes(teams.away.toLowerCase()));
           return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><div className="upcoming-source">Source : {item.source}</div><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions IA ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{prediction?<><b>{prediction.selection}</b><span>{typeof prediction.modelProbabilityPct==="number"?prediction.modelProbabilityPct+" %":"Probabilité non communiquée"}</span><small>Confiance : {prediction.confidence||"non précisée"} · {prediction.market||"Marché non précisé"}</small>{typeof prediction.fairOdds==="number"&&<small>Cote théorique IA : {prediction.fairOdds.toFixed(2)} (pas une cote bookmaker)</small>}</>:<p>Aucune prévision IA vérifiée et associée à cette rencontre pour le moment.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
         })}</div>

@@ -718,7 +718,7 @@ export default {
     }
 
     if (url.pathname === "/api/tv/videos" && request.method === "GET") {
-      const cacheKey = "tv:world-athletics:official-feed";
+      const cacheKey = "tv:official-feed:v2";
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -1032,7 +1032,7 @@ export default {
 
     if (url.pathname === "/api/intelligence/ratings" && request.method === "GET") {
       try {
-        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v1:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
+        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v2:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const rows=SPORTS[sport]?await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all():await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
         const body=JSON.stringify({model:"M Sports",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
@@ -1429,11 +1429,16 @@ export default {
         const { provider: internalProvider, source: _source, ...match } = raw as Record<string, unknown>;
         return { ...match, provider: publicProviderRef(internalProvider) };
       });
+      const publicEvents = dayEvents.map((raw) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+        const { provider: _provider, source: _source, ...event } = raw as Record<string, unknown>;
+        return event;
+      });
       return Response.json({
         sport,
         date,
         matches: publicMatches,
-        events: dayEvents,
+        events: publicEvents,
         fallbackRange,
         notice: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
           ? "Les flux en direct ne sont pas entièrement actualisés. Voici le dernier instantané enregistré ; vérifie l'heure des rencontres avant de l'utiliser."

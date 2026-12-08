@@ -974,9 +974,9 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, sport: analysisSport, context: dailyAnalysis?.analysis ?? "", history: previousMessages })
       });
-      const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
+      const payload = await response.json() as { answer?: string; error?: string };
       if (!response.ok) throw new Error(payload.error || "M SPORT ne peut pas répondre.");
-      setChatMessages((current) => [...current, { role: "assistant", content: (payload.answer || "Je n'ai pas de réponse pour le moment.") + (payload.quota ? "\n\nQuota partagé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " requêtes aujourd'hui." : "") }]);
+      setChatMessages((current) => [...current, { role: "assistant", content: payload.answer || "Je n'ai pas de réponse pour le moment." }]);
     } catch (error) {
       setChatError(error instanceof Error ? error.message : "Connexion à M SPORT impossible.");
     } finally {
@@ -1011,7 +1011,7 @@ export default function App() {
       });
       const payload = await response.json() as { answer?: string; error?: string; quota?: { dailyLimit: number; used: number } };
       if (!response.ok) throw new Error(payload.error || "Analyse indisponible.");
-      setAiAnswer((payload.answer || "") + (payload.quota ? "\n\nQuota gratuit utilisé : " + payload.quota.used + " / " + payload.quota.dailyLimit + " analyses aujourd'hui (partagé entre les utilisateurs)." : ""));
+      setAiAnswer(payload.answer || "");
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "M SPORT est momentanément indisponible.");
     } finally {
@@ -1192,7 +1192,7 @@ export default function App() {
           <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>
           {chatError && <p className="ai-error">{chatError}</p>}
           <form className="m-sport-chat-form" onSubmit={(event) => void sendMChat(event)}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Pose ta question à M SPORT…" aria-label="Question à M SPORT" maxLength={1200} /><button type="submit" disabled={!online || chatLoading || !chatInput.trim()}>{chatLoading ? "Analyse…" : "Envoyer ↗"}</button></form>
-          <small className="m-sport-chat-quota">Bascule automatique entre plusieurs fournisseurs IA configurés ; chaque fournisseur conserve ses propres limites gratuites. Les rapports automatiques quotidiens sont traités séparément, dans la limite gratuite de Workers AI.</small>
+          <small className="m-sport-chat-quota">Bascule automatique entre les fournisseurs IA configurés. Lorsqu’un service est limité ou indisponible, M SPORT essaie le suivant en conservant le contexte de la conversation.</small>
         </section>
         <div className="analysis-data-note">M SPORT vérifie quotidiennement les 20 disciplines. Les données viennent de SportScore, des tableaux ESPN publics et de TheSportsDB (offre gratuite limitée à 3 événements par requête). Les rapports indiquent la source utilisée ; lorsqu’aucune rencontre fiable n’est fournie, aucun pronostic n’est fabriqué. Le direct et les alertes de score restent disponibles uniquement pour les disciplines disposant d’un flux live vérifié.</div>
       </section>}

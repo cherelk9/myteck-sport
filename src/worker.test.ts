@@ -23,7 +23,7 @@ describe("MYTECK SPORT offline data policy", () => {
     expect("MYTECK SPORT").toBe("MYTECK SPORT");
   });
 });
-import { formLabel, formPoints, recentForm } from "./analysis";
+import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 
 describe("M SPORT transparent recent-form analysis", () => {
   it("normalizes provider form values and keeps only the latest five results", () => {
@@ -112,5 +112,13 @@ describe("MYTECK SPORT password derivation on Cloudflare Workers", () => {
     expect(first.hash).not.toBe(second.hash);
     await expect(verifyStoredPassword("Test-password-2026!", first.salt, first.hash)).resolves.toBe(true);
     await expect(verifyStoredPassword("incorrect-password", first.salt, first.hash)).resolves.toBe(false);
+  });
+});
+
+describe("cross-provider team identity matching", () => {
+  it("matches harmless club-name variants without merging different clubs", () => {
+    expect(teamIdentity("FC Barcelona")).toBe(teamIdentity("Barcelona"));
+    expect(teamIdentity("Manchester City FC")).toBe(teamIdentity("Manchester City"));
+    expect(teamIdentity("Barcelona SC")).not.toBe(teamIdentity("FC Barcelona"));
   });
 });

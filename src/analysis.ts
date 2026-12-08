@@ -13,3 +13,16 @@ export function formPoints(form: string): number {
 export function formLabel(form: string): string {
   return form ? [...form].map((result) => result === "W" ? "V" : result === "D" ? "N" : "D").join(" · ") : "Non communiqué";
 }
+
+/**
+ * Stable cross-provider team key. Removes harmless club prefixes/suffixes,
+ * accents and punctuation without collapsing distinct city/team names.
+ */
+export function teamIdentity(value: string): string {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(football club|fc|cf)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}

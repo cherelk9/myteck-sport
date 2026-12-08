@@ -664,7 +664,7 @@ export default {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase(),league=(url.searchParams.get("league")||"epl").toLowerCase();
       const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],"american-football":["nfl","ncaaf"],"australian-football":["afl"],rugby:["nrl"],combat:["ufc"]};
       if(!allowed[sport]?.includes(league)||!SPORTS[sport])return Response.json({error:"Cette discipline ou compétition n'est pas encore couverte par le moteur local."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:picks:v1:"+sport+":"+league;
+      const cacheKey="m-sports:picks:v2:"+sport+":"+league;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const fixtures=await env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 250").bind(sport,new Date().toISOString()).all<{id:string;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
@@ -672,7 +672,8 @@ export default {
         const ratingFor=(name:string)=> (ratings.results??[]).find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const leagueTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"cricket",tennis:"tennis",nfl:"nfl",ncaaf:"ncaa",afl:"afl",nrl:"nrl",ufc:"ufc"};
         const term=leagueTerms[league];
-        const picks=(fixtures.results??[]).filter(f=>!term||String(f.competition||"").toLowerCase().includes(term)).flatMap(f=>{
+        const candidates=(fixtures.results??[]).filter(f=>!term||String(f.competition||"").toLowerCase().includes(term));
+        const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
           if(!prediction)return[];
@@ -680,9 +681,14 @@ export default {
           if(probability<=0)return[];
           return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,leanOnly:false,provider:"M Sports local"}];
         });
+        const predictedIds=new Set(picks.map(p=>p.id));
+        const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,12).map(f=>({
+          id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,
+          reason:"Rencontre suivie par M SPORT. L'historique vérifié des deux équipes est encore insuffisant pour publier une probabilité fiable."
+        }));
         const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,league,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,league,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local"));
         for(let offset=0;offset<inserts.length;offset+=80)await env.DB.batch(inserts.slice(offset,offset+80));
-        const body=JSON.stringify({sport,league,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks});
+        const body=JSON.stringify({sport,league,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks,watchlist,coverage:{fixtures:candidates.length,predicted:picks.length,awaitingHistory:watchlist.length}});
         await env.CACHE.put(cacheKey,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }

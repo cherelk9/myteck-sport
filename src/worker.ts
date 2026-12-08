@@ -1932,11 +1932,11 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
 
 
 async function importOpenFootballHistory(env: Env): Promise<number> {
-  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
+  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26"];
   const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1"];
   let imported = 0;
   for (const season of seasons) {
-    const isCurrent = season === "2026-27";
+    const isCurrent = false;
     const seasonKey = "m-sports:openfootball:imported-v2:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
     let successfulFiles = 0;

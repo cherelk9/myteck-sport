@@ -296,6 +296,8 @@ describe("M Sports cross-sport live status normalization", () => {
     expect(isLiveMatch({status:"Scheduled"})).toBe(false);
     expect(isFinishedMatch({status:{short:"FT",long:"Match Finished"}})).toBe(true);
     expect(normalizeStatus({status:{short:"2H",long:"Second Half"}})).toBe("2h");
+    for (const status of ["STATUS_FINAL","STATUS_FULL_TIME","STATUS_FINAL_AET","STATUS_FINAL_PEN","STATUS_POSTPONED","STATUS_CANCELED"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["STATUS_IN_PROGRESS","STATUS_HALFTIME","STATUS_FIRST_HALF","STATUS_SECOND_HALF","STATUS_END_PERIOD"]) expect(isLiveMatch({status})).toBe(true);
   });
   it("uses kickoff timestamps to place the most recently started live events first", () => {
     const events=[{start_time:"2026-12-08T10:00:00Z"},{start_time:"2026-12-08T19:00:00Z"},{start_time:"2026-12-08T15:00:00Z"}];

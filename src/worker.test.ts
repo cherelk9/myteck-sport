@@ -93,6 +93,30 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect(buildPrediction({ status: "Scheduled", home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
   });
 
+  it("adjusts estimates when recovery and injury context is supplied", () => {
+    const base = {
+      status: "Scheduled",
+      home_team: "Home FC",
+      away_team: "Away FC",
+      home_form: "W-D-L-W-D",
+      away_form: "W-D-L-W-D"
+    };
+    const baseline = buildPrediction(base, "football");
+    const contextual = buildPrediction({
+      ...base,
+      home_rest_days: 7,
+      away_rest_days: 1,
+      home_injury_impact: 0,
+      away_injury_impact: 0.8,
+      weather: { precipitationMm: 14, windKph: 45 }
+    }, "football");
+    expect(baseline).not.toBeNull();
+    expect(contextual).not.toBeNull();
+    expect(contextual!.home).toBeGreaterThan(baseline!.home);
+    expect(contextual!.draw).toBeGreaterThan(baseline!.draw!);
+    expect(contextual!.explanation).toContain("récupération");
+  });
+
   it("omits a draw market for sports where a draw is not a normal result", () => {
     const prediction = buildPrediction({ status: "Scheduled", home_form: "WWLWW", away_form: "LLWLW" }, "basketball");
     expect(prediction?.draw).toBeNull();

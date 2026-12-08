@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
+import { isFinishedMatch, isLiveMatch, sortSportEvents, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
 type Sport = "Tous" | string;
@@ -252,7 +253,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string;source:string}>>([]);
@@ -279,6 +280,7 @@ export default function App() {
   const [aiCenterSport, setAiCenterSport] = useState("all");
   const [aiCenterStats, setAiCenterStats] = useState<{total:number;upcoming:number;bySport:Array<{sport:string;total:number;upcoming:number}>;note:string}|null>(null);
   const [aiCenterPicks, setAiCenterPicks] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string}>>([]);
+  const [aiCenterHistory, setAiCenterHistory] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string|null;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string;resultStatus:string;actualOutcome:string|null;actualHomeScore:number|null;actualAwayScore:number|null}>>([]);
   const [aiCenterError, setAiCenterError] = useState("");
   const [aiCenterLoading, setAiCenterLoading] = useState(false);
   const [pushState, setPushState] = useState("Activer");
@@ -674,7 +676,7 @@ export default function App() {
   }, [authEmail, authStatus]);
 
   useEffect(() => {
-    if (activePage !== "picks") return;
+    if (activePage !== "picks" && activePage !== "selections") return;
     if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); return; }
     let cancelled = false;
     setPicksLoading(true); setPicksError("");
@@ -839,7 +841,7 @@ export default function App() {
       match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
       provider: saved.payload.provider ?? "Source sportive"
     }));
-  }), [items, active, activePage, selectedCatalogSport]);
+  }).sort((a,b)=>Date.parse(String(a.match.start_time ?? a.match.date ?? a.match.dateEvent ?? ""))-Date.parse(String(b.match.start_time ?? b.match.date ?? b.match.dateEvent ?? ""))), [items, active, activePage, selectedCatalogSport]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -855,16 +857,15 @@ export default function App() {
   const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
     const teams = matchTeams(match);
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
-    const status = matchStatus(match).toLocaleLowerCase();
-    const isLive = /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/.test(status);
+    const isLive = isLiveMatch(match) && !isFinishedMatch(match);
     const competition = text(match.competition ?? match.league ?? match.strLeague, sportLabel).toLocaleLowerCase();
     const gender = text(match.gender ?? match.sex ?? match.category_gender, "").toLocaleLowerCase();
     const age = text(match.age_group ?? match.ageCategory ?? match.category_age, "").toLocaleLowerCase();
     const genderMatch = sportGender === "Tous" || !gender || gender.includes(sportGender.toLocaleLowerCase());
     const ageMatch = sportAge === "Tous" || !age || age.includes(sportAge.toLocaleLowerCase());
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
-    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
-  }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
+  }).sort((a,b)=>liveOnly ? sortSportEvents([a.match,b.match],true)[0]===a.match ? -1 : 1 : 0), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
   const submitPrivateSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1113,6 +1114,9 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
+        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Sélections IA</b><small>Marchés sportifs classés par probabilité</small></div></button>
+        <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Bilan IA</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
+        <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Laboratoire IA</b><small>Modèles, calibration et qualité des données</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M SPORT IA</b><small>Rapports quotidiens et assistant IA</small></div></button>
         <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
         <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("ai-center"); setAiCenterTab("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Statistiques et pronostics de l’IA</b><small>Historique des analyses et matchs à venir</small></div></button>

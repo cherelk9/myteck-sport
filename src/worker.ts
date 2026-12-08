@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
@@ -347,9 +348,9 @@ export default {
             const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
             answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nRéférence simple : "+(state.baseline_accuracy_pct?state.baseline_accuracy_pct+" %":"non mesurée")+"\nPrécision équilibrée : "+(state.balanced_accuracy_pct?state.balanced_accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
-          return Response.json({answer,model:"M Sports local",source:"native-model",externalAIUsed:false},{headers:JSON_HEADERS});
+          return Response.json({answer},{headers:JSON_HEADERS});
         }
-        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "Aucun fournisseur IA n'est configuré." }, { status: 503, headers: JSON_HEADERS });
+        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "M Hello est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
         const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
           role: message.role === "assistant" ? "assistant" : "user",
           content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
@@ -360,10 +361,10 @@ export default {
           ...history,
           { role: "user", content: question }
         ], 350, 0.25);
-        return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
+        return Response.json({ answer: completion.answer }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
-        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Hello ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -407,9 +408,9 @@ export default {
           : prediction
             ? "### Analyse M SPORTS · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
             : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
-        return Response.json({ answer, model: prediction?.engine || "M Sports local", source: "native-model", externalAIUsed: false, prediction }, { headers: JSON_HEADERS });
+        return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
-        return Response.json({ error: "Le moteur M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -425,7 +426,7 @@ export default {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const identifier = (url.searchParams.get(detail.needs) || "").trim().toLowerCase();
       if (!MATCH_DETAIL_SPORTS.has(sport)) {
-        return Response.json({ error: "Cette discipline ne dispose pas encore d'un fournisseur de statistiques de match connecté." }, { status: 400, headers: JSON_HEADERS });
+        return Response.json({ error: "Les statistiques détaillées ne sont pas encore disponibles pour cette discipline." }, { status: 400, headers: JSON_HEADERS });
       }
       if (!/^[a-z0-9-]{2,80}$/.test(identifier)) {
         return Response.json({ error: "Identifiant de compétition, équipe, joueur ou match invalide." }, { status: 400, headers: JSON_HEADERS });
@@ -436,23 +437,24 @@ export default {
       const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
       try {
         const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
-        const requestedProvider = (url.searchParams.get("provider") || "").trim().toUpperCase();
-        const cacheKey = "sportdetail:v2:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
+        const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
+        const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
+        const cacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
 
         if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && sport === "football") {
           if (!env.API_SPORTS_KEY || !/^[0-9]{1,12}$/.test(identifier)) {
-            return Response.json({ provider: "API-SPORTS", eventId: identifier, statistics: [], events: [], notice: "La clé API-SPORTS ou l'identifiant de rencontre est indisponible." }, { headers: JSON_HEADERS });
+            return Response.json({ eventId: identifier, statistics: [], events: [], notice: "Les statistiques de cette rencontre ne sont pas disponibles." }, { headers: JSON_HEADERS });
           }
           const headers = { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" };
           const fixtureUrl = "https://v3.football.api-sports.io/fixtures?id=" + encodeURIComponent(identifier);
           const statisticsUrl = "https://v3.football.api-sports.io/fixtures/statistics?fixture=" + encodeURIComponent(identifier);
           const eventsUrl = "https://v3.football.api-sports.io/fixtures/events?fixture=" + encodeURIComponent(identifier);
           const [fixtureResponse, statisticsResponse, eventsResponse] = await Promise.all([
-            fetch(fixtureUrl, { headers }),
-            fetch(statisticsUrl, { headers }),
-            fetch(eventsUrl, { headers })
+            fetchWithTimeout(fixtureUrl, { headers }, 8000),
+            fetchWithTimeout(statisticsUrl, { headers }, 8000),
+            fetchWithTimeout(eventsUrl, { headers }, 8000)
           ]);
           if (!fixtureResponse.ok) throw new Error("API-SPORTS fixture HTTP " + fixtureResponse.status);
           const fixturePayload = await fixtureResponse.json() as { response?: Array<Record<string, unknown>> };
@@ -481,7 +483,7 @@ export default {
           const events = Array.isArray(eventsPayload.response) ? eventsPayload.response : [];
           const fixtureInfo = fixture.fixture && typeof fixture.fixture === "object" ? fixture.fixture as Record<string, unknown> : {};
           const body = JSON.stringify({
-            provider: "API-SPORTS", eventId: identifier, statistics, events,
+            eventId: identifier, statistics, events,
             header: { home: home.name ?? null, away: away.name ?? null, status: fixtureInfo.status ?? null, date: fixtureInfo.date ?? null },
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais le fournisseur n'a pas encore publié de statistiques ni d'événements pour cet instant.",
             updatedAt: new Date().toISOString()
@@ -492,7 +494,7 @@ export default {
 
         if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && API_SPORTS_GAMES[sport]) {
           if (!env.API_SPORTS_KEY || !/^[0-9]{1,12}$/.test(identifier)) {
-            return Response.json({ provider: "API-SPORTS", eventId: identifier, statistics: [], events: [], notice: "Clé API-SPORTS ou identifiant de rencontre indisponible." }, { headers: JSON_HEADERS });
+            return Response.json({ eventId: identifier, statistics: [], events: [], notice: "Les statistiques de cette rencontre ne sont pas disponibles." }, { headers: JSON_HEADERS });
           }
           const base = API_SPORTS_GAMES[sport];
           const headers = { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" };
@@ -541,7 +543,7 @@ export default {
             }
           }
           const body = JSON.stringify({
-            provider: "API-SPORTS", eventId: identifier, statistics, events,
+            eventId: identifier, statistics, events,
             header: { home: home.name ?? null, away: away.name ?? null, status: game.status ?? null },
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais cette API ne fournit pas encore de statistiques détaillées disponibles pour cette discipline ou cet événement.",
             updatedAt: new Date().toISOString()
@@ -584,7 +586,7 @@ export default {
                 ...(Array.isArray(summary.commentary) ? summary.commentary : [])
               ];
               if (statistics.length || events.length) {
-                const body = JSON.stringify({ provider: "ESPN", eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
+                const body = JSON.stringify({ eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
                 await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
                 return new Response(body, { headers: JSON_HEADERS });
               }
@@ -603,7 +605,13 @@ export default {
         if (detail.endpoint === "team") upstreamUrl.searchParams.set("limit", String(Math.min(30, limit)));
         const upstream = await fetchWithTimeout(upstreamUrl.toString(), { headers: { Accept: "application/json" } }, 7000);
         if (!upstream.ok) throw new Error("SportScore HTTP " + upstream.status);
-        const body = await upstream.text();
+        const upstreamBody = await upstream.json() as Record<string, unknown>;
+        delete upstreamBody.provider;
+        delete upstreamBody.providers;
+        delete upstreamBody.source;
+        delete upstreamBody.sources;
+        delete upstreamBody.attribution;
+        const body = JSON.stringify(upstreamBody);
         await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch {
@@ -694,7 +702,7 @@ export default {
     }
 
     if (url.pathname === "/api/tv/videos" && request.method === "GET") {
-      const cacheKey = "tv:world-athletics:official-feed";
+      const cacheKey = "tv:official-feed:v2";
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -708,7 +716,7 @@ export default {
           const published = entry.match(/<published>([^<]+)<\/published>/)?.[1] ?? "";
           return { id, title, published, embedUrl: id ? "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=0&rel=0" : "" };
         }).filter((video) => /^[a-zA-Z0-9_-]{11}$/.test(video.id));
-        const payload = JSON.stringify({ provider: "World Athletics · chaîne officielle", videos, updatedAt: new Date().toISOString(), live: false });
+        const payload = JSON.stringify({ videos, updatedAt: new Date().toISOString(), live: false });
         await env.CACHE.put(cacheKey, payload, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(payload, { headers: JSON_HEADERS });
       } catch (error) {
@@ -719,17 +727,17 @@ export default {
 
     if (url.pathname === "/api/news" && request.method === "GET") {
       const query = (url.searchParams.get("q") || "sports actualités football basketball tennis").trim().slice(0, 120);
-      const cacheKey = "sports-news:v2:" + encodeURIComponent(query.toLowerCase());
+      const cacheKey = "sports-news:v3:" + encodeURIComponent(query.toLowerCase());
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const result = await getSportsNews(query);
-        const body = JSON.stringify({ query, articles: result.articles, fetchedAt: new Date().toISOString(), provider: result.provider, notice: result.notice ?? null });
+        const body = JSON.stringify({ query, articles: result.articles, fetchedAt: new Date().toISOString(), notice: result.notice ?? null });
         await env.CACHE.put(cacheKey, body, { expirationTtl: result.articles.length ? 300 : 60 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Sports news aggregation failed", error);
-        return Response.json({ query, articles: [], provider: "Mode de secours", notice: "Les sources d'actualités sont momentanément injoignables. Réessaie dans quelques instants." }, { headers: JSON_HEADERS });
+        return Response.json({ query, articles: [], notice: "Les actualités sont momentanément indisponibles. Réessaie dans quelques instants." }, { headers: JSON_HEADERS });
       }
     }
 
@@ -740,7 +748,7 @@ export default {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
       try {
         const query = sport
-          ? await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()
+          ? await env.DB.prepare("SELECT analysis_date AS date, sport, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()
           : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
         return Response.json({ analyses: query.results ?? [], date }, { headers: JSON_HEADERS });
       } catch {
@@ -780,7 +788,7 @@ export default {
       const start = new Date(end.getTime() - (days - 1) * 86400000);
       const from = start.toISOString().slice(0, 10);
       const to = end.toISOString().slice(0, 10);
-      const cacheKey = "stats-history:v3:" + sport + ":" + from + ":" + to;
+      const cacheKey = "stats-history:v4:" + sport + ":" + from + ":" + to;
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -876,8 +884,8 @@ export default {
         const body = JSON.stringify({
           sport, from: coverageFrom, to, requestedDays: days,
           coverageDays: new Set(results.map((match) => match.date)).size,
-          provider, matches: results, fetchedAt: new Date().toISOString(),
-          coverage: { requestedDays: days, returnedMatches: results.length, historicalApiConfigured: Boolean(env.API_SPORTS_KEY && sport === "football"), localArchiveUsed: localMatches.length > 0 }
+          matches: results, fetchedAt: new Date().toISOString(),
+          coverage: { requestedDays: days, returnedMatches: results.length, localArchiveUsed: localMatches.length > 0 }
         });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
@@ -891,7 +899,7 @@ export default {
       const city = (url.searchParams.get("city") || "").trim().slice(0, 100);
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
       if (!city || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Ville et date ISO requises." }, { status: 400, headers: JSON_HEADERS });
-      const cacheKey = "open-meteo:match:" + city.toLowerCase() + ":" + date;
+      const cacheKey = "match-weather:v2:" + city.toLowerCase() + ":" + date;
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       try {
@@ -905,7 +913,7 @@ export default {
         const geo = await geoResponse.json() as { results?: Array<{ name?: string; country?: string; latitude?: number; longitude?: number; elevation?: number; timezone?: string }> };
         const place = geo.results?.[0];
         if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
-          return Response.json({ provider: "Open-Meteo", available: false, message: "Coordonnées introuvables pour cette ville." }, { headers: JSON_HEADERS });
+          return Response.json({ available: false, message: "Coordonnées introuvables pour cette ville." }, { headers: JSON_HEADERS });
         }
         const weather = new URL("https://api.open-meteo.com/v1/forecast");
         weather.searchParams.set("latitude", String(place.latitude));
@@ -927,21 +935,21 @@ export default {
           windKph: payload.hourly?.wind_speed_10m?.[index] ?? null,
           weatherCode: payload.hourly?.weather_code?.[index] ?? null
         }));
-        const body = JSON.stringify({ provider: "Open-Meteo", available: hourly.length > 0, place: { name: place.name, country: place.country, latitude: place.latitude, longitude: place.longitude, elevationM: place.elevation ?? payload.elevation ?? null }, date, hourly, apiKeyRequired: false, note: "Prévisions météo du secteur géographique, pas mesure directe de l'état de la pelouse ou de l'intérieur du stade." });
+        const body = JSON.stringify({ available: hourly.length > 0, place: { name: place.name, country: place.country, latitude: place.latitude, longitude: place.longitude, elevationM: place.elevation ?? payload.elevation ?? null }, date, hourly, apiKeyRequired: false, note: "Prévisions météo du secteur géographique, pas mesure directe de l'état de la pelouse ou de l'intérieur du stade." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.warn("Open-Meteo match weather unavailable", city, date, error);
-        return Response.json({ provider: "Open-Meteo", available: false, error: "Prévisions météo indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ available: false, error: "Prévisions météo indisponibles." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 
     if (url.pathname === "/api/match-injuries" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
       if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (!env.API_SPORTS_KEY) return Response.json({ provider: "API-Football", available: false, requiresFreeApiKey: true, dailyRequestLimit: 100, message: "Une clé API-Sports gratuite est nécessaire pour vérifier les blessures et suspensions." }, { status: 503, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY) return Response.json({ available: false, message: "Les informations de disponibilité des joueurs ne sont pas configurées." }, { status: 503, headers: JSON_HEADERS });
       try {
-        const cacheKey = "api-sports:football:injuries:" + fixtureId;
+        const cacheKey = "match-injuries:v2:" + fixtureId;
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const response = await fetchWithTimeout("https://v3.football.api-sports.io/injuries?fixture=" + encodeURIComponent(fixtureId), {
@@ -961,21 +969,21 @@ export default {
             photo: feedText(player.photo, "")
           };
         });
-        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 21600, dailyRequestLimit: 100, message: injuries.length ? "Indisponibilités publiées par le fournisseur ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée par le fournisseur pour cette rencontre." });
+        const body = JSON.stringify({ fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), message: injuries.length ? "Indisponibilités signalées pour cette rencontre ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée pour cette rencontre." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.warn("API-Football injuries unavailable", fixtureId, error);
-        return Response.json({ provider: "API-Football", available: false, error: "Les blessures et suspensions sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ available: false, error: "Les informations de disponibilité des joueurs sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
       if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (!env.API_SPORTS_KEY) return Response.json({ provider: "API-Football", available: false, requiresFreeApiKey: true, dailyRequestLimit: 100, message: "Le forfait gratuit existe sans carte bancaire ; ajoute sa clé dans le secret API_SPORTS_KEY pour récupérer les cotes réelles." }, { status: 503, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY) return Response.json({ available: false, message: "Les cotes réelles des bookmakers ne sont pas disponibles pour cette rencontre." }, { status: 503, headers: JSON_HEADERS });
       try {
-        const cacheKey = "api-sports:football:odds:" + fixtureId;
+        const cacheKey = "bookmaker-odds:v2:" + fixtureId;
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const endpoint = "https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId);
@@ -997,21 +1005,21 @@ export default {
             })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
           })) : []
         })) : []);
-        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 10800, dailyRequestLimit: 100, message: bookmakers.length ? "Cotes bookmaker réelles fournies par l'API." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
+        const body = JSON.stringify({ fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 10800 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Bookmaker odds unavailable", fixtureId, error);
-        return Response.json({ provider: "API-Football", available: false, error: "Les cotes bookmaker sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ available: false, error: "Les cotes des bookmakers sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 
     if (url.pathname === "/api/intelligence/ratings" && request.method === "GET") {
       try {
-        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v1:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
+        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v2:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const rows=SPORTS[sport]?await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all():await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
-        const body=JSON.stringify({model:"M Sports Contextual Elo v2",source:"D1 trained ratings",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
+        const body=JSON.stringify({model:"M Sports",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
@@ -1029,19 +1037,18 @@ export default {
           await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 3600 }).catch(() => undefined);
           return rows;
         };
-        const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, providerRows, trainingDataBySport] = await Promise.all([
+        const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, trainingDataBySport] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
-          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
-          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10").all(),
+          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10").all(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
-          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all(),
           loadTrainingCoverage()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
-          model: state.model_version || "M Sports Calibrated Elo v6 · initialisation",
+          model: "M Sports",
           algorithm: state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique et validation par discipline",
           status: state.training_status || latestRun?.status || "collecting",
           sampleCount: Number(state.sample_count || latestRun?.sampleCount || 0),
@@ -1057,17 +1064,14 @@ export default {
           openFootballFixtureCount: openFootballCount?.total ?? 0,
           trainedAt: state.trained_at || latestRun?.completedAt || null,
           lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
-          lastError: state.last_error || latestRun?.errorMessage || null,
+          lastError: state.last_error ? "Une erreur technique a été enregistrée." : null,
           latestRun: latestRun || null,
           recentRuns: recentRuns.results ?? [],
           trainingDataBySport: trainingDataBySport,
-          providers: providerRows.results ?? [],
           contextualSamples: Number(state.contextual_samples || 0),
           featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),
           activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
-          bookmakerOdds: { provider: "API-Football / API-Sports", freePlan: true, configured: Boolean(env.API_SPORTS_KEY), dailyRequestLimit: 100, note: "Clé gratuite nécessaire pour accéder aux cotes et blessures." },
-          weatherProvider: { provider: "Open-Meteo", apiKeyRequired: false },
           note: "Validation chronologique préquentielle, comparée à une référence majoritaire et détaillée par sport ; aucune garantie sur les prochains matchs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
@@ -1081,9 +1085,9 @@ export default {
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
         if (view === "picks") {
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
-          return Response.json({ predictions: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
+          return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
         }
         if (view === "history") {
           const now = new Date().toISOString();
@@ -1156,7 +1160,7 @@ export default {
                   AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
               )
           `).bind(now).run();
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, provider, created_at AS createdAt, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
         }
@@ -1168,7 +1172,7 @@ export default {
         return Response.json({ total: totals?.total ?? 0, upcoming: upcoming?.total ?? 0, bySport: bySport.results ?? [], note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("AI prediction archive unavailable", error);
-        return Response.json({ error: "Les statistiques et pronostics de l'IA sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Statistics et M Predictions sont momentanément indisponibles." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -1183,7 +1187,7 @@ export default {
       }
       if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
       const selectedSports = selectedSport === "all" ? ["football", "basketball", "tennis", "cricket", "rugby", "baseball", "motorsport", "hockey"] : [selectedSport];
-      const cacheKey = "upcoming:v2:" + from + ":" + to + ":" + selectedSport;
+      const cacheKey = "upcoming:v3:" + from + ":" + to + ":" + selectedSport;
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
@@ -1230,6 +1234,20 @@ export default {
           if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") allMatches.push({ ...match, sport, source: source || "Source sportive connectée" });
         }
       }
+      // Merge the already-verified local schedule so an upstream outage or
+      // partial league response does not hide fixtures previously synchronized.
+      try {
+        const nextDay = new Date(toMs + 86400000).toISOString().slice(0, 10);
+        const placeholders = selectedSports.map(() => "?").join(",");
+        const saved = await env.DB.prepare(
+          "SELECT f.id, f.provider_fixture_id, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id IN (" + placeholders + ") AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 500"
+        ).bind(...selectedSports, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;provider_fixture_id?:string}>();
+        for (const row of saved.results ?? []) {
+          allMatches.push({ ...row, id: row.provider_fixture_id ?? row.id, source: "local-snapshot" });
+        }
+      } catch (error) {
+        console.warn("Saved upcoming fixtures unavailable", error);
+      }
       const seen = new Set<string>();
       const unique = allMatches.filter((match) => {
         const teams = feedTeams(match);
@@ -1239,7 +1257,7 @@ export default {
         seen.add(key);
         return true;
       }).sort((a, b) => Date.parse(feedText(a.start_time ?? a.dateEvent ?? a.date, "")) - Date.parse(feedText(b.start_time ?? b.dateEvent ?? b.date, "")));
-      const body = JSON.stringify({ from, to, matches: unique, providers: [...new Set(unique.map((match) => match.source))], apiSportsConfigured: Boolean(env.API_SPORTS_KEY), scheduleCoverageLimited: thesportsdbRequestCount >= maxTheSportsDbRequests, scheduleRequestsUsed: thesportsdbRequestCount, fetchedAt: new Date().toISOString() });
+      const body = JSON.stringify({ from, to, matches: unique.map(({source: _source, provider: _provider, ...match}) => match), fetchedAt: new Date().toISOString() });
       await env.CACHE.put(cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
       return new Response(body, { headers: JSON_HEADERS });
     }
@@ -1404,18 +1422,21 @@ export default {
         }
       }
 
-      const provider = [
-        LIVE_SPORTS.has(sport) ? "SportScore" : null,
-        liveSource.includes("ESPN") ? "ESPN (flux public non officiel)" : null,
-        DAILY_SCHEDULE_SPORTS.has(sport) ? "TheSportsDB" : null
-      ].filter(Boolean).join(" + ") || "Aucune source gratuite configurée";
+      const publicMatches = liveMatches.map((raw) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+        const { provider: internalProvider, source: _source, ...match } = raw as Record<string, unknown>;
+        return { ...match, provider: publicProviderRef(internalProvider) };
+      });
+      const publicEvents = dayEvents.map((raw) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+        const { provider: _provider, source: _source, ...event } = raw as Record<string, unknown>;
+        return event;
+      });
       return Response.json({
         sport,
         date,
-        matches: liveMatches,
-        events: dayEvents,
-        provider,
-        sources: { live: liveSource, schedule: scheduleSource },
+        matches: publicMatches,
+        events: publicEvents,
         fallbackRange,
         notice: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
           ? "Les flux en direct ne sont pas entièrement actualisés. Voici le dernier instantané enregistré ; vérifie l'heure des rencontres avant de l'utiliser."

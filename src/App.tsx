@@ -1115,7 +1115,7 @@ export default function App() {
               <article className="stats-overview-card"><small>ÉQUIPES ANALYSÉES</small><strong>{teams.size}</strong><span>avec résultats vérifiés</span></article>
               <article className="stats-overview-card"><small>ÉQUIPE LA PLUS VICTORIEUSE</small><strong className="stats-leader-name">{leader?.name??"—"}</strong><span>{leader?leader.won+" victoires":"Données insuffisantes"}</span></article>
             </div>
-            <div className="stats-source-note"><span>Source : <b>{historyProvider||"—"}</b></span><span>Couverture réelle : <b>{historyCoverage.coverageDays?historyCoverage.coverageDays+" / "+historyCoverage.requestedDays+" jours":"Non déterminée"}</b></span><span>Période : <b>{historyCoverage.from&&historyCoverage.to?historyCoverage.from+" → "+historyCoverage.to:"—"}</b></span><span>Les tirs et tirs cadrés ne sont pas fournis par toutes les sources.</span></div>
+            <div className="stats-source-note"><span>Source : <b>{historyProvider||"—"}</b></span><span>Fenêtre interrogée : <b>{historyCoverage.coverageDays?historyCoverage.coverageDays+" / "+historyCoverage.requestedDays+" jours":"Non déterminée"}</b></span><span>Période : <b>{historyCoverage.from&&historyCoverage.to?historyCoverage.from+" → "+historyCoverage.to:"—"}</b></span><span>Les tirs et tirs cadrés ne sont pas fournis par toutes les sources.</span></div>
             <section className="team-comparison-panel">
               <div className="team-comparison-heading"><div><b>COMPARAISON DIRECTE</b><small>Compare deux équipes sur les matchs réellement reçus pendant la période.</small></div></div>
               <div className="team-comparison-selects">

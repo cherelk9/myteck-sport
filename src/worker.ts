@@ -24,6 +24,7 @@ const SPORTS: Record<string, string> = {
   "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
+const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 // Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
@@ -57,7 +58,7 @@ async function runOpenAICompatibleAI(provider: "Groq" | "OpenRouter", key: strin
       ...(provider === "OpenRouter" ? { "HTTP-Referer": "https://myteck-sport.cherel-ongouda.workers.dev", "X-Title": "MYTECK SPORT" } : {}) },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: false })
   });
-  if (!response.ok) throw new Error(provider + " HTTP " + response.status);
+  if (!response.ok) throw new Error(provider + " HTTP " + response.status + " retry-after=" + (response.headers.get("retry-after") || ""));
   const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
   const answer = payload.choices?.[0]?.message?.content?.trim();
   if (!answer) throw new Error(provider + " a retourné une réponse vide");
@@ -72,7 +73,7 @@ async function runGeminiAI(key: string, messages: AIMessage[], maxTokens: number
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, temperature } })
   });
-  if (!response.ok) throw new Error("Gemini HTTP " + response.status);
+  if (!response.ok) throw new Error("Gemini HTTP " + response.status + " retry-after=" + (response.headers.get("retry-after") || ""));
   const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const answer = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
   if (!answer) throw new Error("Gemini a retourné une réponse vide");
@@ -92,13 +93,19 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
   }});
   let lastError: unknown;
   for (const attempt of attempts) {
-    if (await env.CACHE.get("ai:cooldown:" + attempt.name)) continue;
+    const cooldownUntil = Number(await env.CACHE.get("ai:cooldown:" + attempt.name) || 0);
+    if (cooldownUntil > Date.now()) continue;
     try { return await attempt.run(); }
     catch (error) {
       lastError = error;
       console.warn("M SPORT provider fallback", attempt.name, error);
-      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded/i.test(String(error))) {
-        await env.CACHE.put("ai:cooldown:" + attempt.name, "1", { expirationTtl: 3600 }).catch(() => undefined);
+      const failure = String(error);
+      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded|5\\d\\d/i.test(failure)) {
+        const retry = failure.match(/retry-after=([0-9]{1,5})/i);
+        const status = failure.match(/HTTP ([0-9]{3})/i)?.[1] || "";
+        const seconds = retry ? Math.min(86400, Math.max(5, Number(retry[1]))) :
+          status === "429" ? 60 : status === "402" || status === "401" || status === "403" ? 900 : 30;
+        await env.CACHE.put("ai:cooldown:" + attempt.name, String(Date.now() + seconds * 1000), { expirationTtl: seconds }).catch(() => undefined);
       }
     }
   }
@@ -378,8 +385,8 @@ export default {
     if (detail) {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const identifier = (url.searchParams.get(detail.needs) || "").trim().toLowerCase();
-      if (!LIVE_SPORTS.has(sport)) {
-        return Response.json({ error: "Cette source détaillée ne couvre pas encore cette discipline." }, { status: 400, headers: JSON_HEADERS });
+      if (!MATCH_DETAIL_SPORTS.has(sport)) {
+        return Response.json({ error: "Cette discipline ne dispose pas encore d'un fournisseur de statistiques de match connecté." }, { status: 400, headers: JSON_HEADERS });
       }
       if (!/^[a-z0-9-]{2,80}$/.test(identifier)) {
         return Response.json({ error: "Identifiant de compétition, équipe, joueur ou match invalide." }, { status: 400, headers: JSON_HEADERS });
@@ -395,19 +402,28 @@ export default {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
 
-        if (detail.endpoint === "match" && requestedProvider === "API-SPORTS" && sport === "football") {
+        if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && sport === "football") {
           if (!env.API_SPORTS_KEY || !/^[0-9]{1,12}$/.test(identifier)) {
-            return Response.json({ provider: "API-SPORTS", statistics: [], events: [], notice: "La clé API-SPORTS ou l'identifiant de rencontre est indisponible." }, { headers: JSON_HEADERS });
+            return Response.json({ provider: "API-SPORTS", eventId: identifier, statistics: [], events: [], notice: "La clé API-SPORTS ou l'identifiant de rencontre est indisponible." }, { headers: JSON_HEADERS });
           }
-          const endpoint = "https://v3.football.api-sports.io/fixtures?id=" + encodeURIComponent(identifier);
-          const upstream = await fetch(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
-          if (!upstream.ok) throw new Error("API-SPORTS live fixture HTTP " + upstream.status);
-          const payload = await upstream.json() as { response?: Array<Record<string, unknown>> };
-          const fixture = payload.response?.[0] ?? {};
+          const headers = { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" };
+          const fixtureUrl = "https://v3.football.api-sports.io/fixtures?id=" + encodeURIComponent(identifier);
+          const statisticsUrl = "https://v3.football.api-sports.io/fixtures/statistics?fixture=" + encodeURIComponent(identifier);
+          const eventsUrl = "https://v3.football.api-sports.io/fixtures/events?fixture=" + encodeURIComponent(identifier);
+          const [fixtureResponse, statisticsResponse, eventsResponse] = await Promise.all([
+            fetch(fixtureUrl, { headers }),
+            fetch(statisticsUrl, { headers }),
+            fetch(eventsUrl, { headers })
+          ]);
+          if (!fixtureResponse.ok) throw new Error("API-SPORTS fixture HTTP " + fixtureResponse.status);
+          const fixturePayload = await fixtureResponse.json() as { response?: Array<Record<string, unknown>> };
+          const statisticsPayload: { response?: Array<Record<string, unknown>> } = statisticsResponse.ok ? await statisticsResponse.json() as { response?: Array<Record<string, unknown>> } : {};
+          const eventsPayload: { response?: Array<Record<string, unknown>> } = eventsResponse.ok ? await eventsResponse.json() as { response?: Array<Record<string, unknown>> } : {};
+          const fixture = fixturePayload.response?.[0] ?? {};
           const teams = fixture.teams && typeof fixture.teams === "object" ? fixture.teams as Record<string, unknown> : {};
           const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : {};
           const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : {};
-          const statisticsRaw = Array.isArray(fixture.statistics) ? fixture.statistics as Array<Record<string, unknown>> : [];
+          const statisticsRaw = Array.isArray(statisticsPayload.response) ? statisticsPayload.response : [];
           const statMap = new Map<string, { home: string | null; away: string | null }>();
           for (const teamStats of statisticsRaw) {
             const team = teamStats.team && typeof teamStats.team === "object" ? teamStats.team as Record<string, unknown> : {};
@@ -423,14 +439,69 @@ export default {
             }
           }
           const statistics = [...statMap.entries()].map(([name, values]) => ({ name, home: values.home, away: values.away }));
-          const events = Array.isArray(fixture.events) ? fixture.events : [];
+          const events = Array.isArray(eventsPayload.response) ? eventsPayload.response : [];
+          const fixtureInfo = fixture.fixture && typeof fixture.fixture === "object" ? fixture.fixture as Record<string, unknown> : {};
           const body = JSON.stringify({
             provider: "API-SPORTS", eventId: identifier, statistics, events,
-            header: { home: home.name ?? null, away: away.name ?? null, status: fixture.fixture && typeof fixture.fixture === "object" ? (fixture.fixture as Record<string, unknown>).status ?? null : null },
-            notice: statistics.length ? null : "Le fournisseur n'a pas encore publié de statistiques chiffrées pour cette rencontre ou cette compétition.",
+            header: { home: home.name ?? null, away: away.name ?? null, status: fixtureInfo.status ?? null, date: fixtureInfo.date ?? null },
+            notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais le fournisseur n'a pas encore publié de statistiques ni d'événements pour cet instant.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(cacheKey, body, { expirationTtl: 60 }).catch(() => undefined);
+          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          return new Response(body, { headers: JSON_HEADERS });
+        }
+
+        if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && API_SPORTS_GAMES[sport]) {
+          if (!env.API_SPORTS_KEY || !/^[0-9]{1,12}$/.test(identifier)) {
+            return Response.json({ provider: "API-SPORTS", eventId: identifier, statistics: [], events: [], notice: "Clé API-SPORTS ou identifiant de rencontre indisponible." }, { headers: JSON_HEADERS });
+          }
+          const base = API_SPORTS_GAMES[sport];
+          const headers = { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" };
+          const gameUrl = base + "/games?id=" + encodeURIComponent(identifier);
+          const gameResponse = await fetch(gameUrl, { headers });
+          if (!gameResponse.ok) throw new Error("API-SPORTS " + sport + " game HTTP " + gameResponse.status);
+          const gamePayload = await gameResponse.json() as { response?: Array<Record<string, unknown>> };
+          const game = gamePayload.response?.[0] ?? {};
+          const teams = game.teams && typeof game.teams === "object" ? game.teams as Record<string, unknown> : {};
+          const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : {};
+          const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : {};
+          let statistics: Array<{ name: string; home: string | null; away: string | null }> = [];
+          let events: Array<Record<string, unknown>> = [];
+          if (sport === "basketball") {
+            const statsResponse = await fetch(base + "/games/statistics/teams?id=" + encodeURIComponent(identifier), { headers });
+            if (statsResponse.ok) {
+              const statsPayload = await statsResponse.json() as { response?: Array<Record<string, unknown>> };
+              const map = new Map<string, { home: string | null; away: string | null }>();
+              for (const row of statsPayload.response ?? []) {
+                const team = row.team && typeof row.team === "object" ? row.team as Record<string, unknown> : {};
+                const isHome = String(team.id ?? team.name ?? "") === String(home.id ?? home.name ?? "");
+                const raw = row.statistics && typeof row.statistics === "object" ? row.statistics as Record<string, unknown> : {};
+                for (const [key, rawValue] of Object.entries(raw)) {
+                  const value = rawValue && typeof rawValue === "object"
+                    ? ((rawValue as Record<string, unknown>).total ?? (rawValue as Record<string, unknown>).value ?? rawValue)
+                    : rawValue;
+                  const pair = map.get(key) ?? { home: null, away: null };
+                  if (isHome) pair.home = value == null ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
+                  else pair.away = value == null ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
+                  map.set(key, pair);
+                }
+              }
+              statistics = [...map.entries()].map(([name, values]) => ({ name, ...values }));
+            }
+          } else if (sport === "hockey") {
+            const eventsResponse = await fetch(base + "/games/events?game=" + encodeURIComponent(identifier), { headers });
+            if (eventsResponse.ok) {
+              const eventsPayload = await eventsResponse.json() as { response?: Array<Record<string, unknown>> };
+              events = eventsPayload.response ?? [];
+            }
+          }
+          const body = JSON.stringify({
+            provider: "API-SPORTS", eventId: identifier, statistics, events,
+            header: { home: home.name ?? null, away: away.name ?? null, status: game.status ?? null },
+            notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais cette API ne fournit pas encore de statistiques détaillées disponibles pour cette discipline ou cet événement.",
+            updatedAt: new Date().toISOString()
+          });
+          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -772,7 +843,7 @@ export default {
         else if (localMatches.length && !providerMatches.length) provider = "Cloudflare D1 · résultats conservés";
         const body = JSON.stringify({
           sport, from: coverageFrom, to, requestedDays: days,
-          coverageDays: Math.max(1, Math.floor((new Date(to + "T00:00:00Z").getTime() - new Date(coverageFrom + "T00:00:00Z").getTime()) / 86400000) + 1),
+          coverageDays: new Set(results.map((match) => match.date)).size,
           provider, matches: results, fetchedAt: new Date().toISOString(),
           coverage: { requestedDays: days, returnedMatches: results.length, historicalApiConfigured: Boolean(env.API_SPORTS_KEY && sport === "football"), localArchiveUsed: localMatches.length > 0 }
         });

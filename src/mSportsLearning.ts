@@ -210,6 +210,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const separator = identity.indexOf("|");
     ratingRows.push({ sport: identity.slice(0, separator), team: names.get(identity) ?? identity.slice(separator + 1), rating: Math.round(rating * 100) / 100, matches: counts.get(identity) ?? 0 });
   }
+  const pct = (count: number) => ordered.length ? Math.round(count / ordered.length * 1000) / 10 : 0;
   const validationBySport: EloTrainingResult["validationBySport"] = {};
   const balancedScores: number[] = [];
   for (const [sport, metrics] of sportValidation) {

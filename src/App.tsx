@@ -635,8 +635,7 @@ export default function App() {
         }
       } catch (error) {
         if (!cancelled) {
-          setUpcomingMatches([]);
-          setUpcomingError(error instanceof Error ? error.message : "Agenda sportive indisponible.");
+          setUpcomingError(error instanceof Error ? error.message : "Agenda sportive indisponible. Les dernières rencontres chargées restent affichées.");
         }
       } finally {
         if (!cancelled) setUpcomingLoading(false);
@@ -1304,7 +1303,15 @@ export default function App() {
         <div className="picks-controls">
           <label>Sport<select value={picksSport} onChange={(event) => { const sport = event.target.value; setPicksSport(sport); setPicksLeague(sport === "football" ? "epl" : sport === "basketball" ? "nba" : sport === "baseball" ? "mlb" : sport === "hockey" ? "nhl" : sport === "american-football" ? "nfl" : sport === "australian-football" ? "afl" : sport === "rugby" ? "nrl" : sport === "combat" ? "ufc" : sport); }}>{[["football","Football"],["basketball","Basketball"],["baseball","Baseball"],["hockey","Hockey"],["cricket","Cricket"],["tennis","Tennis"],["american-football","Football américain"],["australian-football","Football australien"],["rugby","Rugby à XIII"],["combat","MMA / UFC"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label>Compétition<select value={picksLeague} onChange={(event) => setPicksLeague(event.target.value)}>{(picksSport === "football" ? [["epl","Premier League"],["championship","Championship"],["laliga","La Liga"],["seriea","Serie A"],["bundesliga","Bundesliga"],["ligue1","Ligue 1"],["mls","MLS"],["brasileirao","Brasileirão"],["worldcup","Coupe du monde"],["aleague","A-League"]] : picksSport === "basketball" ? [["nba","NBA"],["wnba","WNBA"],["ncaab","NCAA Basketball"]] : picksSport === "baseball" ? [["mlb","MLB"]] : picksSport === "hockey" ? [["nhl","NHL"]] : picksSport === "cricket" ? [["cricket","Cricket · ligues couvertes"]] : picksSport === "tennis" ? [["tennis","WTA"]] : picksSport === "american-football" ? [["nfl","NFL"],["ncaaf","NCAA Football"]] : picksSport === "australian-football" ? [["afl","AFL"]] : picksSport === "rugby" ? [["nrl","NRL"]] : [["ufc","UFC"]]).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <button onClick={() => { setPicksError(""); setPicks([]); setPicksLoading(true); fetch("/api/picks?sport="+picksSport+"&league="+picksLeague,{cache:"no-store"}).then(async r=>{const p=await r.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;error?:string};if(!r.ok)throw new Error(p.error||"Indisponible");setPicks(p.picks??[]);setPicksWatchlist(p.watchlist??[]);}).catch(e=>setPicksError(e instanceof Error?e.message:"Flux indisponible")).finally(()=>setPicksLoading(false)); }} disabled={!online || picksLoading}>↻ Actualiser</button>
+          <button onClick={() => {
+            setPicksError(""); setPicksLoading(true);
+            const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+            fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague),{cache:"no-store"})
+              .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
+              .then(payload=>{const saved={picks:payload.picks??[],watchlist:payload.watchlist??[],savedAt:new Date().toISOString()};setPicks(saved.picks);setPicksWatchlist(saved.watchlist);try{localStorage.setItem(cacheKey,JSON.stringify(saved));}catch{/* storage may be full or disabled */}})
+              .catch(error=>{let restored=false;try{const raw=localStorage.getItem(cacheKey);if(raw){const saved=JSON.parse(raw) as {picks?:typeof picks;watchlist?:typeof picksWatchlist;savedAt?:string};if(Array.isArray(saved.picks)){setPicks(saved.picks);setPicksWatchlist(Array.isArray(saved.watchlist)?saved.watchlist:[]);restored=true;}}}catch{/* keep the last in-memory results */}setPicksError(restored?"Actualisation impossible. Les dernières estimations enregistrées restent affichées.":error instanceof Error?error.message:"Estimations momentanément indisponibles.");})
+              .finally(()=>setPicksLoading(false));
+          }} disabled={!online || picksLoading}>↻ Actualiser</button>
         </div>
         <div className="picks-key"><span><i className="high"/>Confiance élevée</span><span><i className="lean"/>Tendance</span><span><i className="low"/>Faible confiance</span></div>
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}

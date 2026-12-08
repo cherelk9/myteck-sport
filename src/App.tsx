@@ -370,12 +370,37 @@ export default function App() {
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").then(async (registration) => {
-        if ("Notification" in window && Notification.permission === "granted") {
-          const subscription = await registration.pushManager.getSubscription().catch(() => null);
-          setPushState(subscription ? "Alertes activées" : "Réactiver les alertes");
+      navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(async (registration) => {
+        await navigator.serviceWorker.ready;
+        if (!("Notification" in window) || !("PushManager" in window)) {
+          setPushState("Non pris en charge");
+          return;
         }
-      }).catch(() => undefined);
+        if (Notification.permission === "granted") {
+          const subscription = await registration.pushManager.getSubscription().catch(() => null);
+          if (subscription) {
+            // Reconcile the browser's local subscription with D1 on every launch.
+            // A local subscription alone does not mean the server can reach this device.
+            const saved = await fetch("/api/push/subscribe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(subscription.toJSON()),
+              cache: "no-store"
+            });
+            if (!saved.ok) throw new Error("Enregistrement serveur indisponible");
+            setPushState("Alertes activées");
+          } else {
+            setPushState("Réactiver les alertes");
+          }
+        } else if (Notification.permission === "denied") {
+          setPushState("Autorisation refusée · Réglages");
+        } else {
+          setPushState("Activer les alertes");
+        }
+      }).catch((error) => {
+        console.warn("Push registration reconciliation failed", error);
+        setPushState("Réessayer l’activation");
+      });
     }
     pruneExpiredSnapshots().catch(() => undefined);
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
@@ -915,8 +940,12 @@ export default function App() {
         const error = await saved.json() as { error?: string };
         throw new Error(error.error || "Enregistrement push impossible.");
       }
+      const test = await fetch("/api/push/test", { method: "POST", cache: "no-store" });
+      const testPayload = await test.json() as { ok?: boolean; error?: string; sent?: number };
+      if (!test.ok || !testPayload.ok) {
+        throw new Error(testPayload.error || "L’abonnement est enregistré, mais le test de notification distante a échoué.");
+      }
       setPushState("Alertes activées");
-      await registration.showNotification("MYTECK SPORT", { body: "Les notifications sportives sont activées sur cet appareil.", icon: "/icons/myteck-sport-emblem.png?v=7" });
     } catch (error) {
       setPushState(error instanceof Error ? error.message : "Activation impossible");
     }
@@ -1057,7 +1086,7 @@ export default function App() {
         return <div className="page-loading-overlay" role="status" aria-live="polite"><div className="page-loading-card"><span className="football-loader" aria-hidden="true">⚽</span><b>{label}</b><small>MYTECK SPORT · Chargement intelligent</small></div></div>;
       })()}
       {installHelpOpen && <section className="install-help-panel" role="dialog" aria-label="Installer MYTECK SPORT"><button className="install-help-close" onClick={() => setInstallHelpOpen(false)} aria-label="Fermer">×</button><div className="eyebrow">APPLICATION MYTECK SPORT</div><h2>Installer sur cet appareil</h2><p><b>iPhone / iPad :</b> ouvre le menu Partager de Safari, puis choisis « Sur l’écran d’accueil » et « Ajouter ».</p><p><b>Android :</b> ouvre le menu du navigateur puis choisis « Installer l’application » ou « Ajouter à l’écran d’accueil ».</p><p><b>Ordinateur :</b> utilise l’icône d’installation affichée dans la barre d’adresse, si ton navigateur la propose.</p><small>Une fois installée, l’application peut fonctionner hors ligne et recevoir les alertes si les notifications sont autorisées et configurées.</small></section>}
-      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div><button className={soundEnabled?"sound-toggle active":"sound-toggle"} onClick={()=>{const next=!soundEnabled;setSoundEnabled(next);localStorage.setItem("myteck-sport-sound-enabled",String(next));if(next)playSportNotificationSound();}}>{soundEnabled?"Son activé":"Activer le son"}</button>{ "Notification" in window && Notification.permission !== "granted" && <button onClick={() => void enablePushNotifications()}>{pushState}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button disabled={notificationAction || !notifications.length} onClick={async () => { if (!window.confirm("Supprimer toutes les notifications ? Cette action est définitive.")) return; setNotificationAction(true); try { const response=await fetch("/api/notifications",{method:"DELETE"}); if(!response.ok) throw new Error("Suppression impossible"); setNotifications([]); localStorage.setItem("myteck-sport-notifications-v1","[]"); setToast(null); } catch { window.alert("Impossible de supprimer toutes les notifications. Réessaie."); } finally { setNotificationAction(false); } }}>{notificationAction?"Suppression…":"Tout supprimer"}</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <div key={item.id} className={item.read ? "notification-item" : "notification-item unread"}><button className="notification-open" onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button><button className="notification-delete" aria-label={"Supprimer "+item.title} disabled={notificationAction} onClick={async (event)=>{event.stopPropagation();setNotificationAction(true);try{const response=await fetch("/api/notifications?id="+encodeURIComponent(item.id),{method:"DELETE"});if(!response.ok)throw new Error("Suppression impossible");const updated=notifications.filter(entry=>entry.id!==item.id);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));if(toast?.id===item.id)setToast(null);}catch{window.alert("Impossible de supprimer cette notification.");}finally{setNotificationAction(false);}}}>×</button></div>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
+      {notificationsOpen && <section className="notification-center" aria-label="Centre de notifications"><div className="notification-center-head"><div><div className="eyebrow">MYTECK SPORT</div><h2>Notifications</h2></div><button className={soundEnabled?"sound-toggle active":"sound-toggle"} onClick={()=>{const next=!soundEnabled;setSoundEnabled(next);localStorage.setItem("myteck-sport-sound-enabled",String(next));if(next)playSportNotificationSound();}}>{soundEnabled?"Son activé":"Activer le son"}</button>{ "Notification" in window && pushState !== "Alertes activées" && <button onClick={() => void enablePushNotifications()}>{pushState || "Activer les alertes"}</button>}<button onClick={() => { const cleared = notifications.map((item) => ({ ...item, read: true })); setNotifications(cleared); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(cleared)); }}>Tout lire</button><button disabled={notificationAction || !notifications.length} onClick={async () => { if (!window.confirm("Supprimer toutes les notifications ? Cette action est définitive.")) return; setNotificationAction(true); try { const response=await fetch("/api/notifications",{method:"DELETE"}); if(!response.ok) throw new Error("Suppression impossible"); setNotifications([]); localStorage.setItem("myteck-sport-notifications-v1","[]"); setToast(null); } catch { window.alert("Impossible de supprimer toutes les notifications. Réessaie."); } finally { setNotificationAction(false); } }}>{notificationAction?"Suppression…":"Tout supprimer"}</button><button aria-label="Fermer" onClick={() => setNotificationsOpen(false)}>×</button></div>{notifications.length ? notifications.map((item) => <div key={item.id} className={item.read ? "notification-item" : "notification-item unread"}><button className="notification-open" onClick={() => { const updated = notifications.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry); setNotifications(updated); localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(updated)); setNotificationsOpen(false); window.location.href = item.href; }}><b>{item.title}</b><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR")}</small></button><button className="notification-delete" aria-label={"Supprimer "+item.title} disabled={notificationAction} onClick={async (event)=>{event.stopPropagation();setNotificationAction(true);try{const response=await fetch("/api/notifications?id="+encodeURIComponent(item.id),{method:"DELETE"});if(!response.ok)throw new Error("Suppression impossible");const updated=notifications.filter(entry=>entry.id!==item.id);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));if(toast?.id===item.id)setToast(null);}catch{window.alert("Impossible de supprimer cette notification.");}finally{setNotificationAction(false);}}}>×</button></div>) : <p className="notification-empty">Aucune notification pour le moment. Les événements détectés pendant la synchronisation apparaîtront ici.</p>}</section>}
       {toast && <aside className={"live-notification-toast sport-toast " + toast.kind} role="status" aria-live="polite">
         <span className="live-notification-icon">{toast.kind === "goal" ? "⚽" : toast.kind === "news" ? "📰" : toast.kind === "analysis" ? "✳" : toast.kind === "live" ? "🔴" : "🏟️"}</span>
         <span className="live-notification-copy"><b>{toast.title}</b><small>{toast.message}</small></span>

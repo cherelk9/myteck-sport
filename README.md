@@ -13,7 +13,7 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 
 ## Fournisseurs de données
 - SportScore : flux de matchs récents/en direct pour football, basketball, cricket et tennis. Offre développeur gratuite sans clé annoncée, environ 10 000 requêtes / 24 h / IP, attribution visible et lien dofollow requis.
-- TheSportsDB : calendriers journaliers pour football, basketball et rugby. L'application applique un plafond de 3 appels par jour via D1 et met chaque réponse en cache 24 heures.
+- TheSportsDB : calendrier de secours, réponse limitée par le fournisseur (jusqu'à 3 événements sur l'offre gratuite) et cache local. Son offre gratuite est destinée au développement et aux tests ; avant une ouverture publique ou commerciale, remplacer cette source ou obtenir une licence/autorisation adaptée.
 - Les réponses live SportScore sont mises en cache environ 60 secondes.
 - La disponibilité, les ligues couvertes et la fraîcheur dépendent des fournisseurs. Volleyball, handball, baseball et motorsport sont au catalogue, mais attendent encore une source de calendrier/score connectée.
 - Aucune vidéo de match n'est diffusée sans autorisation explicite du détenteur des droits.
@@ -24,7 +24,8 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - API à la demande pour fiches équipes, fiches joueurs et détails de match.
 - M SPORT utilise Cloudflare Workers AI (GLM-4.7-Flash) pour produire une analyse en français à partir des seules informations de la rencontre.
 - Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
-- Le quota applicatif est limité à 5 analyses par jour pour l'ensemble de l'application afin de protéger l'allocation gratuite Cloudflare Workers AI.
+- Les probabilités Bet Better sont des estimations du modèle et ses fair odds sont des cotes théoriques, jamais des cotes de bookmakers. Aucune cote bookmaker n'est publiée par ce flux.
+- Le quota applicatif est techniquement limité à 5 analyses automatiques par jour pour l'ensemble de l'application. Les disciplines tournent quotidiennement afin de répartir l'accès à Workers AI gratuit.
 - L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
 
 ## Base de données distante

@@ -1373,10 +1373,12 @@ export default {
       }
 
       if (!liveMatches.length && !dayEvents.length) {
-        const tomorrow = new Date(parsedDate.getTime() + 86400000).toISOString().slice(0, 10);
+        // If every upstream feed is empty or unavailable, widen the local snapshot
+        // to seven days so a temporary outage does not leave the whole screen blank.
+        const rangeEnd = new Date(parsedDate.getTime() + 7 * 86400000).toISOString().slice(0, 10);
         const stored = await env.DB.prepare(
           "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
-        ).bind(sport, date + "T00:00:00", tomorrow + "T00:00:00").all<FeedMatch>();
+        ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
         liveMatches = (stored.results ?? []).map((row) => ({
           ...row,
           id: row.provider_fixture_id ?? row.id,
@@ -1385,7 +1387,10 @@ export default {
           home_score: row.home_score,
           away_score: row.away_score
         }));
-        if (liveMatches.length) liveSource = "Cloudflare D1 · instantané sauvegardé";
+        if (liveMatches.length) {
+          liveSource = "Cloudflare D1 · instantané sauvegardé (7 jours)";
+          fallbackRange = true;
+        }
       }
 
       const provider = [
@@ -1405,7 +1410,7 @@ export default {
           ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
           : undefined,
         fetchedAt: new Date().toISOString(),
-        stale: false
+        stale: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
       }, { headers: JSON_HEADERS });
     }
 

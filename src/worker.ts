@@ -670,7 +670,7 @@ export default {
 
     if (url.pathname === "/api/picks" && request.method === "GET") {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase(),league=(url.searchParams.get("league")||"epl").toLowerCase();
-      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],"american-football":["nfl","ncaaf"],"australian-football":["afl"],rugby:["nrl"],combat:["ufc"]};
+      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],rugby:["nrl"]};
       if(!allowed[sport]?.includes(league)||!SPORTS[sport])return Response.json({error:"Cette discipline ou compétition n'est pas encore couverte par le moteur local."},{status:400,headers:JSON_HEADERS});
       const cacheKey="m-sports:picks:v2:"+sport+":"+league;
       try{

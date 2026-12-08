@@ -66,8 +66,7 @@ async function runOpenAICompatibleAI(provider: "Groq" | "OpenRouter", key: strin
   return { answer, model: provider + " · " + model };
 }
 async function runGeminiAI(key: string, messages: AIMessage[], maxTokens: number, temperature: number) {
-  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("
-");
+  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
   const contents = messages.filter((message) => message.role !== "system").map((message) => ({
     role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }]
   }));

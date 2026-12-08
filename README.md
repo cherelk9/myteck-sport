@@ -34,7 +34,7 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - La clé API-SPORTS est personnelle et ne doit jamais être commise dans GitHub ni exposée au navigateur. Le plan gratuit officiel annonce 100 requêtes/jour par API et 10 requêtes/minute ; les calendriers multisports sont mis en cache 24 heures (football 6 heures) et les flux live 20 minutes pour rester sous les quotas.
 - Sans clé, les sources publiques ESPN (non officielles) et TheSportsDB restent des solutions de secours avec leur couverture limitée. L'interface ne fabrique aucun résultat.
 - Tennis, cricket et sports automobiles conservent ESPN/TheSportsDB en secours selon leur couverture. Les disciplines restantes nécessitent encore une source vérifiée ; elles ne sont jamais remplies par des scores inventés.
-- L'historique 90 jours interroge d'abord API-Football (football si la clé est présente), puis ESPN, puis l'archive D1 et enfin le repli TheSportsDB limité. Les périodes réellement couvertes sont toujours indiquées.
+- L'historique 90 jours interroge API-Football (football si la clé est présente), SportScore (football, basketball, cricket et tennis, avec cache quotidien), ESPN et l'archive D1. TheSportsDB reste un dernier repli à couverture limitée. Les périodes réellement couvertes sont toujours indiquées.
 - Les statistiques live football peuvent utiliser l'identifiant API-SPORTS du match pour récupérer le résumé, les événements et les statistiques de la rencontre. Les identifiants de fournisseurs ne sont pas interchangeables.
 
 ## Notifications push PWA

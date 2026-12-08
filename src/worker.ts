@@ -1028,7 +1028,7 @@ export default {
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
-          model: state.model_version || "M Sports Adaptive Elo v4 · initialisation",
+          model: state.model_version || "M Sports Unified Elo v5 · initialisation",
           algorithm: state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique et validation par discipline",
           status: state.training_status || latestRun?.status || "collecting",
           sampleCount: Number(state.sample_count || latestRun?.sampleCount || 0),
@@ -2209,8 +2209,8 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Adaptive Elo v4"],
-      ["algorithm", "Elo adaptatif prudent (K 24–28 selon expérience) + forme récente pondérée + récupération + congestion · rappel par résultat et validation par sport"],
+      ["model_version", "M Sports Unified Elo v5"],
+      ["algorithm", "Elo adaptatif prudent (K 24–28) + probabilités partagées entre entraînement et production + nul calibré + validation par résultat"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
@@ -2343,7 +2343,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
-      const nativeBootstrapKey = "m-sports:training:native-v5";
+      const nativeBootstrapKey = "m-sports:training:native-v6";
       if (!(await this.env.CACHE.get(nativeBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });

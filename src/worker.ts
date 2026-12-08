@@ -385,7 +385,7 @@ export default {
             : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, model: prediction?.engine || "M Sports local", source: "native-model", externalAIUsed: false, prediction }, { headers: JSON_HEADERS });
       } catch {
-        return Response.json({ error: "Tous les fournisseurs IA configurés sont momentanément indisponibles. La demande pourra être relancée automatiquement." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "Le moteur M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

@@ -1406,9 +1406,11 @@ export default {
         provider,
         sources: { live: liveSource, schedule: scheduleSource },
         fallbackRange,
-        notice: !liveMatches.length && !dayEvents.length
-          ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
-          : undefined,
+        notice: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
+          ? "Les flux en direct ne sont pas entièrement actualisés. Voici le dernier instantané enregistré ; vérifie l'heure des rencontres avant de l'utiliser."
+          : !liveMatches.length && !dayEvents.length
+            ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
+            : undefined,
         fetchedAt: new Date().toISOString(),
         stale: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
       }, { headers: JSON_HEADERS });

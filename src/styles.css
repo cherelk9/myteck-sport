@@ -652,3 +652,19 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .team-comparison-grid article>div b{color:var(--ink);text-align:right}
 .team-comparison-empty{color:var(--muted);font-size:10px}
 @media(max-width:480px){.team-comparison-grid{grid-template-columns:1fr}.team-comparison-selects{gap:6px}.team-comparison-selects select{font-size:10px;padding:9px 6px}}
+
+
+/* SPORT TV — live match statistics, refreshed from the connected match feed. */
+.tv-live-stats{margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(245,248,252,.96));}
+.tv-stats-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.tv-stats-heading>b{font-size:15px;color:var(--ink)}
+.tv-stats-heading>small{font-size:11px;color:var(--muted)}
+.tv-stat-row{display:grid;grid-template-columns:minmax(42px,.6fr) minmax(0,2fr) minmax(42px,.6fr);align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.tv-stat-row>span{font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink)}
+.tv-stat-row>span:last-child{text-align:right}
+.tv-stat-row>div{text-align:center;min-width:0}
+.tv-stat-row>div>b{font-size:11px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
+.tv-no-stats{margin:0;padding:16px;border-radius:12px;background:rgba(120,132,150,.08);color:var(--muted);font-size:13px;line-height:1.6}
+.tv-stats-attribution{padding-top:10px;color:var(--muted);font-size:10px;line-height:1.5}
+.tv-stats-attribution a{color:var(--accent);font-weight:800;text-decoration:underline}
+@media(max-width:560px){.tv-live-stats{padding:13px;border-radius:14px}.tv-stat-row{gap:7px}.tv-stat-row>span{font-size:12px}.tv-stat-row>div>b{font-size:10px}.tv-stats-heading{align-items:flex-start;flex-direction:column;gap:4px}}

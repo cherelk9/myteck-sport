@@ -1018,13 +1018,15 @@ export default {
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       try {
-        const [stateRows, latestRun, teamCount, fixtureCount, openFootballCount, providerRows] = await Promise.all([
+        const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, providerRows, trainingDataBySport] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
           env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
+          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10").all(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
-          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all()
+          env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all(),
+          env.DB.prepare("SELECT sport, COUNT(*) AS sampleCount, COUNT(DISTINCT lower(home_team)) AS teams, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM m_sports_training_fixtures GROUP BY sport ORDER BY sampleCount DESC").all()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
@@ -1046,6 +1048,8 @@ export default {
           lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
           lastError: state.last_error || latestRun?.errorMessage || null,
           latestRun: latestRun || null,
+          recentRuns: recentRuns.results ?? [],
+          trainingDataBySport: trainingDataBySport.results ?? [],
           providers: providerRows.results ?? [],
           contextualSamples: Number(state.contextual_samples || 0),
           featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),
@@ -1369,10 +1373,12 @@ export default {
       }
 
       if (!liveMatches.length && !dayEvents.length) {
-        const tomorrow = new Date(parsedDate.getTime() + 86400000).toISOString().slice(0, 10);
+        // If every upstream feed is empty or unavailable, widen the local snapshot
+        // to seven days so a temporary outage does not leave the whole screen blank.
+        const rangeEnd = new Date(parsedDate.getTime() + 7 * 86400000).toISOString().slice(0, 10);
         const stored = await env.DB.prepare(
           "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
-        ).bind(sport, date + "T00:00:00", tomorrow + "T00:00:00").all<FeedMatch>();
+        ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
         liveMatches = (stored.results ?? []).map((row) => ({
           ...row,
           id: row.provider_fixture_id ?? row.id,
@@ -1381,7 +1387,10 @@ export default {
           home_score: row.home_score,
           away_score: row.away_score
         }));
-        if (liveMatches.length) liveSource = "Cloudflare D1 · instantané sauvegardé";
+        if (liveMatches.length) {
+          liveSource = "Cloudflare D1 · instantané sauvegardé (7 jours)";
+          fallbackRange = true;
+        }
       }
 
       const provider = [
@@ -1397,11 +1406,13 @@ export default {
         provider,
         sources: { live: liveSource, schedule: scheduleSource },
         fallbackRange,
-        notice: !liveMatches.length && !dayEvents.length
-          ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
-          : undefined,
+        notice: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
+          ? "Les flux en direct ne sont pas entièrement actualisés. Voici le dernier instantané enregistré ; vérifie l'heure des rencontres avant de l'utiliser."
+          : !liveMatches.length && !dayEvents.length
+            ? "Aucune rencontre disponible depuis les sources gratuites pour cette discipline et cette journée."
+            : undefined,
         fetchedAt: new Date().toISOString(),
-        stale: false
+        stale: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
       }, { headers: JSON_HEADERS });
     }
 
@@ -2358,9 +2369,12 @@ export class SportsScheduler extends DurableObject<Env> {
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (minute === 6 && now.getUTCHours() % 3 === 0) {
+      else if (minute === 6) {
+        // Train one sport every hour instead of every three hours. With eight
+        // sports, each discipline is refreshed every eight hours; 24-hour
+        // history caches prevent a matching increase in upstream API traffic.
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-        const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
+        const sport = trainingSports[now.getUTCHours() % trainingSports.length];
         const learningKey = "m-sports:training:" + now.toISOString().slice(0, 13) + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {
           await runMSportsTraining(this.env, sport);

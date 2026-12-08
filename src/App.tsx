@@ -285,7 +285,7 @@ export default function App() {
   const [aiBilanPeriod, setAiBilanPeriod] = useState("all");
   const [aiBilanResult, setAiBilanResult] = useState("all");
   const [aiBilanSearch, setAiBilanSearch] = useState("");
-  const [mSportsStatus, setMSportsStatus] = useState<{model?:string;algorithm?:string;status?:string;sampleCount?:number;trainCount?:number;validationCount?:number;accuracyPct?:number|null;baselineAccuracyPct?:number|null;balancedAccuracyPct?:number|null;validationBySport?:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;classRecallPct?:Record<string,number|null>;brierScore:number}>;brierScore?:number|null;teamCount?:number;finishedFixtureCount?:number;trainedAt?:string|null;lastAttemptAt?:string|null;lastError?:string|null;note?:string;contextualSamples?:number;featureCoverage?:{recentFormPct?:number;restDaysPct?:number;congestionPct?:number;seasonPhasePct?:number};activeFactors?:string[];awaitingFactors?:string[];bookmakerOdds?:{provider?:string;configured?:boolean;freePlan?:boolean;dailyRequestLimit?:number;note?:string};weatherProvider?:{provider?:string;apiKeyRequired?:boolean};providers?:Array<{provider:string;lastSuccessAt?:string;status?:string;errorMessage?:string}>;openFootballFixtureCount?:number}|null>(null);
+  const [mSportsStatus, setMSportsStatus] = useState<{model?:string;algorithm?:string;status?:string;sampleCount?:number;trainCount?:number;validationCount?:number;accuracyPct?:number|null;baselineAccuracyPct?:number|null;balancedAccuracyPct?:number|null;validationBySport?:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;classRecallPct?:Record<string,number|null>;brierScore:number}>;brierScore?:number|null;teamCount?:number;finishedFixtureCount?:number;trainedAt?:string|null;lastAttemptAt?:string|null;lastError?:string|null;note?:string;contextualSamples?:number;featureCoverage?:{recentFormPct?:number;restDaysPct?:number;congestionPct?:number;seasonPhasePct?:number};activeFactors?:string[];awaitingFactors?:string[];bookmakerOdds?:{provider?:string;configured?:boolean;freePlan?:boolean;dailyRequestLimit?:number;note?:string};weatherProvider?:{provider?:string;apiKeyRequired?:boolean};providers?:Array<{provider:string;lastSuccessAt?:string;status?:string;errorMessage?:string}>;openFootballFixtureCount?:number;recentRuns?:Array<{id:string;startedAt:string;completedAt?:string|null;source:string;sampleCount:number;trainCount:number;validationCount:number;accuracyPct:number|null;brierScore:number|null;status:string;errorMessage?:string|null}>;trainingDataBySport?:Array<{sport:string;sampleCount:number;teams:number;firstMatchAt:string;lastMatchAt:string}>}|null>(null);
   const [pushState, setPushState] = useState("Activer");
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
@@ -697,7 +697,25 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections") return;
-    if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); setPicksWatchlist([]); return; }
+    const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+    const restoreCachedPicks = (): string | null => {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (!raw) return null;
+        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
+        if (Array.isArray(cached.picks)) setPicks(cached.picks);
+        if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
+        return cached.savedAt ?? null;
+      } catch { return null; }
+    };
+    if (!online) {
+      setPicksLoading(false);
+      const savedAt = restoreCachedPicks();
+      setPicksError(savedAt
+        ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."
+        : "Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil.");
+      return;
+    }
     let cancelled = false;
     setPicksLoading(true); setPicksError("");
     fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
@@ -706,8 +724,19 @@ export default function App() {
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         return payload;
       })
-      .then((payload) => { if (!cancelled) { setPicks(payload.picks ?? []); setPicksWatchlist(payload.watchlist ?? []); } })
-      .catch((error: unknown) => { if (!cancelled) { setPicks([]); setPicksWatchlist([]); setPicksError(error instanceof Error ? error.message : "Pronostics indisponibles."); } })
+      .then((payload) => {
+        if (cancelled) return;
+        const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
+        setPicks(next.picks); setPicksWatchlist(next.watchlist);
+        try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const savedAt = restoreCachedPicks();
+        setPicksError(savedAt
+          ? (error instanceof Error ? error.message : "Pronostics indisponibles.") + " Dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées."
+          : error instanceof Error ? error.message : "Pronostics indisponibles.");
+      })
       .finally(() => { if (!cancelled) setPicksLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);
@@ -1240,6 +1269,16 @@ export default function App() {
         <div className="intelligence-summary"><b>Le modèle bat-il une référence simple ?</b><span>{mSportsStatus?.accuracyPct==null||mSportsStatus?.baselineAccuracyPct==null?"Les métriques seront disponibles après une validation suffisante.":(mSportsStatus.accuracyPct-mSportsStatus.baselineAccuracyPct>=0?"+":"")+(mSportsStatus.accuracyPct-mSportsStatus.baselineAccuracyPct).toFixed(2)+" points face au choix majoritaire historique."}</span></div>
         <div className="intelligence-picks">
           {Object.entries(mSportsStatus?.validationBySport??{}).length>0&&<article className="intelligence-pick"><h3>Résultats de validation par discipline</h3>{Object.entries(mSportsStatus?.validationBySport??{}).sort((a,b)=>b[1].sampleCount-a[1].sampleCount).map(([sport,metric])=><p key={sport}><b>{SPORT_CATALOG.find(item=>item.slug===sport)?.name??sport}</b> · {metric.sampleCount} matchs · modèle {metric.accuracyPct.toFixed(1)} % · référence {metric.baselineAccuracyPct.toFixed(1)} % · équilibrée {metric.balancedAccuracyPct.toFixed(1)} % · Brier {metric.brierScore.toFixed(4)}<br/><small>{Object.entries(metric.classRecallPct??{}).map(([name,value])=>(name==="homeWin"?"Victoire domicile":name==="draw"?"Nul":name==="awayWin"?"Victoire extérieur":name)+": "+(value===null?"non mesuré":value.toFixed(1)+" %")).join(" · ")}</small></p>)}</article>}
+        </div>
+        <div className="intelligence-picks">
+          <article className="intelligence-pick"><h3>Historique des entraînements</h3>
+            {(mSportsStatus?.recentRuns??[]).map(run=><p key={run.id}><b>{run.status==="completed"?"✓ Terminé":run.status==="running"?"◌ En cours":run.status==="insufficient_data"?"Données insuffisantes":"Échec"}</b> · {new Date(run.startedAt).toLocaleString("fr-FR")} · {run.sampleCount} matchs · {run.trainCount} entraînement / {run.validationCount} validation · {run.accuracyPct==null?"précision non publiée":run.accuracyPct.toFixed(2)+" %"} · Brier {run.brierScore==null?"—":run.brierScore.toFixed(4)}{run.errorMessage?" · "+run.errorMessage:""}</p>)}
+            {!mSportsStatus?.recentRuns?.length&&<p>Aucun historique d'entraînement enregistré.</p>}
+          </article>
+          <article className="intelligence-pick"><h3>Couverture historique par discipline</h3>
+            {(mSportsStatus?.trainingDataBySport??[]).map(item=><p key={item.sport}><b>{SPORT_CATALOG.find(sport=>sport.slug===item.sport)?.name??item.sport}</b> · {item.sampleCount.toLocaleString("fr-FR")} résultats · {item.teams} équipes · {item.firstMatchAt?new Date(item.firstMatchAt).toLocaleDateString("fr-FR"):"—"} → {item.lastMatchAt?new Date(item.lastMatchAt).toLocaleDateString("fr-FR"):"—"}</p>)}
+            {!mSportsStatus?.trainingDataBySport?.length&&<p>Aucun résultat historique importé pour le moment.</p>}
+          </article>
         </div>
         <div className="intelligence-picks">
           <article className="intelligence-pick"><h3>Facteurs déjà intégrés</h3><p>Force Elo historique, avantage domicile/extérieur, cinq derniers résultats pondérés, jours de repos, matchs joués sur les sept derniers jours et progression de la saison. Ces variables sont dérivées chronologiquement des résultats vérifiés, sans regarder le futur.</p></article>

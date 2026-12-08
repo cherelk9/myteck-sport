@@ -369,7 +369,14 @@ export default function App() {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").then(async (registration) => {
+        if ("Notification" in window && Notification.permission === "granted") {
+          const subscription = await registration.pushManager.getSubscription().catch(() => null);
+          setPushState(subscription ? "Alertes activées" : "Réactiver les alertes");
+        }
+      }).catch(() => undefined);
+    }
     pruneExpiredSnapshots().catch(() => undefined);
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
     return () => { window.clearInterval(dayClock); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
@@ -543,34 +550,39 @@ export default function App() {
     if (activePage !== "upcoming" || !online) return;
     let cancelled = false;
     const load = async () => {
-      setUpcomingLoading(true); setUpcomingError("");
-      const supported = SPORT_CATALOG.filter(item => item.supported).map(item=>item.slug);
-      const dates = Array.from({length:7},(_,i)=>dateKey(i));
-      const tasks = supported.flatMap(sport=>dates.map(async date=>{
-        try {
-          const response=await fetch("/api/matches?sport="+encodeURIComponent(sport)+"&date="+date,{cache:"no-store"});
-          if(!response.ok) return [];
-          const payload=await response.json() as MatchResponse;
-          return normalizeMatches(payload).map(match=>({match,sport,source:payload.provider||"Source sportive connectée"}));
-        } catch { return []; }
-      }));
-      const results=await Promise.all(tasks);
-      if(cancelled)return;
-      const unique=new Map<string,{match:Match;sport:string;source:string}>();
-      for(const item of results.flat()){
-        const kickoff=text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"");
-        const teams=matchTeams(item);
-        const key=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|").toLowerCase();
-        if(teams.home!=="Équipe à confirmer"&&teams.away!=="Équipe à confirmer"&&isUpcomingFixture(item.match))unique.set(key,item);
+      setUpcomingLoading(true);
+      setUpcomingError("");
+      try {
+        const from = dateKey(0);
+        const to = dateKey(6);
+        const response = await fetch("/api/upcoming?from=" + from + "&to=" + to + "&sport=all", { cache: "no-store" });
+        const payload = await response.json() as { matches?: Array<Match & { sport?: string; source?: string }>; apiSportsConfigured?: boolean; error?: string };
+        if (!response.ok) throw new Error(payload.error || "Agenda sportive indisponible.");
+        if (cancelled) return;
+        const results = (payload.matches || []).filter((match) => isUpcomingFixture(match)).map((match) => ({
+          match,
+          sport: match.sport || "football",
+          source: match.source || "Source sportive connectée"
+        }));
+        setUpcomingMatches(results.sort((a, b) => Date.parse(upcomingKickoff(a.match)) - Date.parse(upcomingKickoff(b.match))));
+        if (!results.length) {
+          setUpcomingError(payload.apiSportsConfigured
+            ? "Aucune rencontre future vérifiée n'a été retournée par les fournisseurs pour ces sept jours."
+            : "Aucune rencontre vérifiée n'a été retournée. Les sources publiques sont limitées ; la source API-SPORTS nécessite encore sa clé gratuite pour élargir la couverture.");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setUpcomingMatches([]);
+          setUpcomingError(error instanceof Error ? error.message : "Agenda sportive indisponible.");
+        }
+      } finally {
+        if (!cancelled) setUpcomingLoading(false);
       }
-      setUpcomingMatches([...unique.values()].sort((a,b)=>Date.parse(text(a.match.start_time??a.match.date??a.match.dateEvent??a.match.date_utc))-Date.parse(text(b.match.start_time??b.match.date??b.match.dateEvent??b.match.date_utc))));
-      if(!unique.size)setUpcomingError("Aucune rencontre future vérifiée n'a été retournée par les sources connectées pour les sept prochains jours.");
-      setUpcomingLoading(false);
     };
     void load();
-    const timer=window.setInterval(()=>void load(),15*60*1000);
-    return()=>{cancelled=true;window.clearInterval(timer);};
-  },[activePage,online]);
+    const timer = window.setInterval(() => void load(), 15 * 60 * 1000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activePage, online]);
   useEffect(()=>{
     if(activePage!=="upcoming"||!online)return;
     let cancelled=false;

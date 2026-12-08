@@ -10,6 +10,7 @@ interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  API_SPORTS_KEY?: string;
 }
 
 const SPORTS: Record<string, string> = {
@@ -119,7 +120,8 @@ export default {
             database: "connected",
             cache: Boolean(env.CACHE),
             workersAI: Boolean(env.AI),
-            pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT)
+            pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
+            apiSports: Boolean(env.API_SPORTS_KEY)
           },
           sportsCatalog: sports?.count ?? 0,
           data: { fixtures: fixtures?.count ?? 0, competitions: competitions?.count ?? 0, teams: teams?.count ?? 0 },
@@ -694,6 +696,70 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/upcoming" && request.method === "GET") {
+      const from = url.searchParams.get("from") || new Date().toISOString().slice(0, 10);
+      const to = url.searchParams.get("to") || new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+      const selectedSport = (url.searchParams.get("sport") || "all").toLowerCase();
+      const fromMs = Date.parse(from + "T00:00:00Z");
+      const toMs = Date.parse(to + "T00:00:00Z");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs || toMs - fromMs > 6 * 86400000) {
+        return Response.json({ error: "Période invalide : 7 jours maximum." }, { status: 400, headers: JSON_HEADERS });
+      }
+      if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
+      const selectedSports = selectedSport === "all" ? ["football", "basketball", "tennis", "cricket", "rugby", "baseball", "motorsport", "hockey"] : [selectedSport];
+      const cacheKey = "upcoming:v2:" + from + ":" + to + ":" + selectedSport;
+      const cached = await env.CACHE.get(cacheKey);
+      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
+      const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
+      for (const sport of selectedSports) {
+        let matches: FeedMatch[] = [];
+        let source = "";
+        if (sport === "football" && env.API_SPORTS_KEY) {
+          try { matches = await fetchApiSportsFootball(env, from, to); if (matches.length) source = "API-SPORTS · API Football"; }
+          catch (error) { console.warn("API-SPORTS agenda fallback", error); }
+        }
+        if (!matches.length && ESPN_FEEDS[sport]) {
+          try { matches = await fetchEspnMatches(sport, from + "-" + to); if (matches.length) source = "ESPN · flux public non officiel"; }
+          catch { /* use the schedule provider below */ }
+        }
+        if (!matches.length && DAILY_SCHEDULE_SPORTS.has(sport) && (!ESPN_FEEDS[sport] || sport === "football")) {
+          const daily = await Promise.all(dates.map(async (date) => {
+            const dayKey = "thesportsdb:day:" + sport + ":" + date;
+            try {
+              const stored = await env.CACHE.get(dayKey);
+              if (stored) { const parsed = JSON.parse(stored) as { events?: FeedMatch[] }; return Array.isArray(parsed.events) ? parsed.events : []; }
+              const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+              const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+              if (!response.ok) return [];
+              const payload = await response.json() as { events?: FeedMatch[] | null };
+              const events = Array.isArray(payload.events) ? payload.events : [];
+              await env.CACHE.put(dayKey, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
+              return events;
+            } catch { return []; }
+          }));
+          matches = daily.flat();
+          if (matches.length) source = "TheSportsDB · calendrier gratuit (couverture limitée)";
+        }
+        for (const match of matches) {
+          const eventDate = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10);
+          const teams = feedTeams(match);
+          if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") allMatches.push({ ...match, sport, source: source || "Source sportive connectée" });
+        }
+      }
+      const seen = new Set<string>();
+      const unique = allMatches.filter((match) => {
+        const teams = feedTeams(match);
+        const kickoff = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "");
+        const key = [match.sport, teams.home, teams.away, kickoff.slice(0, 16)].join("|").toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).sort((a, b) => Date.parse(feedText(a.start_time ?? a.dateEvent ?? a.date, "")) - Date.parse(feedText(b.start_time ?? b.dateEvent ?? b.date, "")));
+      const body = JSON.stringify({ from, to, matches: unique, providers: [...new Set(unique.map((match) => match.source))], apiSportsConfigured: Boolean(env.API_SPORTS_KEY), fetchedAt: new Date().toISOString() });
+      await env.CACHE.put(cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
+      return new Response(body, { headers: JSON_HEADERS });
+    }
     if (url.pathname === "/api/matches") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
@@ -944,7 +1010,13 @@ async function syncLiveEvents(env: Env) {
     try {
       let matches: FeedMatch[] = [];
       let matchProvider = "ESPN";
-      if (LIVE_SPORTS.has(sport)) {
+      if (sport === "football" && env.API_SPORTS_KEY) {
+        try {
+          matches = await fetchApiSportsFootball(env, new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10), true);
+          if (matches.length) matchProvider = "API-SPORTS";
+        } catch (error) { console.warn("API-SPORTS live fallback", error); }
+      }
+      if (!matches.length && LIVE_SPORTS.has(sport)) {
         try {
           const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
           if (response.ok) {
@@ -1363,6 +1435,32 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
   });
 }
 
+async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
+  if (!env.API_SPORTS_KEY) return [];
+  const cacheKey = liveOnly ? "api-sports:football:live" : "api-sports:football:range:" + from + ":" + to;
+  const cached = await env.CACHE.get(cacheKey);
+  if (cached) { try { return JSON.parse(cached) as FeedMatch[]; } catch { /* refresh invalid cache */ } }
+  const endpoint = new URL("https://v3.football.api-sports.io/fixtures");
+  if (liveOnly) endpoint.searchParams.set("live", "all");
+  else { endpoint.searchParams.set("from", from); endpoint.searchParams.set("to", to); }
+  endpoint.searchParams.set("timezone", "Africa/Douala");
+  const response = await fetch(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+  if (!response.ok) throw new Error("API-SPORTS football HTTP " + response.status);
+  const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+  if (!Array.isArray(payload.response)) return [];
+  const matches = payload.response.map((item): FeedMatch => {
+    const fixture = item.fixture && typeof item.fixture === "object" ? item.fixture as Record<string, unknown> : {};
+    const league = item.league && typeof item.league === "object" ? item.league as Record<string, unknown> : {};
+    const teams = item.teams && typeof item.teams === "object" ? item.teams as Record<string, unknown> : {};
+    const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : {};
+    const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : {};
+    const goals = item.goals && typeof item.goals === "object" ? item.goals as Record<string, unknown> : {};
+    const status = fixture.status && typeof fixture.status === "object" ? fixture.status as Record<string, unknown> : {};
+    return { id: fixture.id, home_team: feedText(home.name, "Équipe à confirmer"), away_team: feedText(away.name, "Équipe à confirmer"), home_team_id: feedText(home.id, ""), away_team_id: feedText(away.id, ""), home_team_logo: feedText(home.logo, ""), away_team_logo: feedText(away.logo, ""), competition: feedText(league.name, "Football"), competition_id: feedText(league.id, ""), start_time: feedText(fixture.date, ""), status: feedText(status.long ?? status.short, "scheduled"), home_score: goals.home ?? null, away_score: goals.away ?? null, provider: "API-SPORTS" };
+  }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
+  await env.CACHE.put(cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 21600 }).catch(() => undefined);
+  return matches;
+}
 let schedulerBootstrapPromise: Promise<void> | null = null;
 async function ensureSportsScheduler(env: Env): Promise<void> {
   if (!schedulerBootstrapPromise) {

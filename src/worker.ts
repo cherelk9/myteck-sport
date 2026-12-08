@@ -2093,6 +2093,11 @@ export class SportsScheduler extends DurableObject<Env> {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
+      const firstLearningKey = "m-sports:training:first-run";
+      if (!(await this.env.CACHE.get(firstLearningKey))) {
+        await runMSportsTraining(this.env);
+        await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
+      }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);

@@ -1154,6 +1154,8 @@ export default {
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
+      let thesportsdbRequestCount = 0;
+      const maxTheSportsDbRequests = 8;
       const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
       for (const sport of selectedSports) {
         let matches: FeedMatch[] = [];
@@ -1175,6 +1177,8 @@ export default {
             try {
               const stored = await env.CACHE.get(dayKey);
               if (stored) { const parsed = JSON.parse(stored) as { events?: FeedMatch[] }; return Array.isArray(parsed.events) ? parsed.events : []; }
+              if (thesportsdbRequestCount >= maxTheSportsDbRequests) return [];
+              thesportsdbRequestCount += 1;
               const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
               const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
@@ -1202,7 +1206,7 @@ export default {
         seen.add(key);
         return true;
       }).sort((a, b) => Date.parse(feedText(a.start_time ?? a.dateEvent ?? a.date, "")) - Date.parse(feedText(b.start_time ?? b.dateEvent ?? b.date, "")));
-      const body = JSON.stringify({ from, to, matches: unique, providers: [...new Set(unique.map((match) => match.source))], apiSportsConfigured: Boolean(env.API_SPORTS_KEY), fetchedAt: new Date().toISOString() });
+      const body = JSON.stringify({ from, to, matches: unique, providers: [...new Set(unique.map((match) => match.source))], apiSportsConfigured: Boolean(env.API_SPORTS_KEY), scheduleCoverageLimited: thesportsdbRequestCount >= maxTheSportsDbRequests, scheduleRequestsUsed: thesportsdbRequestCount, fetchedAt: new Date().toISOString() });
       await env.CACHE.put(cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
       return new Response(body, { headers: JSON_HEADERS });
     }
@@ -1236,7 +1240,7 @@ export default {
             liveSource = "SportScore · cache";
           } else {
             const endpoint = "https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport";
-            const upstream = await fetch(endpoint, { headers: { Accept: "application/json" } });
+            const upstream = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
             if (!upstream.ok) throw new Error("SportScore HTTP " + upstream.status);
             const payload = await upstream.json() as { matches?: unknown[] };
             liveMatches = Array.isArray(payload.matches) ? payload.matches : [];
@@ -1327,7 +1331,7 @@ export default {
                 const parsed = JSON.parse(cached) as { events?: unknown[] };
                 return Array.isArray(parsed.events) ? parsed.events : [];
               }
-              const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + day + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+              const response = await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + day + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
               const payload = await response.json() as { events?: unknown[] | null };
               const events = Array.isArray(payload.events) ? payload.events : [];
@@ -1546,7 +1550,7 @@ async function generateDailyAnalyses(env: Env) {
     return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
   }).slice(0, 4);
 
-  const analysisSports = [...DAILY_ANALYSIS_SPORTS];
+  const analysisSports = [...new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), "rugby"])];
   const rotation = Math.floor(Date.parse(analysisDate + "T00:00:00Z") / 86400000) % analysisSports.length;
   const orderedAnalysisSports = [...analysisSports.slice(rotation), ...analysisSports.slice(0, rotation)];
 
@@ -1557,7 +1561,7 @@ async function generateDailyAnalyses(env: Env) {
       if (existing) continue;
       let sourceMatches: FeedMatch[] = [];
       if (LIVE_SPORTS.has(sport)) {
-        const feed = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+        const feed = await fetchWithTimeout("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
         if (feed.ok) {
           const payload = await feed.json() as { matches?: FeedMatch[] };
           sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
@@ -1581,7 +1585,7 @@ async function generateDailyAnalyses(env: Env) {
           const cachedPayload = JSON.parse(cachedSchedule) as { events?: FeedMatch[] };
           scheduleMatches = Array.isArray(cachedPayload.events) ? cachedPayload.events : [];
         } else {
-          const schedule = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+          const schedule = await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + analysisDate + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
           if (schedule.ok) {
             const payload = await schedule.json() as { events?: FeedMatch[] | null };
             scheduleMatches = Array.isArray(payload.events) ? payload.events : [];
@@ -1958,7 +1962,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
       // ESPN's public CDN scoreboard is a second no-key route. It uses the same
       // scoreboard payload nested under content.sbData and helps when Site API
       // returns an empty response for a competition that does have fixtures.
-      if (!events.length && mapping.sport === "soccer") {
+      if (!events.length && mapping.sport === "soccer" && ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1"].includes(league)) {
         try {
           const cdnUrl = "https://cdn.espn.com/core/" + league + "/scoreboard?xhr=1&date=" + compactDate;
           const cdnResponse = await fetch(cdnUrl, { headers: { Accept: "application/json" } });

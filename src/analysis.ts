@@ -21,7 +21,7 @@ export function formLabel(form: string): string {
 export function teamIdentity(value: string): string {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(football club|fc|cf|sc|afc|ac|club de futbol|club)\b/g, " ")
+    .replace(/\b(football club|fc|cf)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");

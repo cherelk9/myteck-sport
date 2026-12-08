@@ -45,3 +45,26 @@ describe("M Sports form-only prediction calibration", () => {
     expect(Math.abs(prediction!.away - expected[2] * 100)).toBeLessThanOrEqual(1);
   });
 });
+
+
+import { internalProviderRef, publicProviderRef } from "./providerRefs";
+
+describe("opaque backend source references", () => {
+  it("does not reveal provider names to the browser", () => {
+    expect(publicProviderRef("API-SPORTS · API Football")).toBe("source-a");
+    expect(publicProviderRef("ESPN")).toBe("source-b");
+    expect(publicProviderRef("SportScore")).toBe("source-c");
+    expect(publicProviderRef("TheSportsDB")).toBe("source-d");
+    expect(publicProviderRef("Cloudflare D1")).toBe("source-e");
+    expect(publicProviderRef("unknown")).toBe("");
+  });
+
+  it("resolves opaque references to the correct internal route", () => {
+    expect(internalProviderRef("source-a")).toBe("API-SPORTS");
+    expect(internalProviderRef("source-b")).toBe("ESPN");
+    expect(internalProviderRef("source-c")).toBe("SportScore");
+    expect(internalProviderRef("source-d")).toBe("TheSportsDB");
+    expect(internalProviderRef("source-e")).toBe("Cloudflare D1");
+    expect(internalProviderRef("source-unknown")).toBe("");
+  });
+});

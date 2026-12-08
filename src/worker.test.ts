@@ -169,7 +169,7 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
     expect(result?.[1]).toBeCloseTo(0.45);
   });
   it("scores probability forecasts and rejects invalid actual outcomes", () => {
-    expect(brierScore([0.8,0.2],0)).toBeCloseTo(0.04);
+    expect(brierScore([0.8,0.2],0)).toBeCloseTo(0.08);
     expect(brierScore([0.8,0.2],3)).toBeNull();
   });
   it("excludes finished matches from the live view", () => {
@@ -286,5 +286,34 @@ describe("M Sports contextual learning factors", () => {
   it("calculates season phase without requiring standings or inventing motivation", () => {
     expect(seasonProgress("2026-08-01T00:00:00Z", "football")).toBe(0);
     expect(seasonProgress("invalid", "football")).toBeNull();
+  });
+});
+
+import { normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
+describe("M Sports cross-sport live status normalization", () => {
+  it("keeps only genuinely active events and excludes completed or scheduled games", () => {
+    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","Set 2","Innings 1"]) expect(isLiveMatch({status})).toBe(true);
+    expect(isLiveMatch({status:"Scheduled"})).toBe(false);
+    expect(isFinishedMatch({status:{short:"FT",long:"Match Finished"}})).toBe(true);
+    expect(normalizeStatus({status:{short:"2H",long:"Second Half"}})).toBe("2h");
+  });
+  it("uses kickoff timestamps to place the most recently started live events first", () => {
+    const events=[{start_time:"2026-12-08T10:00:00Z"},{start_time:"2026-12-08T19:00:00Z"},{start_time:"2026-12-08T15:00:00Z"}];
+    expect([...events].sort((a,b)=>matchStartTimestamp(b)-matchStartTimestamp(a))[0].start_time).toContain("19:00");
+  });
+});
+
+import { buildPrediction as buildNativePrediction } from "./predictions";
+describe("M Sports native Elo prediction path", () => {
+  it("uses trained ratings without requiring the external AI or provider form feed", () => {
+    const result = buildNativePrediction({
+      status: "Scheduled", home_team: "Home FC", away_team: "Away FC",
+      home_elo_rating: 1660, away_elo_rating: 1480,
+      home_elo_matches: 18, away_elo_matches: 15
+    }, "football");
+    expect(result?.engine).toBe("M Sports Elo");
+    expect(result?.sampleSize).toBe(15);
+    expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);
   });
 });

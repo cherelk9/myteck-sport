@@ -81,7 +81,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       (f.sport !== "football" && f.homeScore === f.awayScore)) return false;
     // Cross-provider imports can contain the same event under different IDs or reversed team order.
     const teams = [teamIdentity(f.home), teamIdentity(f.away)].sort();
-    const identity = f.sport + "|" + teams.join("|") + "|" + new Date(at).toISOString().slice(0, 10);
+    const kickoff = new Date(at).toISOString();
+    // Baseball can have legitimate same-day doubleheaders, so retain the kickoff hour there.
+    const timeKey = f.sport === "baseball" ? kickoff.slice(0, 13) : kickoff.slice(0, 10);
+    const identity = f.sport + "|" + teams.join("|") + "|" + timeKey;
     const key = f.id || identity;
     if (seenFixtures.has(identity) || seenFixtures.has(key)) return false;
     seenFixtures.add(identity);

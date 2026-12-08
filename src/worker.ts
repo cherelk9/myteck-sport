@@ -670,7 +670,7 @@ export default {
 
     if (url.pathname === "/api/picks" && request.method === "GET") {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase(),league=(url.searchParams.get("league")||"epl").toLowerCase();
-      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],"american-football":["nfl","ncaaf"],"australian-football":["afl"],rugby:["nrl"],combat:["ufc"]};
+      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],rugby:["nrl"]};
       if(!allowed[sport]?.includes(league)||!SPORTS[sport])return Response.json({error:"Cette discipline ou compétition n'est pas encore couverte par le moteur local."},{status:400,headers:JSON_HEADERS});
       const cacheKey="m-sports:picks:v2:"+sport+":"+league;
       try{
@@ -678,7 +678,7 @@ export default {
         const fixtures=await env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 250").bind(sport,new Date().toISOString()).all<{id:string;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
         const ratings=await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
         const ratingFor=(name:string)=> (ratings.results??[]).find(row=>teamIdentity(row.team_name)===teamIdentity(name));
-        const leagueTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"cricket",tennis:"tennis",nfl:"nfl",ncaaf:"ncaa",afl:"afl",nrl:"nrl",ufc:"ufc"};
+        const leagueTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nfl:"nfl",ncaaf:"ncaa",afl:"afl",nrl:"",ufc:"ufc"};
         const term=leagueTerms[league];
         const candidates=(fixtures.results??[]).filter(f=>!term||String(f.competition||"").toLowerCase().includes(term));
         const picks=candidates.flatMap(f=>{

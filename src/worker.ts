@@ -773,7 +773,9 @@ export default {
         }
         if (SPORT_SCORE_HISTORY.has(sport)) {
           try {
-            const sportScoreMatches = await fetchSportScoreHistory(env, sport, from, to);
+            const sportScoreStart = new Date(Math.max(Date.parse(from + "T00:00:00Z"), Date.parse(to + "T00:00:00Z") - 13 * 86400000)).toISOString().slice(0, 10);
+            const sportScoreMatches = await fetchSportScoreHistory(env, sport, sportScoreStart, to);
+            if (sportScoreMatches.length && !localMatches.length) coverageFrom = sportScoreStart;
             if (sportScoreMatches.length) {
               providerMatches = [...providerMatches, ...sportScoreMatches];
               provider = providerMatches.some((match) => match.provider === "API-SPORTS")
@@ -796,7 +798,7 @@ export default {
           const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
           const daily = await Promise.all(dates.map(async (date) => {
             try {
-              const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
+              const response = await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
               const payload = await response.json() as { events?: FeedMatch[] | null };
               return Array.isArray(payload.events) ? payload.events : [];
@@ -817,7 +819,7 @@ export default {
           const teams = feedTeams(match);
           const identity = [sport, teams.home, teams.away, date].join("|").toLowerCase();
           if (!date || date < coverageFrom || date > to || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer" || seen.has(identity)) return false;
-          if (!/finished|full time|ended|final|ft|terminé|match terminé|complete/i.test(status)) return false;
+          if (!/finished|full.?time|ended|final|ft|aet|pen|terminé|match terminé|complete|after extra time|after penalties/i.test(status)) return false;
           seen.add(identity);
           return true;
         }).map((match) => ({
@@ -1150,7 +1152,7 @@ export default {
               const stored = await env.CACHE.get(dayKey);
               if (stored) { const parsed = JSON.parse(stored) as { events?: FeedMatch[] }; return Array.isArray(parsed.events) ? parsed.events : []; }
               const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-              const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+              const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
               const payload = await response.json() as { events?: FeedMatch[] | null };
               const events = Array.isArray(payload.events) ? payload.events : [];
@@ -1986,14 +1988,22 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
 }
 
 const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis"]);
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 9000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort("upstream timeout"), timeoutMs);
+  try { return await fetch(input, { ...init, signal: controller.signal }); }
+  finally { clearTimeout(timer); }
+}
+
 async function fetchSportScoreHistory(env: Env, sport: string, from: string, to: string): Promise<FeedMatch[]> {
   if (!SPORT_SCORE_HISTORY.has(sport)) return [];
-  const startMs = Date.parse(from + "T00:00:00Z");
+  const requestedStartMs = Date.parse(from + "T00:00:00Z");
   const endMs = Date.parse(to + "T00:00:00Z");
+  const startMs = Math.max(requestedStartMs, endMs - 13 * 86400000);
   const dates = Array.from({ length: Math.floor((endMs - startMs) / 86400000) + 1 }, (_, index) =>
     new Date(startMs + index * 86400000).toISOString().slice(0, 10));
   const results: FeedMatch[] = [];
-  for (let offset = 0; offset < dates.length; offset += 10) {
+  for (let offset = 0; offset < dates.length; offset += 3) {
     const batch = await Promise.all(dates.slice(offset, offset + 3).map(async (date) => {
       const key = "sportscore:history:" + sport + ":" + date;
       const cached = await env.CACHE.get(key);
@@ -2160,6 +2170,8 @@ async function runMSportsTraining(env: Env): Promise<void> {
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
       "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
     ).bind(key, value)));
+    await env.CACHE.delete("m-sports:ratings:v1:all").catch(() => undefined);
+    for (const sport of Object.keys(SPORTS)) await env.CACHE.delete("m-sports:ratings:v1:" + sport).catch(() => undefined);
     await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
       .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
   } catch (error) {
@@ -2181,7 +2193,7 @@ async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOn
   if (liveOnly) endpoint.searchParams.set("live", "all");
   else { endpoint.searchParams.set("from", from); endpoint.searchParams.set("to", to); }
   endpoint.searchParams.set("timezone", "Africa/Douala");
-  const response = await fetch(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+  const response = await fetchWithTimeout(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
   if (!response.ok) throw new Error("API-SPORTS football HTTP " + response.status);
   const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
   if (!Array.isArray(payload.response)) return [];
@@ -2209,7 +2221,7 @@ async function fetchApiSportsGames(env: Env, sport: string, from: string, to: st
     const endpoint = new URL(baseUrl + "/games");
     endpoint.searchParams.set("date", date);
     endpoint.searchParams.set("timezone", "Africa/Douala");
-    const response = await fetch(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY!, Accept: "application/json" } });
+    const response = await fetchWithTimeout(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY!, Accept: "application/json" } });
     if (!response.ok) throw new Error("API-SPORTS " + sport + " HTTP " + response.status);
     const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
     if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-SPORTS " + sport + " returned provider errors");

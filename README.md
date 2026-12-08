@@ -72,3 +72,7 @@ npm run build
 
 ## Secrets
 Les secrets de déploiement sont configurés uniquement dans GitHub Actions / Cloudflare, jamais dans le dépôt.
+
+## M Sports Intelligence
+
+The lightweight Elo learner trains from verified completed fixtures. Its historical football bootstrap imports public-domain OpenFootball season JSON for five major leagues, while current fixtures continue to arrive through the existing public sports providers. Validation metrics are withheld until the chronological holdout contains at least 30 matches. No paid data key is required for the OpenFootball archive.

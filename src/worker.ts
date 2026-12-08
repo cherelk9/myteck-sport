@@ -1987,7 +1987,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
   });
 }
 
-const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis"]);
+const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 9000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort("upstream timeout"), timeoutMs);
@@ -2092,7 +2092,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
   return imported;
 }
 
-async function runMSportsTraining(env: Env): Promise<void> {
+async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
@@ -2104,7 +2104,8 @@ async function runMSportsTraining(env: Env): Promise<void> {
       return 0;
     });
     const to = now.toISOString().slice(0, 10);
-    for (const sport of ["football", "basketball", "tennis", "cricket"]) {
+    const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+    for (const sport of (syncSport && trainingSports.includes(syncSport) ? [syncSport] : trainingSports.slice(0, 4))) {
       const days = sport === "football" ? 14 : 7;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {
@@ -2282,32 +2283,24 @@ export class SportsScheduler extends DurableObject<Env> {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
-      const firstLearningKey = "m-sports:training:first-run";
-      if (!(await this.env.CACHE.get(firstLearningKey))) {
+      const nativeBootstrapKey = "m-sports:training:native-v3";
+      if (!(await this.env.CACHE.get(nativeBootstrapKey))) {
         await runMSportsTraining(this.env);
-        await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
-      }
-      const openFootballBootstrapKey = "m-sports:training:openfootball-v3";
-      const contextualBootstrapKey = "m-sports:training:contextual-v1";
-      if (!(await this.env.CACHE.get(contextualBootstrapKey))) {
-        await runMSportsTraining(this.env);
-        await this.env.CACHE.put(contextualBootstrapKey, "1", { expirationTtl: 365 * 86400 });
-      }
-      if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
-        await runMSportsTraining(this.env);
-        await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (now.getUTCHours() === 5 && minute === 6) {
-        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 10);
+      else if (minute === 6 && now.getUTCHours() % 3 === 0) {
+        const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+        const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
+        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 13) + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {
-          await runMSportsTraining(this.env);
+          await runMSportsTraining(this.env, sport);
           await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });
         }
-        if (now.getUTCHours() === 5) await generateDailyAnalyses(this.env);
+        if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
       console.error("Myteck Sport scheduler alarm failed", error);

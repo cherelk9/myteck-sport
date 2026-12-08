@@ -210,6 +210,19 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(result.ratings.find(team => team.team === "Strong FC")?.rating).toBeGreaterThan(1500);
     expect(result.accuracyPct).not.toBeNull();
     expect(result.brierScore).not.toBeNull();
+    expect(result.baselineAccuracyPct).not.toBeNull();
+    expect(result.balancedAccuracyPct).not.toBeNull();
+    expect(result.validationBySport.football.sampleCount).toBe(8);
+    expect(result.validationBySport.football.baselineAccuracyPct).toBeGreaterThanOrEqual(0);
+  });
+
+  it("removes duplicate cross-provider fixtures and invalid dates before training", () => {
+    const result = trainEloModel([
+      { id: "provider-a", sport: "football", home: "FC Barcelona", away: "Real Madrid", homeScore: 2, awayScore: 1, startsAt: "2026-01-01T18:00:00Z" },
+      { id: "provider-b", sport: "football", home: "Real Madrid", away: "Barcelona", homeScore: 1, awayScore: 2, startsAt: "2026-01-01T20:00:00Z" },
+      { id: "invalid", sport: "football", home: "A", away: "B", homeScore: 1, awayScore: 0, startsAt: "not-a-date" }
+    ]);
+    expect(result.sampleCount).toBe(1);
   });
 
   it("returns a safe empty evaluation when the history is empty", () => {

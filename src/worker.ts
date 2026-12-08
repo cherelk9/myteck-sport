@@ -66,7 +66,8 @@ async function runOpenAICompatibleAI(provider: "Groq" | "OpenRouter", key: strin
   return { answer, model: provider + " · " + model };
 }
 async function runGeminiAI(key: string, messages: AIMessage[], maxTokens: number, temperature: number) {
-  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n");
+  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("
+");
   const contents = messages.filter((message) => message.role !== "system").map((message) => ({
     role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }]
   }));
@@ -2096,7 +2097,14 @@ export class SportsScheduler extends DurableObject<Env> {
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (now.getUTCHours() === 5 && minute === 6) {\n        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 10);\n        if (!(await this.env.CACHE.get(learningKey))) {\n          await runMSportsTraining(this.env);\n          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });\n        }\n        await generateDailyAnalyses(this.env);\n      }
+      else if (now.getUTCHours() === 5 && minute === 6) {
+        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 10);
+        if (!(await this.env.CACHE.get(learningKey))) {
+          await runMSportsTraining(this.env);
+          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });
+        }
+        await generateDailyAnalyses(this.env);
+      }
     } catch (error) {
       console.error("Myteck Sport scheduler alarm failed", error);
     } finally {

@@ -294,6 +294,7 @@ export default function App() {
   const [tvSelectedMatch, setTvSelectedMatch] = useState<Match | null>(null);
   const [tvDetails, setTvDetails] = useState<unknown>(null);
   const [tvDetailsLoading, setTvDetailsLoading] = useState(false);
+  const [tvDetailsError, setTvDetailsError] = useState("");
   const [tvDetailsUpdatedAt, setTvDetailsUpdatedAt] = useState<string | null>(null);
   const [tvVideos, setTvVideos] = useState<Array<{ id: string; title: string; published: string; embedUrl: string }>>([]);
   const [tvVideosLoading, setTvVideosLoading] = useState(false);
@@ -660,24 +661,31 @@ export default function App() {
   }, [activePage, online]);
 
   useEffect(() => {
-    if (!tvSelectedMatch || !online) { setTvDetails(null); setTvDetailsUpdatedAt(null); return; }
+    if (!tvSelectedMatch || !online) { setTvDetails(null); setTvDetailsError(""); setTvDetailsUpdatedAt(null); return; }
     const id = text(tvSelectedMatch.id ?? tvSelectedMatch.eventId ?? tvSelectedMatch.idEvent ?? tvSelectedMatch.fixture_id, "");
     const sport = selectedSport;
-    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); setTvDetailsUpdatedAt(null); return; }
+    const league = text(tvSelectedMatch.competition_id ?? tvSelectedMatch.league_id ?? tvSelectedMatch.leagueSlug, "");
+    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); setTvDetailsError("L'identifiant de cette rencontre n'est pas reconnu par la source statistique."); setTvDetailsUpdatedAt(null); return; }
     let cancelled = false;
     let firstLoad = true;
     const refreshDetails = async () => {
-      if (firstLoad && !cancelled) setTvDetailsLoading(true);
+      if (firstLoad && !cancelled) { setTvDetailsLoading(true); setTvDetailsError(""); }
       try {
-        const response = await fetch("/api/match?sport=" + encodeURIComponent(sport) + "&id=" + encodeURIComponent(id), { cache: "no-store" });
+        const params = new URLSearchParams({ sport, id });
+        if (league && /^[a-z0-9.-]{2,80}$/i.test(league)) params.set("league", league);
+        const response = await fetch("/api/match?" + params.toString(), { cache: "no-store" });
         const payload = await response.json() as Record<string, unknown>;
         if (!response.ok) throw new Error(text(payload.error, "Détails du match indisponibles"));
         if (!cancelled) {
           setTvDetails(payload);
+          setTvDetailsError("");
           setTvDetailsUpdatedAt(new Date().toISOString());
         }
-      } catch {
-        if (!cancelled && firstLoad) setTvDetails(null);
+      } catch (error) {
+        if (!cancelled && firstLoad) {
+          setTvDetails(null);
+          setTvDetailsError(error instanceof Error ? error.message : "Impossible de récupérer les statistiques de cette rencontre.");
+        }
       } finally {
         firstLoad = false;
         if (!cancelled) setTvDetailsLoading(false);
@@ -1181,14 +1189,14 @@ export default function App() {
         <div className="tv-mode-switch"><button className={tvMode==="live"?"active":""} onClick={()=>{setTvMode("live");setTvSelectedMatch(null);}}>● Direct & suivi</button><button className={tvMode==="replay"?"active":""} onClick={()=>{setTvMode("replay");setTvSelectedMatch(null);}}>↺ Vidéos officielles</button></div>
         {tvMode==="live" && <div className="tv-live-board">
           <div className="tv-toolbar"><div><div className="eyebrow">SUIVI EN DIRECT</div><h2>Rencontres en cours</h2></div><span>{shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).length} rencontre(s)</span></div>
-          {shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).map(({match,key,sportLabel})=><article className="tv-live-match" key={key}><div><small>{text(match.competition ?? match.league,sportLabel)} · {matchStatus(match)}</small><b>{matchTeams(match).home} <span>{matchScore(match)}</span> {matchTeams(match).away}</b></div><button disabled={!TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "")} title={TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Ouvrir les statistiques détaillées en direct" : "La source gratuite ne fournit pas encore les détails live pour cette discipline"} onClick={()=>{const slug=sportKeys[sportLabel]||"";if(!TV_DETAIL_SPORTS.has(slug))return;setTvSelectedMatch(match);setSelectedSport(slug);}}>{TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Voir les statistiques ↓" : "Statistiques non disponibles"}</button></article>)}
+          {shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).map(({match,key,sportLabel})=><article className="tv-live-match" key={key}><div><small>{text(match.competition ?? match.league,sportLabel)} · {matchStatus(match)}</small><b>{matchTeams(match).home} <span>{matchScore(match)}</span> {matchTeams(match).away}</b></div><button disabled={!TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "")} title={TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Ouvrir les statistiques détaillées en direct" : "La source gratuite ne fournit pas encore les détails live pour cette discipline"} onClick={()=>{const slug=sportKeys[sportLabel]||"";if(!TV_DETAIL_SPORTS.has(slug))return;setTvDetails(null);setTvDetailsError("");setTvDetailsUpdatedAt(null);setTvSelectedMatch(match);setSelectedSport(slug);}}>{TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Voir les statistiques ↓" : "Statistiques non disponibles"}</button></article>)}
           {!shown.some(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))) && <div className="empty-state">Aucune rencontre en direct n'est signalée par les flux sportifs pour le moment.</div>}
           {tvSelectedMatch && <div className="tv-tactical-screen">
             <div className="tv-tactical-head"><div><div className="eyebrow">STATISTIQUES EN DIRECT · ACTUALISATION AUTOMATIQUE</div><h3>{matchTeams(tvSelectedMatch).home} – {matchTeams(tvSelectedMatch).away}</h3></div><button onClick={()=>setTvSelectedMatch(null)}>Fermer ×</button></div>
             <div className="tv-scoreboard"><b>{matchTeams(tvSelectedMatch).home}</b><strong>{matchScore(tvSelectedMatch)}</strong><b>{matchTeams(tvSelectedMatch).away}</b><small>{matchStatus(tvSelectedMatch)} · {matchTime(tvSelectedMatch)}</small></div>
             <div className="tv-live-stats"><div className="tv-stats-heading"><b>Comparatif des équipes</b><small>{tvDetailsLoading?"Chargement…":tvDetailsUpdatedAt?"Mis à jour à "+new Date(tvDetailsUpdatedAt).toLocaleTimeString("fr-FR"):"En attente des données"}</small></div>
               {extractMatchStatistics(tvDetails).length>0 ? extractMatchStatistics(tvDetails).map((stat,index)=><div className="tv-stat-row" key={stat.label+"-"+index}><span>{stat.home}</span><div><b>{stat.label}</b></div><span>{stat.away}</span></div>)
-              : <p className="tv-no-stats">{tvDetailsLoading?"Récupération des statistiques officielles…":"La source n'a transmis aucune statistique chiffrée pour cette rencontre à cet instant. Le score n'est pas remplacé par des estimations."}</p>}
+              : <p className="tv-no-stats">{tvDetailsLoading?"Récupération des statistiques officielles…":tvDetailsError||"La source n'a transmis aucune statistique chiffrée pour cette rencontre à cet instant. Le score n'est pas remplacé par des estimations."}</p>}
             </div>
             <div className="tv-event-feed"><b>Actions et chronologie du match</b>{extractMatchEvents(tvDetails).length>0?extractMatchEvents(tvDetails).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed","clock"],"•")} · {rowField(event,["type","event","detail","description","name","text"],"Événement communiqué par la source")}</p>):<p>Aucune action détaillée n'a été transmise pour le moment.</p>}</div>
             <div className="tv-stats-attribution">Données live fournies par <a href="https://sportscore.com/" target="_blank" rel="dofollow noreferrer">SportScore</a>. Actualisation automatique toutes les 60 secondes ; disponibilité selon le flux de la rencontre.</div>

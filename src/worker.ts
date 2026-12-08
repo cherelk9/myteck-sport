@@ -349,8 +349,53 @@ export default {
       const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.floor(requestedLimit))) : 20;
       const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
       try {
+        const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
+        const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
+
+        // ESPN scoreboard fixtures carry ESPN event IDs, not SportScore IDs.
+        // When the originating league is supplied, resolve those IDs through
+        // ESPN's public summary endpoint first and normalize the boxscore for UI.
+        if (detail.endpoint === "match" && requestedLeague && ESPN_FEEDS[sport]) {
+          const mapping = ESPN_FEEDS[sport];
+          const allowedLeagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
+          if (allowedLeagues.includes(requestedLeague)) {
+            const espnUrl = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + requestedLeague + "/summary?event=" + encodeURIComponent(identifier);
+            const espnResponse = await fetch(espnUrl, { headers: { Accept: "application/json" } });
+            if (espnResponse.ok) {
+              const summary = await espnResponse.json() as Record<string, unknown>;
+              const boxscore = summary.boxscore && typeof summary.boxscore === "object" ? summary.boxscore as Record<string, unknown> : {};
+              const teamRows = Array.isArray(boxscore.teams) ? boxscore.teams as Array<Record<string, unknown>> : [];
+              const homeStats = new Map<string, string>();
+              const awayStats = new Map<string, string>();
+              for (const teamRow of teamRows) {
+                const team = teamRow.team && typeof teamRow.team === "object" ? teamRow.team as Record<string, unknown> : {};
+                const side = String(team.homeAway ?? teamRow.homeAway ?? "").toLowerCase();
+                const target = side === "home" ? homeStats : side === "away" ? awayStats : null;
+                if (!target) continue;
+                const stats = Array.isArray(teamRow.statistics) ? teamRow.statistics as Array<Record<string, unknown>> : [];
+                for (const statRow of stats) {
+                  const name = String(statRow.name ?? statRow.label ?? statRow.abbreviation ?? "").trim();
+                  const value = statRow.displayValue ?? statRow.value ?? statRow.display ?? null;
+                  if (name && value !== null && value !== undefined) target.set(name, String(value));
+                }
+              }
+              const labels = new Set([...homeStats.keys(), ...awayStats.keys()]);
+              const statistics = [...labels].map((name) => ({ name, home: homeStats.get(name) ?? null, away: awayStats.get(name) ?? null }));
+              const events = [
+                ...(Array.isArray(summary.keyEvents) ? summary.keyEvents : []),
+                ...(Array.isArray(summary.commentary) ? summary.commentary : [])
+              ];
+              if (statistics.length || events.length) {
+                const body = JSON.stringify({ provider: "ESPN", eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
+                await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+                return new Response(body, { headers: JSON_HEADERS });
+              }
+            }
+          }
+        }
+
         const upstreamUrl = new URL("https://sportscore.com/api/widget/" + detail.endpoint + "/");
         upstreamUrl.searchParams.set("sport", sport);
         upstreamUrl.searchParams.set(detail.needs, identifier);
@@ -366,7 +411,7 @@ export default {
         await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch {
-        return Response.json({ error: "Les données détaillées sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ error: "Les données détaillées sont momentanément indisponibles pour cette rencontre." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 

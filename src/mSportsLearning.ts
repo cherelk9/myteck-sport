@@ -79,7 +79,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   let correct = 0;
   let scored = 0;
   let brierTotal = 0;
-  let brierTerms = 0;
+  let brierMatches = 0;
   ordered.forEach((fixture, index) => {
     const homeKey = key(fixture.sport, fixture.home);
     const awayKey = key(fixture.sport, fixture.away);
@@ -95,7 +95,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       const predicted = probs.indexOf(Math.max(...probs));
       if (predicted === actual) correct += 1;
       scored += 1;
-      probs.forEach((p, i) => { brierTotal += (p - (i === actual ? 1 : 0)) ** 2; brierTerms += 1; });
+      probs.forEach((p, i) => { brierTotal += (p - (i === actual ? 1 : 0)) ** 2; });
+      brierMatches += 1;
     }
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
     const expectedHome = expectedScore(homeRating + (fixture.sport === "football" ? HOME_ADVANTAGE : 0) - awayRating);
@@ -116,7 +117,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     trainCount: Math.min(split, ordered.length),
     validationCount: scored,
     accuracyPct: scored ? Math.round(correct / scored * 10000) / 100 : null,
-    brierScore: brierTerms ? Math.round(brierTotal / brierTerms * 10000) / 10000 : null,
+    brierScore: brierMatches ? Math.round(brierTotal / brierMatches * 10000) / 10000 : null,
     trainedAt: new Date().toISOString()
   };
 }

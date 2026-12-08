@@ -189,7 +189,7 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
   });
 });
 
-import { trainEloModel, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, type LearningFixture, eloOutcomeProbabilities } from "./mSportsLearning";
 
 describe("M Sports lightweight chronological Elo learning", () => {
   it("uses one shared probability formula and allows balanced football draws to be the favorite", () => {

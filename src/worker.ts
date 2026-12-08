@@ -790,7 +790,16 @@ export default {
         const stored = await env.DB.prepare(
           "SELECT f.id, f.provider_fixture_id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, h.name AS home_team, h.provider_team_id AS home_team_id, h.logo_url AS home_team_logo, a.name AS away_team, a.provider_team_id AS away_team_id, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? AND lower(trim(f.status)) IN ('finished','ft','aet','pen','complete','completed','final','full time','ended','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL ORDER BY f.starts_at DESC LIMIT 1500"
         ).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-        const localMatches: FeedMatch[] = (stored.results ?? []).map((row) => ({
+        let archivedFootballMatches: FeedMatch[] = [];
+        if (sport === "football") {
+          const archive = await env.DB.prepare(
+            "SELECT fixture_key AS id, starts_at, 'finished' AS status, home_score, away_score, home_team, away_team, competition, source AS provider FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at >= ? AND starts_at < ? ORDER BY starts_at DESC LIMIT 1500"
+          ).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+          archivedFootballMatches = archive.results ?? [];
+          if (archivedFootballMatches.length && !(stored.results ?? []).length) provider = "OpenFootball CC0 · archives historiques locales";
+        }
+        // Use the native training archive as a genuine fallback for the public stats page.
+        const localMatches: FeedMatch[] = [...(stored.results ?? []), ...archivedFootballMatches].map((row) => ({
           ...row, id: row.provider_fixture_id ?? row.id, start_time: row.starts_at,
           home_score: row.home_score, away_score: row.away_score,
           status: row.status, provider: row.provider

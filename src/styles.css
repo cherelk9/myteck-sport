@@ -632,3 +632,23 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 @media(max-width:850px){.stats-overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-performance-list{grid-template-columns:1fr}}
 @media(max-width:560px){.stats-overview-card{padding:12px}.stats-overview-card strong{font-size:22px}.team-performance-card{padding:13px}.team-stat-metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 4px}.team-stat-metrics b{font-size:13px}.team-home-away{grid-template-columns:1fr}.team-trend{grid-template-columns:minmax(0,1fr) 100px}.live-notification-toast.sport-toast{top:calc(env(safe-area-inset-top,0px) + 72px);right:12px;width:calc(100vw - 24px);border-radius:18px;padding:12px 13px}}
 @media(prefers-reduced-transparency:reduce){.live-notification-toast.sport-toast{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(250,253,251,.97)}}
+
+
+.team-comparison-panel{margin:18px 0;padding:16px;border:1px solid rgba(120,145,180,.2);border-radius:16px;background:rgba(255,255,255,.78)}
+.team-comparison-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:12px}
+.team-comparison-heading>div{display:grid;gap:4px}
+.team-comparison-heading b{color:var(--ink);font-size:10px;letter-spacing:.08em}
+.team-comparison-heading small{color:var(--muted);font-size:9px;line-height:1.5}
+.team-comparison-selects{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:end}
+.team-comparison-selects label{display:grid;gap:5px;color:var(--muted);font-size:9px;font-weight:700}
+.team-comparison-selects select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:600 11px Manrope,sans-serif}
+.team-comparison-selects>span{padding-bottom:10px;color:var(--accent);font-size:10px;font-weight:850}
+.team-comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.team-comparison-grid article{min-width:0;padding:12px;border:1px solid rgba(130,151,178,.16);border-radius:12px;background:#fff}
+.team-comparison-grid h3{margin:0 0 5px;color:var(--ink);font:800 14px Manrope,sans-serif;overflow-wrap:anywhere}
+.team-comparison-record{margin-bottom:10px;color:var(--muted);font-size:9px}
+.team-comparison-grid article>div:not(.team-comparison-record){display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid rgba(130,151,178,.12);font-size:9px}
+.team-comparison-grid article>div span{color:var(--muted)}
+.team-comparison-grid article>div b{color:var(--ink);text-align:right}
+.team-comparison-empty{color:var(--muted);font-size:10px}
+@media(max-width:480px){.team-comparison-grid{grid-template-columns:1fr}.team-comparison-selects{gap:6px}.team-comparison-selects select{font-size:10px;padding:9px 6px}}

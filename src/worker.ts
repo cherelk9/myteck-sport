@@ -2168,7 +2168,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
       }
-      const openFootballBootstrapKey = "m-sports:training:openfootball-v2";
+      const openFootballBootstrapKey = "m-sports:training:openfootball-v3";
       if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });

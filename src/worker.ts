@@ -452,9 +452,9 @@ export default {
           const statisticsUrl = "https://v3.football.api-sports.io/fixtures/statistics?fixture=" + encodeURIComponent(identifier);
           const eventsUrl = "https://v3.football.api-sports.io/fixtures/events?fixture=" + encodeURIComponent(identifier);
           const [fixtureResponse, statisticsResponse, eventsResponse] = await Promise.all([
-            fetch(fixtureUrl, { headers }),
-            fetch(statisticsUrl, { headers }),
-            fetch(eventsUrl, { headers })
+            fetchWithTimeout(fixtureUrl, { headers }, 8000),
+            fetchWithTimeout(statisticsUrl, { headers }, 8000),
+            fetchWithTimeout(eventsUrl, { headers }, 8000)
           ]);
           if (!fixtureResponse.ok) throw new Error("API-SPORTS fixture HTTP " + fixtureResponse.status);
           const fixturePayload = await fixtureResponse.json() as { response?: Array<Record<string, unknown>> };
@@ -1233,6 +1233,20 @@ export default {
           const teams = feedTeams(match);
           if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") allMatches.push({ ...match, sport, source: source || "Source sportive connectée" });
         }
+      }
+      // Merge the already-verified local schedule so an upstream outage or
+      // partial league response does not hide fixtures previously synchronized.
+      try {
+        const nextDay = new Date(toMs + 86400000).toISOString().slice(0, 10);
+        const placeholders = selectedSports.map(() => "?").join(",");
+        const saved = await env.DB.prepare(
+          "SELECT f.id, f.provider_fixture_id, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id IN (" + placeholders + ") AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 500"
+        ).bind(...selectedSports, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;provider_fixture_id?:string}>();
+        for (const row of saved.results ?? []) {
+          allMatches.push({ ...row, id: row.provider_fixture_id ?? row.id, source: "local-snapshot" });
+        }
+      } catch (error) {
+        console.warn("Saved upcoming fixtures unavailable", error);
       }
       const seen = new Set<string>();
       const unique = allMatches.filter((match) => {

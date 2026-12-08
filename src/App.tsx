@@ -709,6 +709,7 @@ export default function App() {
       } catch { return null; }
     };
     if (!online) {
+      setPicksLoading(false);
       const savedAt = restoreCachedPicks();
       setPicksError(savedAt
         ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."

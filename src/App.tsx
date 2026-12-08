@@ -8,7 +8,7 @@ type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
 const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
-const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
+const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
 type Saved = { payload: MatchResponse; savedAt: number };
@@ -684,7 +684,12 @@ export default function App() {
     const refreshDetails = async () => {
       if (firstLoad && !cancelled) { setTvDetailsLoading(true); setTvDetailsError(""); }
       try {
-        const params = new URLSearchParams({ sport, id, provider: text(tvSelectedMatch.provider, "") });
+        const teams = matchTeams(tvSelectedMatch);
+        const matchDate = text(tvSelectedMatch.start_time ?? tvSelectedMatch.date ?? tvSelectedMatch.dateEvent ?? tvSelectedMatch.date_utc, "").slice(0, 10);
+        const params = new URLSearchParams({
+          sport, id, provider: text(tvSelectedMatch.provider, ""),
+          home: teams.home, away: teams.away, date: matchDate
+        });
         if (league && /^[a-z0-9.-]{2,80}$/i.test(league)) params.set("league", league);
         const response = await fetch("/api/match?" + params.toString(), { cache: "no-store" });
         const payload = await response.json() as Record<string, unknown>;
@@ -1212,7 +1217,7 @@ export default function App() {
               : <p className="tv-no-stats">{tvDetailsLoading?"Récupération des statistiques officielles…":tvDetailsError||"La source n'a transmis aucune statistique chiffrée pour cette rencontre à cet instant. Le score n'est pas remplacé par des estimations."}</p>}
             </div>
             <div className="tv-event-feed"><b>Actions et chronologie du match</b>{extractMatchEvents(tvDetails).length>0?extractMatchEvents(tvDetails).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed","clock"],"•")} · {rowField(event,["type","event","detail","description","name","text"],"Événement communiqué par la source")}</p>):<p>Aucune action détaillée n'a été transmise pour le moment.</p>}</div>
-            <div className="tv-stats-attribution">Données live fournies par <a href="https://sportscore.com/" target="_blank" rel="dofollow noreferrer">SportScore</a>. Actualisation automatique toutes les 60 secondes ; disponibilité selon le flux de la rencontre.</div>
+            <div className="tv-stats-attribution">Source des données : <b>{text((tvDetails as Record<string, unknown> | null)?.provider, text(tvSelectedMatch.provider, "fournisseur sportif connecté"))}</b>. Actualisation automatique toutes les 60 secondes ; les statistiques affichées dépendent des données publiées pour cette rencontre.</div>
           </div>}
           <div className="tv-player-note"><b>Lecteur de direct</b><p>Aucun flux vidéo en direct intégrable et autorisé n'a encore été identifié pour cette rencontre. Les scores et statistiques restent accessibles ici ; les vidéos officielles disponibles sont proposées dans l'onglet « Vidéos officielles ».</p></div>
         </div>}

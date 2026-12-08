@@ -97,7 +97,7 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
     catch (error) {
       lastError = error;
       console.warn("M SPORT provider fallback", attempt.name, error);
-      if (/429|402|rate.?limit|quota|capacity|overloaded/i.test(String(error))) {
+      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded/i.test(String(error))) {
         await env.CACHE.put("ai:cooldown:" + attempt.name, "1", { expirationTtl: 3600 }).catch(() => undefined);
       }
     }

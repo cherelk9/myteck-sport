@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
-import { formLabel, formPoints, recentForm } from "./analysis";
+import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
@@ -526,7 +526,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const sport = params.get("sport");
-      if (page === "picks") { setActivePage("picks"); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
+      if (page === "picks") { setActivePage("picks"); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
@@ -683,7 +683,7 @@ export default function App() {
     const refreshDetails = async () => {
       if (firstLoad && !cancelled) { setTvDetailsLoading(true); setTvDetailsError(""); }
       try {
-        const params = new URLSearchParams({ sport, id });
+        const params = new URLSearchParams({ sport, id, provider: text(tvSelectedMatch.provider, "") });
         if (league && /^[a-z0-9.-]{2,80}$/i.test(league)) params.set("league", league);
         const response = await fetch("/api/match?" + params.toString(), { cache: "no-store" });
         const payload = await response.json() as Record<string, unknown>;
@@ -1090,7 +1090,7 @@ export default function App() {
         <div className="upcoming-grid">{upcomingMatches.filter(item=>(upcomingSport==="all"||item.sport===upcomingSport)&&(upcomingDay==="all"||text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"").slice(0,10)===upcomingDay)).map((item,index)=>{
           const teams=matchTeams(item.match);const kickoff=upcomingKickoff(item.match);const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");const leagueKey=item.sport==="football"?( /premier/i.test(league)?"epl":/liga/i.test(league)?"laliga":/serie/i.test(league)?"seriea":/bundes/i.test(league)?"bundesliga":"ligue1"):item.sport==="basketball"?"nba":item.sport==="cricket"?"cricket":"tennis";const picks=upcomingPredictions[item.sport+":"+leagueKey]||[];
           const prediction=picks.find(p=>String(p.game||"").toLowerCase().includes(teams.home.toLowerCase())&&String(p.game||"").toLowerCase().includes(teams.away.toLowerCase()));
-          return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><div className="upcoming-source">Source : {item.source}</div><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions IA ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{prediction?<><b>{prediction.selection}</b><span>{typeof prediction.modelProbabilityPct==="number"?prediction.modelProbabilityPct+" %":"Probabilité non communiquée"}</span><small>Confiance : {prediction.confidence||"non précisée"} · {prediction.market||"Marché non précisé"}</small>{typeof prediction.fairOdds==="number"&&<small>Cote théorique IA : {prediction.fairOdds.toFixed(2)} (pas une cote bookmaker)</small>}</>:<p>Aucune prévision IA vérifiée et associée à cette rencontre pour le moment.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
+          return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><div className="upcoming-source">Source : {item.source}</div><button className="upcoming-prediction-toggle" onClick={()=>{setHistorySport(item.sport);setCompareTeamA(teams.home);setCompareTeamB(teams.away);setActivePage("stats");window.history.replaceState({}, "", "/?page=stats&sport="+encodeURIComponent(item.sport)+"&teamA="+encodeURIComponent(teams.home)+"&teamB="+encodeURIComponent(teams.away));window.scrollTo({top:0,behavior:"smooth"});}}>Comparer les statistiques ↗</button><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions IA ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{prediction?<><b>{prediction.selection}</b><span>{typeof prediction.modelProbabilityPct==="number"?prediction.modelProbabilityPct+" %":"Probabilité non communiquée"}</span><small>Confiance : {prediction.confidence||"non précisée"} · {prediction.market||"Marché non précisé"}</small>{typeof prediction.fairOdds==="number"&&<small>Cote théorique IA : {prediction.fairOdds.toFixed(2)} (pas une cote bookmaker)</small>}</>:<p>Aucune prévision IA vérifiée et associée à cette rencontre pour le moment.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
         })}</div>
         <div className="upcoming-disclaimer">Les calendriers dépendent de la couverture des fournisseurs gratuits. Les prévisions IA ne sont pas des cotes réelles. Aucune cote ni disponibilité n'est inventée.</div>
       </section>}
@@ -1192,7 +1192,7 @@ export default function App() {
           <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M SPORT. Choisis une discipline et pose-moi une question. Je préciserai toujours lorsque les données récentes me manquent.</div>}</div>
           {chatError && <p className="ai-error">{chatError}</p>}
           <form className="m-sport-chat-form" onSubmit={(event) => void sendMChat(event)}><input value={chatInput} onChange={(event) => setChatInput(event.target.value)} placeholder="Pose ta question à M SPORT…" aria-label="Question à M SPORT" maxLength={1200} /><button type="submit" disabled={!online || chatLoading || !chatInput.trim()}>{chatLoading ? "Analyse…" : "Envoyer ↗"}</button></form>
-          <small className="m-sport-chat-quota">Jusqu’à 40 échanges IA interactifs par jour, partagés entre les utilisateurs. Les rapports automatiques quotidiens sont traités séparément, dans la limite gratuite de Workers AI.</small>
+          <small className="m-sport-chat-quota">Bascule automatique entre plusieurs fournisseurs IA configurés ; chaque fournisseur conserve ses propres limites gratuites. Les rapports automatiques quotidiens sont traités séparément, dans la limite gratuite de Workers AI.</small>
         </section>
         <div className="analysis-data-note">M SPORT vérifie quotidiennement les 20 disciplines. Les données viennent de SportScore, des tableaux ESPN publics et de TheSportsDB (offre gratuite limitée à 3 événements par requête). Les rapports indiquent la source utilisée ; lorsqu’aucune rencontre fiable n’est fournie, aucun pronostic n’est fabriqué. Le direct et les alertes de score restent disponibles uniquement pour les disciplines disposant d’un flux live vérifié.</div>
       </section>}
@@ -1282,7 +1282,7 @@ export default function App() {
         <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
         <div className="ai-assistant">
           <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M SPORT analyse…" : "✳ Lancer l'analyse IA"}</button>
-          <span>Jusqu’à 40 analyses interactives gratuites par jour, partagées entre les utilisateurs.</span>
+          <span>Bascule automatique entre plusieurs fournisseurs IA configurés ; les quotas externes restent soumis aux limites de chaque fournisseur.</span>
           {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
           {aiError && <p className="ai-error">{aiError}</p>}
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
@@ -1297,13 +1297,13 @@ export default function App() {
           {!historyLoading&&!historyError&&<>{(() => {
             type TeamStats={name:string;played:number;won:number;drawn:number;lost:number;scored:number;conceded:number;homePlayed:number;homeWon:number;homeDrawn:number;homeLost:number;awayPlayed:number;awayWon:number;awayDrawn:number;awayLost:number;cleanSheets:number;failedToScore:number;competitions:Record<string,{played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>;form:Array<{result:"W"|"D"|"L";date:string;competition:string;scored:number;conceded:number}>};
             const teams=new Map<string,TeamStats>();
-            const ensure=(name:string):TeamStats=>{let row=teams.get(name);if(!row){row={name,played:0,won:0,drawn:0,lost:0,scored:0,conceded:0,homePlayed:0,homeWon:0,homeDrawn:0,homeLost:0,awayPlayed:0,awayWon:0,awayDrawn:0,awayLost:0,cleanSheets:0,failedToScore:0,competitions:{},form:[]};teams.set(name,row);}return row;};
+            const ensure=(name:string):TeamStats=>{const identity=teamIdentity(name)||name.toLowerCase();let row=teams.get(identity);if(!row){row={name,played:0,won:0,drawn:0,lost:0,scored:0,conceded:0,homePlayed:0,homeWon:0,homeDrawn:0,homeLost:0,awayPlayed:0,awayWon:0,awayDrawn:0,awayLost:0,cleanSheets:0,failedToScore:0,competitions:{},form:[]};teams.set(identity,row);}return row;};
             for(const match of historyMatches){const comp=match.competition||"Compétition non précisée";for(const side of [{name:match.home,scored:match.homeScore,conceded:match.awayScore,home:true},{name:match.away,scored:match.awayScore,conceded:match.homeScore,home:false}]){const row=ensure(side.name);row.played++;row.scored+=side.scored;row.conceded+=side.conceded;if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;if(side.conceded===0)row.cleanSheets++;if(side.scored===0)row.failedToScore++;const prefix=side.home?"home":"away";row[prefix+"Played" as "homePlayed"|"awayPlayed"]++;const result=side.scored>side.conceded?"W":side.scored===side.conceded?"D":"L";const winKey=(prefix+"Won") as "homeWon"|"awayWon",drawKey=(prefix+"Drawn") as "homeDrawn"|"awayDrawn",lossKey=(prefix+"Lost") as "homeLost"|"awayLost";if(result==="W")row[winKey]++;else if(result==="D")row[drawKey]++;else row[lossKey]++;const c=row.competitions[comp]??{played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};c.played++;c.scored+=side.scored;c.conceded+=side.conceded;if(result==="W")c.won++;else if(result==="D")c.drawn++;else c.lost++;row.competitions[comp]=c;row.form.push({result,date:match.date,competition:comp,scored:side.scored,conceded:side.conceded});}}
             const list=[...teams.values()].sort((x,y)=>y.played-x.played||y.won-x.won);
             const total=historyMatches.length,goals=historyMatches.reduce((sum,m)=>sum+m.homeScore+m.awayScore,0);
             const leader=[...teams.values()].sort((x,y)=>y.won-x.won)[0];
-            const comparisonA=list.find(team=>team.name===compareTeamA)||list[0];
-            const comparisonB=list.find(team=>team.name===compareTeamB&&team.name!==comparisonA?.name)||list.find(team=>team.name!==comparisonA?.name);
+            const comparisonA=list.find(team=>teamIdentity(team.name)===teamIdentity(compareTeamA))||list[0];
+            const comparisonB=list.find(team=>teamIdentity(team.name)===teamIdentity(compareTeamB)&&teamIdentity(team.name)!==teamIdentity(comparisonA?.name||""))||list.find(team=>teamIdentity(team.name)!==teamIdentity(comparisonA?.name||""));
             return <><div className="stats-overview-grid">
               <article className="stats-overview-card"><small>RENCONTRES TERMINÉES</small><strong>{total}</strong><span>sur la période chargée</span></article>
               <article className="stats-overview-card"><small>BUTS / POINTS ENREGISTRÉS</small><strong>{goals}</strong><span>{total? (goals/total).toFixed(2).replace(".",","):"0"} par rencontre</span></article>
@@ -1378,7 +1378,7 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · 40 / JOUR</span></section>
+      <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Assistant IA par rencontre, analyse des données disponibles et explication des limites. Aucun chiffre n’est inventé lorsque les sources sont incomplètes.</p></div><span className="coming">IA · MULTI-MODÈLES</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span></footer>
     </main>
   );

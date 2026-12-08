@@ -1065,13 +1065,13 @@ export default function App() {
                 <p>{prediction.label}</p>
                 <small>{prediction.explanation}</small>
               </div> : null;
-            })()}<button className="analyse-button" disabled={!online || aiLoading} onClick={() => { const sportKey = sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"; setSelectedSport(sportKey); setSelectedMatch(match); setAiAnswer(""); setAiError(""); void askMSport(match, sportKey); }}>Analyser avec M SPORT ↗</button>
+            })()}<button className="analyse-button" disabled={!online || aiLoading} onClick={() => { const sportKey = sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football"; setSelectedSport(sportKey); setSelectedMatch(match); setAiAnswer(""); setAiError(""); void askMSport(match, sportKey); window.setTimeout(() => document.getElementById("m-sport-analysis")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); }}>Analyser avec M SPORT ↗</button>
           </article>;
         })}</div>
         <p className="data-note">Les scores et statuts affichés sont ceux de la dernière synchronisation. Hors ligne, ils ne sont pas actualisés en temps réel.</p>
         <p className="attribution">Powered by <a href="https://sportscore.com/" rel="dofollow" title="Sports data by SportScore">SportScore</a> · Other data sources: <a href="https://www.thesportsdb.com/" rel="dofollow">TheSportsDB</a> · <a href="https://www.espn.com/" rel="dofollow">ESPN public feed</a></p>
       </section>
-      {selectedMatch && (activePage === "home" || activePage === "sport") && <section className="section analysis-panel" aria-live="polite">
+      {selectedMatch && (activePage === "home" || activePage === "sport") && <section id="m-sport-analysis" className="section analysis-panel" aria-live="polite">
         <div className="section-heading"><div><div className="eyebrow">M SPORT · ANALYSE TRANSPARENTE</div><h2>{matchTeams(selectedMatch).home} – {matchTeams(selectedMatch).away}</h2></div><button className="close-analysis" onClick={() => setSelectedMatch(null)}>Fermer ×</button></div>
         <p className="data-note">État du match : {matchStatus(selectedMatch)} · Score observé : {matchScore(selectedMatch)}. M SPORT n'invente pas de données manquantes.</p>
         {(() => {

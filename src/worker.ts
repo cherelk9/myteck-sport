@@ -2339,7 +2339,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
-      const nativeBootstrapKey = "m-sports:training:native-v3";
+      const nativeBootstrapKey = "m-sports:training:native-v4";
       if (!(await this.env.CACHE.get(nativeBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });

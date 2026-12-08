@@ -32,8 +32,8 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> =
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
 const M_SPORT_AI_MODELS = [
-  "@cf/zai-org/glm-4.7-flash",
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/zai-org/glm-4.7-flash",
   "@cf/qwen/qwen3-30b-a3b-fp8",
   "@cf/meta/llama-3.1-8b-instruct-fp8"
 ] as const;
@@ -320,7 +320,7 @@ export default {
         const completion = await runMSportAI(env, [
           { role: "system", content: "Tu es M SPORT, analyste sportif multisport. Un autre modèle peut reprendre cette tâche : applique les mêmes consignes sans annoncer de changement. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites." },
           { role: "user", content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData) }
-        ], 300, 0.2);
+        ], 700, 0.2);
         return Response.json({ answer: completion.answer, model: completion.model, quota: { dailyLimit: 40, used: reservation.request_count } }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M SPORT ne peut pas répondre pour le moment. Le quota réservé n'est pas remboursé automatiquement en cas d'échec." }, { status: 503, headers: JSON_HEADERS });

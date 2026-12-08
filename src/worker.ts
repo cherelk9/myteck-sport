@@ -702,7 +702,7 @@ export default {
       const selectedSport = (url.searchParams.get("sport") || "all").toLowerCase();
       const fromMs = Date.parse(from + "T00:00:00Z");
       const toMs = Date.parse(to + "T00:00:00Z");
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(from) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(to) || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs || toMs - fromMs > 6 * 86400000) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs < fromMs || toMs - fromMs > 6 * 86400000) {
         return Response.json({ error: "Période invalide : 7 jours maximum." }, { status: 400, headers: JSON_HEADERS });
       }
       if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
@@ -723,7 +723,7 @@ export default {
           try { matches = await fetchEspnMatches(sport, from + "-" + to); if (matches.length) source = "ESPN · flux public non officiel"; }
           catch { /* use the schedule provider below */ }
         }
-        if (!matches.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
+        if (!matches.length && DAILY_SCHEDULE_SPORTS.has(sport) && (!ESPN_FEEDS[sport] || sport === "football")) {
           const daily = await Promise.all(dates.map(async (date) => {
             const dayKey = "thesportsdb:day:" + sport + ":" + date;
             try {

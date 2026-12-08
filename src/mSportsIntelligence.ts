@@ -1,59 +1,12 @@
-export type ProbabilityBand = "high" | "favorable" | "uncertain" | "low" | "unknown";
-export function probabilityBand(value: number | null | undefined): ProbabilityBand {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) return "unknown";
-  if (value >= 80) return "high";
-  if (value >= 56) return "favorable";
-  if (value >= 45) return "uncertain";
-  return "low";
-}
-export function probabilityLabel(value: number | null | undefined): string {
-  const band = probabilityBand(value);
-  return band === "high" ? "Élevée" : band === "favorable" ? "Plutôt favorable" : band === "uncertain" ? "Incertaine" : band === "low" ? "Faible" : "Non calculée";
-}
-export function normalizeOdds(odds: number[]): number[] | null {
-  if (odds.length < 2 || odds.some((odd) => !Number.isFinite(odd) || odd <= 1)) return null;
-  const raw = odds.map((odd) => 1 / odd);
-  const total = raw.reduce((sum, value) => sum + value, 0);
-  return total > 0 ? raw.map((value) => value / total) : null;
-}
-export function blendProbabilities(model: number[], market: number[], marketWeight = 0.35): number[] | null {
-  if (!model.length || model.length !== market.length || model.some(v => !Number.isFinite(v) || v < 0) || market.some(v => !Number.isFinite(v) || v < 0)) return null;
-  const weight = Math.min(0.7, Math.max(0, marketWeight));
-  const mt = model.reduce((a,b)=>a+b,0), kt = market.reduce((a,b)=>a+b,0);
-  if (mt <= 0 || kt <= 0) return null;
-  const values = model.map((v,i)=>(v/mt)*(1-weight)+(market[i]/kt)*weight);
-  const total = values.reduce((a,b)=>a+b,0);
-  return values.map(v=>v/total);
-}
-export function brierScore(probabilities: number[], actualIndex: number): number | null {
-  if (!probabilities.length || !Number.isInteger(actualIndex) || actualIndex < 0 || actualIndex >= probabilities.length || probabilities.some(v=>!Number.isFinite(v)||v<0||v>1)) return null;
-  return probabilities.reduce((sum,p,index)=>sum+(p-(index===actualIndex?1:0))**2,0)/probabilities.length;
-}
-export function independentCombinationProbability(values: number[]): number | null {
-  if (!values.length || values.some(v=>!Number.isFinite(v)||v<0||v>100)) return null;
-  return values.reduce((p,v)=>p*v/100,100);
-}
-export function normalizeStatus(match: Record<string, unknown>): string {
-  const raw = match.status ?? match.state ?? match.strStatus ?? match.status_short ?? match.statusShort;
-  if (raw && typeof raw === "object") {
-    const status = raw as Record<string, unknown>;
-    return String(status.short ?? status.long ?? status.name ?? status.description ?? "").trim();
-  }
-  return String(raw ?? "").trim();
-}
-export function isFinishedMatch(match: Record<string, unknown>): boolean {
-  return /^(ft|aet|pen|finished|full.?time|ended|final|complete|completed|after.?extra.?time|termin[eé]|match termin[eé])$/i.test(normalizeStatus(match));
-}
-export function isLiveMatch(match: Record<string, unknown>): boolean {
-  if (isFinishedMatch(match)) return false;
-  return /^(live|in.?play|in.?progress|1h|2h|ht|et|bt|p|1st half|2nd half|half.?time|q[1-4]|quarter ?[1-4]|period ?[1-3]|ot|overtime|en cours|mi.?temps)$/i.test(normalizeStatus(match));
-}
-export function matchStartTimestamp(match: Record<string, unknown>): number {
-  const raw = match.start_time ?? match.date ?? match.dateEvent ?? match.date_utc ?? match.kickoff;
-  if (typeof raw === "number") return raw < 1e12 ? raw * 1000 : raw;
-  const parsed = typeof raw === "string" ? Date.parse(raw) : NaN;
-  return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
-}
-export function sortSportEvents<T extends Record<string, unknown>>(events: T[], liveOnly = false): T[] {
-  return [...events].sort((a,b)=>liveOnly ? matchStartTimestamp(b)-matchStartTimestamp(a) : matchStartTimestamp(a)-matchStartTimestamp(b));
-}
+export type ProbabilityBand="high"|"favorable"|"uncertain"|"low"|"unknown";
+export function probabilityBand(v:number|null|undefined):ProbabilityBand{if(typeof v!=="number"||!Number.isFinite(v)||v<0||v>100)return"unknown";if(v>=80)return"high";if(v>=56)return"favorable";if(v>=45)return"uncertain";return"low";}
+export function probabilityLabel(v:number|null|undefined):string{const b=probabilityBand(v);return b==="high"?"Élevée":b==="favorable"?"Plutôt favorable":b==="uncertain"?"Incertaine":b==="low"?"Faible":"Non calculée";}
+export function normalizeOdds(o:number[]):number[]|null{if(o.length<2||o.some(x=>!Number.isFinite(x)||x<=1))return null;const r=o.map(x=>1/x),s=r.reduce((a,b)=>a+b,0);return s>0?r.map(x=>x/s):null;}
+export function blendProbabilities(m:number[],k:number[],w=0.35):number[]|null{if(!m.length||m.length!==k.length||m.some(x=>!Number.isFinite(x)||x<0)||k.some(x=>!Number.isFinite(x)||x<0))return null;const x=Math.min(.7,Math.max(0,w)),a=m.reduce((p,q)=>p+q,0),b=k.reduce((p,q)=>p+q,0);if(a<=0||b<=0)return null;const v=m.map((q,i)=>(q/a)*(1-x)+(k[i]/b)*x),s=v.reduce((p,q)=>p+q,0);return v.map(q=>q/s);}
+export function brierScore(p:number[],a:number):number|null{if(!p.length||!Number.isInteger(a)||a<0||a>=p.length||p.some(x=>!Number.isFinite(x)||x<0||x>1))return null;return p.reduce((s,x,i)=>s+(x-(i===a?1:0))**2,0)/p.length;}
+export function independentCombinationProbability(v:number[]):number|null{if(!v.length||v.some(x=>!Number.isFinite(x)||x<0||x>100))return null;return v.reduce((p,x)=>p*x/100,100);}
+export function normalizeStatus(m:Record<string,unknown>):string{const r=m.status??m.state??m.strStatus??m.status_short??m.statusShort??m.status_long;if(r&&typeof r==="object"){const s=r as Record<string,unknown>;return String(s.short??s.long??s.name??s.description??"").trim().toLowerCase();}return String(r??"").trim().toLowerCase();}
+export function isFinishedMatch(m:Record<string,unknown>):boolean{const s=normalizeStatus(m);return /^(ft|aet|pen|finished|full.?time|ended|final|complete|completed|after.?extra.?time|after.?penalt(?:y|ies)|termin[eé]|match termin[eé]|cancelled|canceled|postponed|abandoned|awarded|walkover|retired)$/i.test(s)||/\b(match finished|game over|final score|cancelled|canceled|postponed|abandoned)\b/i.test(s);}
+export function isLiveMatch(m:Record<string,unknown>):boolean{const s=normalizeStatus(m);if(!s||isFinishedMatch(m)||/^(scheduled|not started|ns|tbd|pre|upcoming|fixture|post|delayed)$/i.test(s))return false;return /^(live|in.?play|in.?progress|1h|2h|ht|et|bt|p|q[1-4]|quarter ?[1-4]|period ?[1-9]|ot|overtime|en cours|mi.?temps|first half|second half|halftime|break|set ?[1-5]|innings? ?[1-9]|top ?[1-9](st|nd|rd|th)?|bottom ?[1-9](st|nd|rd|th)?|in progress)$/i.test(s)||/\b(live|in progress|in play|first half|second half|quarter [1-4]|period [1-9]|set [1-5]|innings? [1-9]|overtime)\b/i.test(s);}
+export function matchStartTimestamp(m:Record<string,unknown>):number{const r=m.start_time??m.date??m.dateEvent??m.date_utc??m.kickoff??m.timestamp??m.dateTime;if(typeof r==="number")return r<1e12?r*1000:r;const n=typeof r==="string"?Date.parse(r):NaN;return Number.isFinite(n)?n:0;}
+export function sortSportEvents<T extends Record<string,unknown>>(e:T[],newestFirst=false):T[]{return [...e].sort((a,b)=>newestFirst?matchStartTimestamp(b)-matchStartTimestamp(a):matchStartTimestamp(a)-matchStartTimestamp(b));}

@@ -183,7 +183,7 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(result.trainCount).toBe(32);
     expect(result.validationCount).toBe(8);
     expect(result.ratings.length).toBe(2);
-    expect(result.ratings.find(team => team.team === "strong fc")?.rating).toBeGreaterThan(1500);
+    expect(result.ratings.find(team => team.team === "Strong FC")?.rating).toBeGreaterThan(1500);
     expect(result.accuracyPct).not.toBeNull();
     expect(result.brierScore).not.toBeNull();
   });
@@ -194,5 +194,31 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(result.accuracyPct).toBeNull();
     expect(result.brierScore).toBeNull();
     expect(result.ratings).toEqual([]);
+  });
+});
+
+import { parseOpenFootballSeason } from "./mSportsLearning";
+
+describe("OpenFootball public historical dataset ingestion", () => {
+  it("keeps only completed fixtures with valid full-time scores", () => {
+    const parsed = parseOpenFootballSeason("2025-26", "en.1", {
+      name: "Premier League 2025/26",
+      matches: [
+        { date: "2025-08-15", team1: "Liverpool FC", team2: "Bournemouth", score: { ft: [4, 2] } },
+        { date: "2025-08-16", team1: "Arsenal", team2: "Leeds", score: { ft: [null, null] } },
+        { date: "2025-08-17", team1: "Chelsea", team2: "Palace", score: {} }
+      ]
+    });
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].sport).toBe("football");
+    expect(parsed[0].homeScore).toBe(4);
+    expect(parsed[0].awayScore).toBe(2);
+    expect(parsed[0].competition).toBe("Premier League 2025/26");
+    expect(parsed[0].source).toContain("CC0");
+  });
+
+  it("rejects malformed archives without throwing", () => {
+    expect(parseOpenFootballSeason("2025-26", "en.1", null)).toEqual([]);
+    expect(parseOpenFootballSeason("2025-26", "en.1", { matches: "invalid" })).toEqual([]);
   });
 });

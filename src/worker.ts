@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
+import { buildPrediction } from "./predictions";
+import { teamIdentity } from "./analysis";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -364,12 +366,22 @@ export default {
         if (!matchData.homeTeam || !matchData.awayTeam) {
           return Response.json({ error: "Les deux équipes sont nécessaires pour lancer une analyse." }, { status: 400, headers: JSON_HEADERS });
         }
-        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "Aucun fournisseur IA n'est configuré." }, { status: 503, headers: JSON_HEADERS });
-        const completion = await runMSportAI(env, [
-          { role: "system", content: "Tu es M SPORT, analyste sportif multisport. Un autre modèle peut reprendre cette tâche : applique les mêmes consignes sans annoncer de changement. Étudie les formes récentes et les statistiques réellement fournies. Pour une rencontre future, donne un pronostic indicatif et les scénarios de résultat potentiels. N'invente jamais blessures, compositions, statistiques, confrontations, cotes, résultats ou probabilités. Ne donne des pourcentages que si au moins trois résultats récents sont disponibles pour chaque adversaire ; précise qu'ils sont indicatifs et non calibrés. Pour le football et le rugby, considère le nul si pertinent ; pour les sports sans nul, compare les deux adversaires. Si les données sont insuffisantes, refuse le pronostic chiffré et explique les données manquantes. Distingue faits, estimation et inconnues. Aucun conseil de pari ni certitude. Réponds en français avec : Rencontre et contexte, Données étudiées, Pronostic et scénarios possibles (ou insuffisance), Fiabilité des données, Limites." },
-          { role: "user", content: "Produis une étude multisport et un pronostic prudent pour cette rencontre à partir des seules informations disponibles : " + JSON.stringify(matchData) }
-        ], 700, 0.2);
-        return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
+        const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport || "football").all<{team_name:string;rating:number;matches:number}>();
+        const findRating = (name:string) => (ratings.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+        const homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        const prediction = buildPrediction({
+          sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
+          date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
+          home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
+          home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
+        }, matchData.sport || "football");
+        const live = /live|in.?progress|in.?play|1h|2h|q[1-4]|period|en cours/i.test(matchData.status);
+        const answer = live
+          ? "### Analyse M SPORTS · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
+          : prediction
+            ? "### Analyse M SPORTS · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
+            : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
+        return Response.json({ answer, model: prediction?.engine || "M Sports local", source: "native-model", externalAIUsed: false, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Tous les fournisseurs IA configurés sont momentanément indisponibles. La demande pourra être relancée automatiquement." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -2067,11 +2079,11 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
 
 
 async function importOpenFootballHistory(env: Env): Promise<number> {
-  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26"];
+  const currentYear = new Date().getUTCFullYear();\n  const currentSeason = new Date().getUTCMonth() >= 6 ? currentYear + "-" + String(currentYear + 1).slice(-2) : (currentYear - 1) + "-" + String(currentYear).slice(-2);\n  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
   const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1"];
   let imported = 0;
   for (const season of seasons) {
-    const isCurrent = false;
+    const isCurrent = season === currentSeason;
     const seasonKey = "m-sports:openfootball:imported-v2:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
     let successfulFiles = 0;
@@ -2150,7 +2162,7 @@ async function runMSportsTraining(env: Env): Promise<void> {
           SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
                  f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt, 1 AS sourceRank
           FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-          WHERE lower(f.status) = 'finished' AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+          WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
             AND date(f.starts_at) >= date('now', '-3 years')
         )
       )
@@ -2325,7 +2337,7 @@ export class SportsScheduler extends DurableObject<Env> {
           await runMSportsTraining(this.env);
           await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });
         }
-        await generateDailyAnalyses(this.env);
+        if (now.getUTCHours() === 5) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
       console.error("Myteck Sport scheduler alarm failed", error);

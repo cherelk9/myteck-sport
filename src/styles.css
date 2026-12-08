@@ -668,3 +668,34 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .tv-stats-attribution{padding-top:10px;color:var(--muted);font-size:10px;line-height:1.5}
 .tv-stats-attribution a{color:var(--accent);font-weight:800;text-decoration:underline}
 @media(max-width:560px){.tv-live-stats{padding:13px;border-radius:14px}.tv-stat-row{gap:7px}.tv-stat-row>span{font-size:12px}.tv-stat-row>div>b{font-size:10px}.tv-stats-heading{align-items:flex-start;flex-direction:column;gap:4px}}
+
+
+/* À VENIR — seven-day multisport calendar */
+.upcoming-page{display:flex;flex-direction:column;gap:18px}
+.upcoming-hero{padding:28px 0 22px;border-bottom:1px solid var(--line)}
+.upcoming-hero h1{margin:10px 0;font:800 clamp(34px,5vw,52px)/1.05 Manrope,sans-serif;letter-spacing:-.05em}
+.upcoming-hero h1 span{color:var(--accent)}
+.upcoming-hero p{max-width:640px;color:#687386;font-size:14px;line-height:1.65}
+.upcoming-meta{margin-top:12px;color:var(--muted);font-size:11px;font-weight:650}
+.upcoming-filters{display:flex;gap:12px;flex-wrap:wrap}
+.upcoming-filters label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:750}
+.upcoming-filters select{min-width:180px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font-size:12px}
+.upcoming-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+.upcoming-card{min-width:0;padding:18px 0;border-bottom:1px solid var(--line)}
+.upcoming-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--accent);font-size:11px;font-weight:800}
+.upcoming-card-top small{color:var(--muted);font-size:10px;font-weight:650;text-align:right}
+.upcoming-date{margin:13px 0;color:var(--muted);font-size:11px}
+.upcoming-teams{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:9px}
+.upcoming-teams b{font-size:clamp(12px,1.4vw,15px);overflow-wrap:anywhere}
+.upcoming-teams b:last-child{text-align:right}
+.upcoming-teams span{color:var(--soft);font-size:9px;font-weight:850}
+.upcoming-source{margin-top:10px;color:var(--soft);font-size:9px}
+.upcoming-prediction-toggle{margin-top:13px;padding:9px 12px;border:1px solid #d8e9df;border-radius:9px;background:var(--accent-soft);color:var(--accent);font-size:10px;font-weight:800}
+.upcoming-prediction{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding:12px;border-radius:11px;background:#f3f6f4;color:var(--ink);font-size:12px}
+.upcoming-prediction small{color:var(--muted);font-size:10px;line-height:1.5}
+.upcoming-prediction p{margin:0;color:var(--muted);font-size:11px;line-height:1.5}
+.upcoming-bookmakers{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;background:#fff}
+.upcoming-bookmakers b{font-size:11px}
+.upcoming-bookmakers p{margin:6px 0 0;color:var(--muted);font-size:10px;line-height:1.5}
+.upcoming-disclaimer{padding:12px 14px;border-radius:10px;background:#f1f4f7;color:var(--muted);font-size:10px;line-height:1.6}
+@media(max-width:700px){.upcoming-grid{grid-template-columns:1fr}.upcoming-hero{padding-top:14px}.upcoming-filters{display:grid;grid-template-columns:1fr 1fr}.upcoming-filters select{min-width:0;width:100%}}

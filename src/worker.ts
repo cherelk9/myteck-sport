@@ -878,6 +878,125 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/match-weather" && request.method === "GET") {
+      const city = (url.searchParams.get("city") || "").trim().slice(0, 100);
+      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      if (!city || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Ville et date ISO requises." }, { status: 400, headers: JSON_HEADERS });
+      const cacheKey = "open-meteo:match:" + city.toLowerCase() + ":" + date;
+      const cached = await env.CACHE.get(cacheKey);
+      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      try {
+        const geocode = new URL("https://geocoding-api.open-meteo.com/v1/search");
+        geocode.searchParams.set("name", city);
+        geocode.searchParams.set("count", "1");
+        geocode.searchParams.set("language", "fr");
+        geocode.searchParams.set("format", "json");
+        const geoResponse = await fetch(geocode.toString(), { headers: { Accept: "application/json" } });
+        if (!geoResponse.ok) throw new Error("Open-Meteo geocoding HTTP " + geoResponse.status);
+        const geo = await geoResponse.json() as { results?: Array<{ name?: string; country?: string; latitude?: number; longitude?: number; elevation?: number; timezone?: string }> };
+        const place = geo.results?.[0];
+        if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+          return Response.json({ provider: "Open-Meteo", available: false, message: "Coordonnées introuvables pour cette ville." }, { headers: JSON_HEADERS });
+        }
+        const weather = new URL("https://api.open-meteo.com/v1/forecast");
+        weather.searchParams.set("latitude", String(place.latitude));
+        weather.searchParams.set("longitude", String(place.longitude));
+        weather.searchParams.set("hourly", "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code");
+        weather.searchParams.set("forecast_days", "16");
+        weather.searchParams.set("timezone", place.timezone || "auto");
+        const weatherResponse = await fetch(weather.toString(), { headers: { Accept: "application/json" } });
+        if (!weatherResponse.ok) throw new Error("Open-Meteo forecast HTTP " + weatherResponse.status);
+        const payload = await weatherResponse.json() as { hourly?: { time?: string[]; temperature_2m?: number[]; relative_humidity_2m?: number[]; precipitation?: number[]; precipitation_probability?: number[]; wind_speed_10m?: number[]; weather_code?: number[] }; elevation?: number };
+        const times = payload.hourly?.time ?? [];
+        const indexes = times.map((time, index) => time.slice(0, 10) === date ? index : -1).filter(index => index >= 0);
+        const hourly = indexes.map(index => ({
+          time: times[index],
+          temperatureC: payload.hourly?.temperature_2m?.[index] ?? null,
+          humidityPct: payload.hourly?.relative_humidity_2m?.[index] ?? null,
+          precipitationMm: payload.hourly?.precipitation?.[index] ?? null,
+          precipitationProbabilityPct: payload.hourly?.precipitation_probability?.[index] ?? null,
+          windKph: payload.hourly?.wind_speed_10m?.[index] ?? null,
+          weatherCode: payload.hourly?.weather_code?.[index] ?? null
+        }));
+        const body = JSON.stringify({ provider: "Open-Meteo", available: hourly.length > 0, place: { name: place.name, country: place.country, latitude: place.latitude, longitude: place.longitude, elevationM: place.elevation ?? payload.elevation ?? null }, date, hourly, apiKeyRequired: false, note: "Prévisions météo du secteur géographique, pas mesure directe de l'état de la pelouse ou de l'intérieur du stade." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.warn("Open-Meteo match weather unavailable", city, date, error);
+        return Response.json({ provider: "Open-Meteo", available: false, error: "Prévisions météo indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/match-injuries" && request.method === "GET") {
+      const fixtureId = url.searchParams.get("fixture") || "";
+      if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY) return Response.json({ provider: "API-Football", available: false, requiresFreeApiKey: true, dailyRequestLimit: 100, message: "Une clé API-Sports gratuite est nécessaire pour vérifier les blessures et suspensions." }, { status: 503, headers: JSON_HEADERS });
+      try {
+        const cacheKey = "api-sports:football:injuries:" + fixtureId;
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const response = await fetch("https://v3.football.api-sports.io/injuries?fixture=" + encodeURIComponent(fixtureId), {
+          headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" }
+        });
+        if (!response.ok) throw new Error("API-Football injuries HTTP " + response.status);
+        const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+        if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
+        const injuries = (Array.isArray(payload.response) ? payload.response : []).map(item => {
+          const player = item.player && typeof item.player === "object" ? item.player as Record<string, unknown> : {};
+          const team = item.team && typeof item.team === "object" ? item.team as Record<string, unknown> : {};
+          return {
+            player: feedText(player.name, "Joueur non identifié"),
+            team: feedText(team.name, "Équipe non identifiée"),
+            type: feedText(player.type ?? player.reason, "Indisponibilité non précisée"),
+            reason: feedText(player.reason, "Non communiqué"),
+            photo: feedText(player.photo, "")
+          };
+        });
+        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 21600, dailyRequestLimit: 100, message: injuries.length ? "Indisponibilités publiées par le fournisseur ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée par le fournisseur pour cette rencontre." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.warn("API-Football injuries unavailable", fixtureId, error);
+        return Response.json({ provider: "API-Football", available: false, error: "Les blessures et suspensions sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
+      const fixtureId = url.searchParams.get("fixture") || "";
+      if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY) return Response.json({ provider: "API-Football", available: false, requiresFreeApiKey: true, dailyRequestLimit: 100, message: "Le forfait gratuit existe sans carte bancaire ; ajoute sa clé dans le secret API_SPORTS_KEY pour récupérer les cotes réelles." }, { status: 503, headers: JSON_HEADERS });
+      try {
+        const cacheKey = "api-sports:football:odds:" + fixtureId;
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
+        const endpoint = "https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId);
+        const response = await fetch(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+        if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
+        const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+        if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
+        const rows = Array.isArray(payload.response) ? payload.response : [];
+        const bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
+          id: bookmaker.id ?? null,
+          name: feedText(bookmaker.name, "Bookmaker"),
+          bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
+            id: bet.id ?? null,
+            name: feedText(bet.name, "Marché"),
+            values: Array.isArray(bet.values) ? (bet.values as Array<Record<string, unknown>>).map(value => ({
+              label: feedText(value.value, "Sélection"),
+              odd: Number(value.odd),
+              suspended: Boolean(value.suspended)
+            })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
+          })) : []
+        })) : []);
+        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 10800, dailyRequestLimit: 100, message: bookmakers.length ? "Cotes bookmaker réelles fournies par l'API." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 10800 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Bookmaker odds unavailable", fixtureId, error);
+        return Response.json({ provider: "API-Football", available: false, error: "Les cotes bookmaker sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       try {
         const [stateRows, latestRun, teamCount, fixtureCount, openFootballCount, providerRows] = await Promise.all([
@@ -906,7 +1025,13 @@ export default {
           lastError: state.last_error || latestRun?.errorMessage || null,
           latestRun: latestRun || null,
           providers: providerRows.results ?? [],
-          note: "L'exactitude et le score de Brier sont mesurés sur la tranche chronologique de validation, pas garantis pour les prochains matchs."
+          contextualSamples: Number(state.contextual_samples || 0),
+          featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),
+          activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+          awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
+          bookmakerOdds: { provider: "API-Football / API-Sports", freePlan: true, configured: Boolean(env.API_SPORTS_KEY), dailyRequestLimit: 100, note: "Clé gratuite nécessaire pour accéder aux cotes et blessures." },
+          weatherProvider: { provider: "Open-Meteo", apiKeyRequired: false },
+          note: "Précision et Brier mesurés sur une validation chronologique ; aucune garantie sur les prochains matchs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
@@ -2038,8 +2163,8 @@ async function runMSportsTraining(env: Env): Promise<void> {
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Elo v1"],
-      ["algorithm", "Elo online · K=24 · avantage domicile football=55"],
+      ["model_version", "M Sports Contextual Elo v2"],
+      ["algorithm", "Elo chronologique + forme récente pondérée par phase de saison + récupération + congestion sur 7 jours · K=24"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
@@ -2047,7 +2172,9 @@ async function runMSportsTraining(env: Env): Promise<void> {
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
-      ["data_sources", "OpenFootball CC0 + SportScore/ESPN API + fixtures D1"],
+      ["contextual_samples", String(trained.contextualSamples)],
+      ["feature_coverage", JSON.stringify(trained.featureCoverage)],
+      ["data_sources", "OpenFootball CC0 + SportScore/ESPN + résultats D1 ; contexte dérivé des calendriers"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
@@ -2169,6 +2296,11 @@ export class SportsScheduler extends DurableObject<Env> {
         await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
       }
       const openFootballBootstrapKey = "m-sports:training:openfootball-v3";
+      const contextualBootstrapKey = "m-sports:training:contextual-v1";
+      if (!(await this.env.CACHE.get(contextualBootstrapKey))) {
+        await runMSportsTraining(this.env);
+        await this.env.CACHE.put(contextualBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+      }
       if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });

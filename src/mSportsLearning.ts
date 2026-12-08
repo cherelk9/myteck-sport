@@ -1,4 +1,5 @@
 import { teamIdentity } from "./analysis";
+import { contextualRatingAdjustment, seasonProgress } from "./mSportsContext";
 
 export type LearningFixture = {
   id: string;
@@ -19,6 +20,8 @@ export type EloTrainingResult = {
   accuracyPct: number | null;
   brierScore: number | null;
   trainedAt: string;
+  contextualSamples: number;
+  featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
 };
 const START_RATING = 1500;
 const K_FACTOR = 24;
@@ -74,20 +77,63 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
+  const prior = new Map<string, Array<{ at: number; result: number }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
+  const form = (rows: Array<{ at: number; result: number }>): number | undefined => {
+    const recent = rows.slice(-5);
+    if (!recent.length) return undefined;
+    let weighted = 0;
+    let total = 0;
+    recent.forEach((row, index) => { const weight = index + 1; weighted += row.result * weight; total += weight; });
+    return total ? weighted / total : undefined;
+  };
+  const restDays = (rows: Array<{ at: number; result: number }>, at: number): number | undefined => {
+    const last = rows[rows.length - 1];
+    return last ? Math.max(0, Math.min(30, (at - last.at) / 86400000)) : undefined;
+  };
+  const matchesLast7 = (rows: Array<{ at: number; result: number }>, at: number): number | undefined => {
+    if (!rows.length) return undefined;
+    return rows.filter(row => at - row.at >= 0 && at - row.at <= 7 * 86400000).length;
+  };
   let correct = 0;
   let scored = 0;
   let brierTotal = 0;
   let brierMatches = 0;
+  let contextualSamples = 0;
+  let formSamples = 0;
+  let restSamples = 0;
+  let congestionSamples = 0;
+  let seasonSamples = 0;
   ordered.forEach((fixture, index) => {
     const homeKey = key(fixture.sport, fixture.home);
     const awayKey = key(fixture.sport, fixture.away);
     const homeRating = get(fixture.sport, fixture.home);
     const awayRating = get(fixture.sport, fixture.away);
+    const homeHistory = prior.get(homeKey) ?? [];
+    const awayHistory = prior.get(awayKey) ?? [];
+    const at = Date.parse(fixture.startsAt);
+    const homeForm = form(homeHistory);
+    const awayForm = form(awayHistory);
+    const homeRest = restDays(homeHistory, at);
+    const awayRest = restDays(awayHistory, at);
+    const homeLoad = matchesLast7(homeHistory, at);
+    const awayLoad = matchesLast7(awayHistory, at);
+    const progress = seasonProgress(fixture.startsAt, fixture.sport);
+    if (homeForm !== undefined && awayForm !== undefined) formSamples += 1;
+    if (homeRest !== undefined && awayRest !== undefined) restSamples += 1;
+    if (homeLoad !== undefined && awayLoad !== undefined) congestionSamples += 1;
+    if (progress !== null) seasonSamples += 1;
+    if (homeForm !== undefined || awayForm !== undefined || homeRest !== undefined || awayRest !== undefined) contextualSamples += 1;
+    const adjustment = contextualRatingAdjustment({
+      homeRecentForm: homeForm, awayRecentForm: awayForm,
+      homeRestDays: homeRest, awayRestDays: awayRest,
+      homeMatchesLast7Days: homeLoad, awayMatchesLast7Days: awayLoad,
+      seasonProgress: progress ?? undefined
+    });
     names.set(homeKey, names.get(homeKey) ?? fixture.home);
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
-    const probs = probabilities(homeRating, awayRating, fixture.sport);
+    const probs = probabilities(homeRating + adjustment, awayRating, fixture.sport);
     const actual = fixture.sport === "football"
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
       : fixture.homeScore > fixture.awayScore ? 0 : 1;
@@ -99,18 +145,27 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       brierMatches += 1;
     }
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
-    const expectedHome = expectedScore(homeRating + (fixture.sport === "football" ? HOME_ADVANTAGE : 0) - awayRating);
+    const expectedHome = expectedScore(homeRating + (fixture.sport === "football" ? HOME_ADVANTAGE : 0) + adjustment - awayRating);
     const delta = K_FACTOR * (actualHome - expectedHome);
     ratings.set(homeKey, homeRating + delta);
     ratings.set(awayKey, awayRating - delta);
     counts.set(homeKey, (counts.get(homeKey) ?? 0) + 1);
     counts.set(awayKey, (counts.get(awayKey) ?? 0) + 1);
+    const homeRows = prior.get(homeKey) ?? [];
+    const awayRows = prior.get(awayKey) ?? [];
+    homeRows.push({ at, result: actualHome });
+    awayRows.push({ at, result: 1 - actualHome });
+    if (homeRows.length > 12) homeRows.shift();
+    if (awayRows.length > 12) awayRows.shift();
+    prior.set(homeKey, homeRows);
+    prior.set(awayKey, awayRows);
   });
   const ratingRows: TeamRating[] = [];
   for (const [identity, rating] of ratings) {
     const separator = identity.indexOf("|");
     ratingRows.push({ sport: identity.slice(0, separator), team: names.get(identity) ?? identity.slice(separator + 1), rating: Math.round(rating * 100) / 100, matches: counts.get(identity) ?? 0 });
   }
+  const pct = (count: number) => ordered.length ? Math.round(count / ordered.length * 1000) / 10 : 0;
   return {
     ratings: ratingRows.sort((a, b) => a.sport.localeCompare(b.sport) || a.team.localeCompare(b.team)),
     sampleCount: ordered.length,
@@ -118,6 +173,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     validationCount: scored,
     accuracyPct: scored ? Math.round(correct / scored * 10000) / 100 : null,
     brierScore: brierMatches ? Math.round(brierTotal / brierMatches * 10000) / 10000 : null,
-    trainedAt: new Date().toISOString()
+    trainedAt: new Date().toISOString(),
+    contextualSamples,
+    featureCoverage: { recentFormPct: pct(formSamples), restDaysPct: pct(restSamples), congestionPct: pct(congestionSamples), seasonPhasePct: pct(seasonSamples) }
   };
 }

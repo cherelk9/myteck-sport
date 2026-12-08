@@ -51,7 +51,7 @@ export function contextualRatingAdjustment(context: MatchContext): number {
   const attendance = finite(context.attendanceRatio);
 
   let adjustment = 0;
-  if (homeForm !== null && awayForm !== null) adjustment += clamp(homeForm - awayForm, -1, 1) * 70;
+  if (homeForm !== null && awayForm !== null) { const progress = finite(context.seasonProgress); const formWeight = progress === null ? 60 : 60 + clamp(progress, 0, 1) * 20; adjustment += clamp(homeForm - awayForm, -1, 1) * formWeight; }
   if (homeRest !== null && awayRest !== null) adjustment += clamp(homeRest - awayRest, -7, 7) * 3.5;
   if (homeCongestion !== null && awayCongestion !== null) adjustment += clamp(awayCongestion - homeCongestion, -4, 4) * 9;
   if (homeInjuries !== null && awayInjuries !== null) adjustment += clamp(awayInjuries - homeInjuries, -1, 1) * 24;

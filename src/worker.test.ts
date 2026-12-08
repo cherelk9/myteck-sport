@@ -93,6 +93,30 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect(buildPrediction({ status: "Scheduled", home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
   });
 
+  it("adjusts estimates when recovery and injury context is supplied", () => {
+    const base = {
+      status: "Scheduled",
+      home_team: "Home FC",
+      away_team: "Away FC",
+      home_form: "W-D-L-W-D",
+      away_form: "W-D-L-W-D"
+    };
+    const baseline = buildPrediction(base, "football");
+    const contextual = buildPrediction({
+      ...base,
+      home_rest_days: 7,
+      away_rest_days: 1,
+      home_injury_impact: 0,
+      away_injury_impact: 0.8,
+      weather: { precipitationMm: 14, windKph: 45 }
+    }, "football");
+    expect(baseline).not.toBeNull();
+    expect(contextual).not.toBeNull();
+    expect(contextual!.home).toBeGreaterThan(baseline!.home);
+    expect(contextual!.draw).toBeGreaterThan(baseline!.draw!);
+    expect(contextual!.explanation).toContain("récupération");
+  });
+
   it("omits a draw market for sports where a draw is not a normal result", () => {
     const prediction = buildPrediction({ status: "Scheduled", home_form: "WWLWW", away_form: "LLWLW" }, "basketball");
     expect(prediction?.draw).toBeNull();
@@ -220,5 +244,47 @@ describe("OpenFootball public historical dataset ingestion", () => {
   it("rejects malformed archives without throwing", () => {
     expect(parseOpenFootballSeason("2025-26", "en.1", null)).toEqual([]);
     expect(parseOpenFootballSeason("2025-26", "en.1", { matches: "invalid" })).toEqual([]);
+  });
+});
+
+import { contextualRatingAdjustment, seasonProgress, weatherDrawAdjustment } from "./mSportsContext";
+
+describe("M Sports contextual learning factors", () => {
+  it("does not invent contextual advantages when source data is missing", () => {
+    expect(contextualRatingAdjustment({})).toBe(0);
+    expect(weatherDrawAdjustment()).toBe(0);
+  });
+
+  it("uses recent form, recovery, congestion and season phase when available", () => {
+    const advantage = contextualRatingAdjustment({
+      homeRecentForm: 0.9, awayRecentForm: 0.3,
+      homeRestDays: 6, awayRestDays: 2,
+      homeMatchesLast7Days: 1, awayMatchesLast7Days: 3,
+      seasonProgress: 0.8
+    });
+    expect(advantage).toBeGreaterThan(70);
+    expect(advantage).toBeLessThanOrEqual(180);
+  });
+
+  it("uses verified player availability and venue context only when supplied", () => {
+    const advantage = contextualRatingAdjustment({
+      homeInjuryImpact: 0.1, awayInjuryImpact: 0.8,
+      homeSuspensionImpact: 0, awaySuspensionImpact: 0.5,
+      homeLineupStrength: 0.9, awayLineupStrength: 0.5,
+      homeTravelKm: 20, awayTravelKm: 900,
+      homeAltitudeAdaptation: 0.8, awayAltitudeAdaptation: 0.2,
+      attendanceRatio: 0.9
+    });
+    expect(advantage).toBeGreaterThan(50);
+  });
+
+  it("treats severe rain and wind as a small uncertainty modifier", () => {
+    expect(weatherDrawAdjustment({ precipitationMm: 15, windKph: 55 })).toBeGreaterThan(0.04);
+    expect(weatherDrawAdjustment({ precipitationMm: 0, windKph: 5 })).toBe(0);
+  });
+
+  it("calculates season phase without requiring standings or inventing motivation", () => {
+    expect(seasonProgress("2026-08-01T00:00:00Z", "football")).toBe(0);
+    expect(seasonProgress("invalid", "football")).toBeNull();
   });
 });

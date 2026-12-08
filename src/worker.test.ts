@@ -164,3 +164,35 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
     expect(independentCombinationProbability([50,50])).toBe(25);
   });
 });
+
+import { trainEloModel, type LearningFixture } from "./mSportsLearning";
+
+describe("M Sports lightweight chronological Elo learning", () => {
+  it("trains team ratings and evaluates only the later chronological holdout", () => {
+    const fixtures: LearningFixture[] = Array.from({ length: 40 }, (_, index) => ({
+      id: String(index),
+      sport: "football",
+      home: index % 2 === 0 ? "Strong FC" : "Other FC",
+      away: index % 2 === 0 ? "Other FC" : "Strong FC",
+      homeScore: index % 2 === 0 ? 2 : 0,
+      awayScore: index % 2 === 0 ? 0 : 2,
+      startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+    }));
+    const result = trainEloModel(fixtures);
+    expect(result.sampleCount).toBe(40);
+    expect(result.trainCount).toBe(32);
+    expect(result.validationCount).toBe(8);
+    expect(result.ratings.length).toBe(2);
+    expect(result.ratings.find(team => team.team === "strong fc")?.rating).toBeGreaterThan(1500);
+    expect(result.accuracyPct).not.toBeNull();
+    expect(result.brierScore).not.toBeNull();
+  });
+
+  it("returns a safe empty evaluation when the history is empty", () => {
+    const result = trainEloModel([]);
+    expect(result.sampleCount).toBe(0);
+    expect(result.accuracyPct).toBeNull();
+    expect(result.brierScore).toBeNull();
+    expect(result.ratings).toEqual([]);
+  });
+});

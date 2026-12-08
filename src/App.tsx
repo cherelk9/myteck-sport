@@ -235,9 +235,18 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string;source:string}>>([]);
+  const [upcomingLoading, setUpcomingLoading] = useState(false);
+  const [upcomingError, setUpcomingError] = useState("");
+  const [upcomingSport, setUpcomingSport] = useState("all");
+  const [upcomingDay, setUpcomingDay] = useState("all");
+  const [upcomingPredictions, setUpcomingPredictions] = useState<Record<string,Array<{selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;market:string}>>>({});
+  const [upcomingPredictionOpen, setUpcomingPredictionOpen] = useState<string | null>(null);
+  const [upcomingOddsNotice, setUpcomingOddsNotice] = useState("Aucune connexion à un flux de cotes bookmakers n'est configurée. Les cotes théoriques de l'IA ne sont pas des cotes réelles.");
+
   const [notifications, setNotifications] = useState<SportNotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationAction, setNotificationAction] = useState(false);
@@ -512,6 +521,54 @@ export default function App() {
     return () => window.removeEventListener("hashchange", syncHashRoute);
   }, []);
 
+  useEffect(() => {
+    if (activePage !== "upcoming" || !online) return;
+    let cancelled = false;
+    const load = async () => {
+      setUpcomingLoading(true); setUpcomingError("");
+      const supported = SPORT_CATALOG.filter(item => item.supported).map(item=>item.slug);
+      const dates = Array.from({length:7},(_,i)=>dateKey(i));
+      const tasks = supported.flatMap(sport=>dates.map(async date=>{
+        try {
+          const response=await fetch("/api/matches?sport="+encodeURIComponent(sport)+"&date="+date,{cache:"no-store"});
+          if(!response.ok) return [];
+          const payload=await response.json() as MatchResponse;
+          return normalizeMatches(payload).map(match=>({match,sport,source:payload.provider||"Source sportive connectée"}));
+        } catch { return []; }
+      }));
+      const results=await Promise.all(tasks);
+      if(cancelled)return;
+      const unique=new Map<string,{match:Match;sport:string;source:string}>();
+      for(const item of results.flat()){
+        const kickoff=text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"");
+        const teams=matchTeams(item);
+        const key=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|").toLowerCase();
+        if(teams.home!=="Équipe à confirmer"&&teams.away!=="Équipe à confirmer"&&kickoff&&Date.parse(kickoff)>=Date.now())unique.set(key,item);
+      }
+      setUpcomingMatches([...unique.values()].sort((a,b)=>Date.parse(text(a.match.start_time??a.match.date??a.match.dateEvent??a.match.date_utc))-Date.parse(text(b.match.start_time??b.match.date??b.match.dateEvent??b.match.date_utc))));
+      if(!unique.size)setUpcomingError("Aucune rencontre future vérifiée n'a été retournée par les sources connectées pour les sept prochains jours.");
+      setUpcomingLoading(false);
+    };
+    void load();
+    const timer=window.setInterval(()=>void load(),5*60*1000);
+    return()=>{cancelled=true;window.clearInterval(timer);};
+  },[activePage,online]);
+  useEffect(()=>{
+    if(activePage!=="upcoming"||!online)return;
+    let cancelled=false;
+    const leagues=[["football","epl"],["football","laliga"],["football","seriea"],["football","bundesliga"],["football","ligue1"],["basketball","nba"],["basketball","wnba"],["cricket","cricket"],["tennis","tennis"]];
+    const load=async()=>{
+      const entries=await Promise.all(leagues.map(async([sport,league])=>{
+        try{const response=await fetch("/api/picks?sport="+sport+"&league="+league,{cache:"no-store"});if(!response.ok)return null;const data=await response.json();return {key:sport+":"+league,picks:Array.isArray(data.picks)?data.picks:[]};}catch{return null;}
+      }));
+      if(cancelled)return;
+      const next:typeof upcomingPredictions={};
+      for(const entry of entries)if(entry)next[entry.key]=entry.picks;
+      setUpcomingPredictions(next);
+    };
+    void load();
+    return()=>{cancelled=true;};
+  },[activePage,online]);
   useEffect(() => {
     if (activePage !== "news" || !online) return;
     let cancelled = false;
@@ -974,6 +1031,7 @@ export default function App() {
         <button className={activePage === "profile" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("profile"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Mon profil</b><small>Mes informations personnelles</small></div></button>
          <p className="sidebar-group-label">DÉCOUVRIR</p>
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
+        <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M SPORT IA</b><small>Rapports quotidiens et assistant IA</small></div></button>
         <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
@@ -987,6 +1045,18 @@ export default function App() {
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
+      {activePage === "upcoming" && <section className="upcoming-page section">
+        <div className="upcoming-hero"><div className="eyebrow">MYTECK SPORT · AGENDA MULTISPORT</div><h1>À <span>venir</span></h1><p>Les prochaines rencontres et grands rendez-vous sportifs des sept prochains jours.</p><div className="upcoming-meta">{upcomingMatches.length} rencontre(s) vérifiée(s) · actualisation toutes les 5 minutes</div></div>
+        <div className="upcoming-filters"><label>Discipline<select value={upcomingSport} onChange={e=>setUpcomingSport(e.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select></label><label>Jour<select value={upcomingDay} onChange={e=>setUpcomingDay(e.target.value)}><option value="all">Toute la semaine</option>{Array.from({length:7},(_,i)=><option key={i} value={dateKey(i)}>{new Date(dateKey(i)+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})}</option>)}</select></label></div>
+        {upcomingLoading&&<div className="empty-state">Recherche des calendriers sportifs et vérification des rencontres…</div>}
+        {upcomingError&&<div className="empty-state">{upcomingError}</div>}
+        <div className="upcoming-grid">{upcomingMatches.filter(item=>(upcomingSport==="all"||item.sport===upcomingSport)&&(upcomingDay==="all"||text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"").slice(0,10)===upcomingDay)).map((item,index)=>{
+          const teams=matchTeams(item.match);const kickoff=text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"");const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");const leagueKey=item.sport==="football"?( /premier/i.test(league)?"epl":/liga/i.test(league)?"laliga":/serie/i.test(league)?"seriea":/bundes/i.test(league)?"bundesliga":"ligue1"):item.sport==="basketball"?"nba":item.sport==="cricket"?"cricket":"tennis";const picks=upcomingPredictions[item.sport+":"+leagueKey]||[];
+          const prediction=picks.find(p=>String(p.game||"").toLowerCase().includes(teams.home.toLowerCase())&&String(p.game||"").toLowerCase().includes(teams.away.toLowerCase()));
+          return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><div className="upcoming-source">Source : {item.source}</div><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions IA ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{prediction?<><b>{prediction.selection}</b><span>{typeof prediction.modelProbabilityPct==="number"?prediction.modelProbabilityPct+" %":"Probabilité non communiquée"}</span><small>Confiance : {prediction.confidence||"non précisée"} · {prediction.market||"Marché non précisé"}</small>{typeof prediction.fairOdds==="number"&&<small>Cote théorique IA : {prediction.fairOdds.toFixed(2)} (pas une cote bookmaker)</small>}</>:<p>Aucune prévision IA vérifiée et associée à cette rencontre pour le moment.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
+        })}</div>
+        <div className="upcoming-disclaimer">Les calendriers dépendent de la couverture des fournisseurs gratuits. Les prévisions IA ne sont pas des cotes réelles. Aucune cote ni disponibilité n'est inventée.</div>
+      </section>}
       {activePage === "sport" && (() => {
         const sport = SPORT_CATALOG.find((item) => item.slug === selectedCatalogSport) ?? SPORT_CATALOG[0];
         return <section className="sport-page section">

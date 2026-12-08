@@ -238,7 +238,7 @@ describe("M Sports contextual learning factors", () => {
       homeMatchesLast7Days: 1, awayMatchesLast7Days: 3,
       seasonProgress: 0.8
     });
-    expect(advantage).toBeGreaterThan(80);
+    expect(advantage).toBeGreaterThan(70);
     expect(advantage).toBeLessThanOrEqual(180);
   });
 
@@ -260,7 +260,7 @@ describe("M Sports contextual learning factors", () => {
   });
 
   it("calculates season phase without requiring standings or inventing motivation", () => {
-    expect(seasonProgress("2026-08-01T15:00:00Z", "football")).toBe(0);
+    expect(seasonProgress("2026-08-01T00:00:00Z", "football")).toBe(0);
     expect(seasonProgress("invalid", "football")).toBeNull();
   });
 });

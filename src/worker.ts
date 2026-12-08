@@ -698,11 +698,11 @@ export default {
         const stored = await env.DB.prepare(
           "SELECT f.id, f.provider_fixture_id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, h.name AS home_team, h.provider_team_id AS home_team_id, h.logo_url AS home_team_logo, a.name AS away_team, a.provider_team_id AS away_team_id, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? AND lower(f.status) IN ('finished','complete','final') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL ORDER BY f.starts_at DESC LIMIT 1500"
         ).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-        const localMatches = (stored.results ?? []).map((row) => ({
+        const localMatches: FeedMatch[] = (stored.results ?? []).map((row) => ({
           ...row, id: row.provider_fixture_id ?? row.id, start_time: row.starts_at,
           home_score: row.home_score, away_score: row.away_score,
           status: row.status, provider: row.provider
-        }));
+        } as FeedMatch));
         if (sport === "football" && env.API_SPORTS_KEY) {
           try {
             providerMatches = await fetchApiSportsFootball(env, from, to);

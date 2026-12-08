@@ -36,9 +36,13 @@ const PUBLIC_PROVIDER_REFS: Record<string, string> = {
   "THESPORTSDB": "source-d",
   "CLOUDFLARE D1": "source-e"
 };
-const INTERNAL_PROVIDER_REFS: Record<string, string> = Object.fromEntries(
-  Object.entries(PUBLIC_PROVIDER_REFS).map(([name, ref]) => [ref, name])
-);
+const INTERNAL_PROVIDER_REFS: Record<string, string> = {
+  "source-a": "API-SPORTS",
+  "source-b": "ESPN",
+  "source-c": "SportScore",
+  "source-d": "TheSportsDB",
+  "source-e": "Cloudflare D1"
+};
 function publicProviderRef(provider: unknown): string {
   const value = String(provider ?? "").trim().toUpperCase();
   const match = Object.keys(PUBLIC_PROVIDER_REFS).find(name => value.includes(name));

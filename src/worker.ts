@@ -100,7 +100,7 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
       lastError = error;
       console.warn("M SPORT provider fallback", attempt.name, error);
       const failure = String(error);
-      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded|5\\d\\d/i.test(failure)) {
+      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded|5\d\d/i.test(failure)) {
         const retry = failure.match(/retry-after=([0-9]{1,5})/i);
         const status = failure.match(/HTTP ([0-9]{3})/i)?.[1] || "";
         const seconds = retry ? Math.min(86400, Math.max(5, Number(retry[1]))) :
@@ -475,15 +475,21 @@ export default {
               for (const row of statsPayload.response ?? []) {
                 const team = row.team && typeof row.team === "object" ? row.team as Record<string, unknown> : {};
                 const isHome = String(team.id ?? team.name ?? "") === String(home.id ?? home.name ?? "");
-                const raw = row.statistics && typeof row.statistics === "object" ? row.statistics as Record<string, unknown> : {};
+                // API-Basketball returns game/team metadata alongside top-level
+                // metric groups (field_goals, rebounds, assists...), not a
+                // nested "statistics" object.
+                const raw = row.statistics && typeof row.statistics === "object" ? row.statistics as Record<string, unknown> : row;
                 for (const [key, rawValue] of Object.entries(raw)) {
-                  const value = rawValue && typeof rawValue === "object"
-                    ? ((rawValue as Record<string, unknown>).total ?? (rawValue as Record<string, unknown>).value ?? rawValue)
-                    : rawValue;
-                  const pair = map.get(key) ?? { home: null, away: null };
-                  if (isHome) pair.home = value == null ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
-                  else pair.away = value == null ? null : typeof value === "object" ? JSON.stringify(value) : String(value);
-                  map.set(key, pair);
+                  if (key === "game" || key === "team") continue;
+                  const values = rawValue && typeof rawValue === "object"
+                    ? Object.entries(rawValue as Record<string, unknown>).map(([subKey, subValue]) => [key + " " + subKey, subValue] as const)
+                    : [[key, rawValue] as const];
+                  for (const [label, value] of values) {
+                    const pair = map.get(label) ?? { home: null, away: null };
+                    if (isHome) pair.home = value == null ? null : String(value);
+                    else pair.away = value == null ? null : String(value);
+                    map.set(label, pair);
+                  }
                 }
               }
               statistics = [...map.entries()].map(([name, values]) => ({ name, ...values }));

@@ -22,10 +22,13 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - Classements pour les compétitions présélectionnées : Premier League, La Liga, Ligue des champions et NBA.
 - Tableau des meilleurs buteurs pour les compétitions de football présélectionnées.
 - API à la demande pour fiches équipes, fiches joueurs et détails de match.
-- M SPORT utilise Cloudflare Workers AI (GLM-4.7-Flash) pour produire une analyse en français à partir des seules informations de la rencontre.
+- M SPORT utilise une chaîne de fournisseurs : Groq, Gemini et OpenRouter lorsqu'une clé serveur est configurée, puis plusieurs modèles Cloudflare Workers AI. Le contexte de la conversation est transmis au modèle suivant.
 - Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
 - Les probabilités Bet Better sont des estimations du modèle et ses fair odds sont des cotes théoriques, jamais des cotes de bookmakers. Aucune cote bookmaker n'est publiée par ce flux.
 - Les analyses automatiques quotidiennes restent planifiées et séparées des conversations interactives. Les limites gratuites des fournisseurs externes restent indépendantes, non cumulables à l'infini et peuvent évoluer.
+- Les fournisseurs limités, saturés ou indisponibles sont temporairement mis en pause selon le code HTTP et l'en-tête `Retry-After`, puis le Worker essaie le fournisseur suivant.
+- Les modèles Workers AI partagent toutefois les quotas du même compte Cloudflare ; multiplier les modèles ne multiplie pas le quota global. Les clés externes sont facultatives et ne sont pas présentes par défaut.
+- Aucun fournisseur gratuit ne garantit une disponibilité illimitée 24 h/24. L'application conserve une réponse d'erreur explicite si tous les fournisseurs configurés échouent.
 - L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
 
 ## Agenda multisport et API-SPORTS
@@ -35,7 +38,9 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - Sans clé, les sources publiques ESPN (non officielles) et TheSportsDB restent des solutions de secours avec leur couverture limitée. L'interface ne fabrique aucun résultat.
 - Tennis, cricket et sports automobiles conservent ESPN/TheSportsDB en secours selon leur couverture. Les disciplines restantes nécessitent encore une source vérifiée ; elles ne sont jamais remplies par des scores inventés.
 - L'historique 90 jours interroge API-Football (football si la clé est présente), SportScore (football, basketball, cricket et tennis, avec cache quotidien), ESPN et l'archive D1. TheSportsDB reste un dernier repli à couverture limitée. Les périodes réellement couvertes sont toujours indiquées.
-- Les statistiques live football peuvent utiliser l'identifiant API-SPORTS du match pour récupérer le résumé, les événements et les statistiques de la rencontre. Les identifiants de fournisseurs ne sont pas interchangeables.
+- Les statistiques live football utilisent les endpoints dédiés API-Football pour les statistiques et les événements. Le basketball utilise l'endpoint de statistiques d'équipe API-Basketball ; le hockey récupère ses événements API-Hockey. ESPN fournit des résumés/boxscores pour les ligues qu'il couvre. Les disciplines sans source de détail ne doivent pas afficher de chiffres inventés.
+- Les identifiants externes sont conservés avec leur fournisseur d'origine. Les équipes sont rapprochées par une identité normalisée, et les rencontres à venir peuvent ouvrir directement la comparaison des deux équipes dans la page Statistiques.
+- La couverture historique est calculée à partir des dates pour lesquelles des rencontres vérifiées ont réellement été reçues, pas simplement à partir de la longueur de la période demandée.
 
 ## Notifications push PWA
 - Les abonnements Web Push sont conservés dans Cloudflare D1 ; les clés VAPID sont des secrets Cloudflare Worker, jamais des variables publiques du dépôt.

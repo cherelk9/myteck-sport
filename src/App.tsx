@@ -639,22 +639,6 @@ export default function App() {
     const timer = window.setInterval(() => void load(), 15 * 60 * 1000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [activePage, online]);
-  useEffect(()=>{
-    if(activePage!=="upcoming"||!online)return;
-    let cancelled=false;
-    const leagues=[["football","epl"],["football","laliga"],["football","seriea"],["football","bundesliga"],["football","ligue1"],["basketball","nba"],["basketball","wnba"],["cricket","cricket"],["tennis","tennis"]];
-    const load=async()=>{
-      const entries=await Promise.all(leagues.map(async([sport,league])=>{
-        try{const response=await fetch("/api/picks?sport="+sport+"&league="+league,{cache:"no-store"});if(!response.ok)return null;const data=await response.json() as {picks?:Array<{game?:string;selection?:string;modelProbabilityPct?:number|null;fairOdds?:number|null;confidence?:string;market?:string}>};return {key:sport+":"+league,picks:Array.isArray(data.picks)?data.picks.map(p=>({game:p.game||"",selection:p.selection||"",modelProbabilityPct:p.modelProbabilityPct??null,fairOdds:p.fairOdds??null,confidence:p.confidence||"Non précisée",market:p.market||"Marché non précisé"})):[]};}catch{return null;}
-      }));
-      if(cancelled)return;
-      const next:typeof upcomingPredictions={};
-      for(const entry of entries)if(entry)next[entry.key]=entry.picks;
-      setUpcomingPredictions(next);
-    };
-    void load();
-    return()=>{cancelled=true;};
-  },[activePage,online]);
   useEffect(() => {
     if (activePage !== "news" || !online) return;
     let cancelled = false;

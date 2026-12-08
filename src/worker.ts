@@ -28,6 +28,23 @@ const SPORTS: Record<string, string> = {
   "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
+const PUBLIC_PROVIDER_REFS: Record<string, string> = {
+  "API-SPORTS": "source-a",
+  "API-FOOTBALL": "source-a",
+  "ESPN": "source-b",
+  "SPORTSCORE": "source-c",
+  "THESPORTSDB": "source-d",
+  "CLOUDFLARE D1": "source-e"
+};
+const INTERNAL_PROVIDER_REFS: Record<string, string> = Object.fromEntries(
+  Object.entries(PUBLIC_PROVIDER_REFS).map(([name, ref]) => [ref, name])
+);
+function publicProviderRef(provider: unknown): string {
+  const value = String(provider ?? "").trim().toUpperCase();
+  const match = Object.keys(PUBLIC_PROVIDER_REFS).find(name => value.includes(name));
+  return match ? PUBLIC_PROVIDER_REFS[match] : "";
+}
+
 const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 // Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
@@ -436,7 +453,8 @@ export default {
       const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
       try {
         const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
-        const requestedProvider = (url.searchParams.get("provider") || "").trim().toUpperCase();
+        const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
+        const requestedProvider = (INTERNAL_PROVIDER_REFS[requestedProviderInput] || requestedProviderInput).toUpperCase();
         const cacheKey = "sportdetail:v2:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -1235,7 +1253,7 @@ export default {
         seen.add(key);
         return true;
       }).sort((a, b) => Date.parse(feedText(a.start_time ?? a.dateEvent ?? a.date, "")) - Date.parse(feedText(b.start_time ?? b.dateEvent ?? b.date, "")));
-      const body = JSON.stringify({ from, to, matches: unique.map(({source: _source, ...match}) => match), fetchedAt: new Date().toISOString() });
+      const body = JSON.stringify({ from, to, matches: unique.map(({source: _source, provider: _provider, ...match}) => match), fetchedAt: new Date().toISOString() });
       await env.CACHE.put(cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
       return new Response(body, { headers: JSON_HEADERS });
     }
@@ -1400,18 +1418,16 @@ export default {
         }
       }
 
-      const provider = [
-        LIVE_SPORTS.has(sport) ? "SportScore" : null,
-        liveSource.includes("ESPN") ? "ESPN (flux public non officiel)" : null,
-        DAILY_SCHEDULE_SPORTS.has(sport) ? "TheSportsDB" : null
-      ].filter(Boolean).join(" + ") || "Aucune source gratuite configurée";
+      const publicMatches = liveMatches.map((raw) => {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+        const { provider: internalProvider, source: _source, ...match } = raw as Record<string, unknown>;
+        return { ...match, provider: publicProviderRef(internalProvider) };
+      });
       return Response.json({
         sport,
         date,
-        matches: liveMatches,
+        matches: publicMatches,
         events: dayEvents,
-        provider,
-        sources: { live: liveSource, schedule: scheduleSource },
         fallbackRange,
         notice: liveSource.includes("cache") || scheduleSource.includes("cache") || liveSource.includes("instantané")
           ? "Les flux en direct ne sont pas entièrement actualisés. Voici le dernier instantané enregistré ; vérifie l'heure des rencontres avant de l'utiliser."

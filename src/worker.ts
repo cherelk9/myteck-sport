@@ -724,6 +724,9 @@ export default {
         if (sport === "football" && env.API_SPORTS_KEY) {
           try { matches = await fetchApiSportsFootball(env, from, to); if (matches.length) source = "API-SPORTS · API Football"; }
           catch (error) { console.warn("API-SPORTS agenda fallback", error); }
+        }        else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
+          try { matches = await fetchApiSportsGames(env, sport, from, to); if (matches.length) source = "API-SPORTS · " + sport; }
+          catch (error) { console.warn("API-SPORTS agenda fallback", sport, error); }
         }
         if (!matches.length && ESPN_FEEDS[sport]) {
           try { matches = await fetchEspnMatches(sport, from + "-" + to); if (matches.length) source = "ESPN · flux public non officiel"; }
@@ -1012,7 +1015,7 @@ function scoreAlertTitle(sport: string): string {
   return labels[sport] ?? "🏆 SCORE !";
 }
 async function syncLiveEvents(env: Env) {
-  for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS)])) {
+  for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), ...Object.keys(API_SPORTS_GAMES)])) {
     try {
       let matches: FeedMatch[] = [];
       let matchProvider = "ESPN";
@@ -1021,6 +1024,12 @@ async function syncLiveEvents(env: Env) {
           matches = await fetchApiSportsFootball(env, new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10), true);
           if (matches.length) matchProvider = "API-SPORTS";
         } catch (error) { console.warn("API-SPORTS live fallback", error); }
+      }      else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
+        try {
+          const today = new Date().toISOString().slice(0, 10);
+          matches = await fetchApiSportsGames(env, sport, today, today, true);
+          if (matches.length) matchProvider = "API-SPORTS";
+        } catch (error) { console.warn("API-SPORTS live fallback", sport, error); }
       }
       if (!matches.length && LIVE_SPORTS.has(sport)) {
         try {

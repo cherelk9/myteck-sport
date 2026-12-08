@@ -71,8 +71,8 @@ export function eloOutcomeProbabilities(homeRating: number, awayRating: number, 
   const difference = homeRating + (sport === "football" ? HOME_ADVANTAGE : 0) - awayRating;
   const home = expectedScore(difference);
   if (sport !== "football" && sport !== "rugby") return [home, 1 - home];
-  const drawBase = sport === "football" ? 0.40 : 0.15;
-  const drawCap = sport === "football" ? 0.45 : 0.25;
+  const drawBase = sport === "football" ? 0.45 : 0.15;
+  const drawCap = sport === "football" ? 0.48 : 0.25;
   const draw = Math.min(drawCap, drawBase * Math.exp(-Math.abs(difference) / 650));
   return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
 }

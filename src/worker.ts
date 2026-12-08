@@ -843,7 +843,7 @@ export default {
         else if (localMatches.length && !providerMatches.length) provider = "Cloudflare D1 · résultats conservés";
         const body = JSON.stringify({
           sport, from: coverageFrom, to, requestedDays: days,
-          coverageDays: Math.max(1, Math.floor((new Date(to + "T00:00:00Z").getTime() - new Date(coverageFrom + "T00:00:00Z").getTime()) / 86400000) + 1),
+          coverageDays: new Set(results.map((match) => match.date)).size,
           provider, matches: results, fetchedAt: new Date().toISOString(),
           coverage: { requestedDays: days, returnedMatches: results.length, historicalApiConfigured: Boolean(env.API_SPORTS_KEY && sport === "football"), localArchiveUsed: localMatches.length > 0 }
         });

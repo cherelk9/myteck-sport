@@ -380,7 +380,7 @@ export default {
         return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
-        return Response.json({ error: "M SPORT ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Hello ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -426,7 +426,7 @@ export default {
             : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, model: prediction?.engine || "M Sports local", source: "native-model", externalAIUsed: false, prediction }, { headers: JSON_HEADERS });
       } catch {
-        return Response.json({ error: "Le moteur M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -621,7 +621,13 @@ export default {
         if (detail.endpoint === "team") upstreamUrl.searchParams.set("limit", String(Math.min(30, limit)));
         const upstream = await fetchWithTimeout(upstreamUrl.toString(), { headers: { Accept: "application/json" } }, 7000);
         if (!upstream.ok) throw new Error("SportScore HTTP " + upstream.status);
-        const body = await upstream.text();
+        const upstreamBody = await upstream.json() as Record<string, unknown>;
+        delete upstreamBody.provider;
+        delete upstreamBody.providers;
+        delete upstreamBody.source;
+        delete upstreamBody.sources;
+        delete upstreamBody.attribution;
+        const body = JSON.stringify(upstreamBody);
         await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch {
@@ -747,7 +753,7 @@ export default {
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Sports news aggregation failed", error);
-        return Response.json({ query, articles: [], provider: "Mode de secours", notice: "Les sources d'actualités sont momentanément injoignables. Réessaie dans quelques instants." }, { headers: JSON_HEADERS });
+        return Response.json({ query, articles: [], notice: "Les actualités sont momentanément indisponibles. Réessaie dans quelques instants." }, { headers: JSON_HEADERS });
       }
     }
 
@@ -979,7 +985,7 @@ export default {
             photo: feedText(player.photo, "")
           };
         });
-        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 21600, dailyRequestLimit: 100, message: injuries.length ? "Indisponibilités publiées par le fournisseur ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée par le fournisseur pour cette rencontre." });
+        const body = JSON.stringify({ fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), message: injuries.length ? "Indisponibilités signalées pour cette rencontre ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée pour cette rencontre." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
@@ -1015,7 +1021,7 @@ export default {
             })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
           })) : []
         })) : []);
-        const body = JSON.stringify({ provider: "API-Football · API-Sports", fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), cacheTtlSeconds: 10800, dailyRequestLimit: 100, message: bookmakers.length ? "Cotes bookmaker réelles fournies par l'API." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
+        const body = JSON.stringify({ fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 10800 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
@@ -1182,7 +1188,7 @@ export default {
         return Response.json({ total: totals?.total ?? 0, upcoming: upcoming?.total ?? 0, bySport: bySport.results ?? [], note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("AI prediction archive unavailable", error);
-        return Response.json({ error: "Les statistiques et pronostics de l'IA sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json({ error: "M Statistics et M Predictions sont momentanément indisponibles." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

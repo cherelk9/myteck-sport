@@ -878,6 +878,55 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/match-weather" && request.method === "GET") {
+      const city = (url.searchParams.get("city") || "").trim().slice(0, 100);
+      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      if (!city || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Ville et date ISO requises." }, { status: 400, headers: JSON_HEADERS });
+      const cacheKey = "open-meteo:match:" + city.toLowerCase() + ":" + date;
+      const cached = await env.CACHE.get(cacheKey);
+      if (cached) return new Response(cached, { headers: JSON_HEADERS });
+      try {
+        const geocode = new URL("https://geocoding-api.open-meteo.com/v1/search");
+        geocode.searchParams.set("name", city);
+        geocode.searchParams.set("count", "1");
+        geocode.searchParams.set("language", "fr");
+        geocode.searchParams.set("format", "json");
+        const geoResponse = await fetch(geocode.toString(), { headers: { Accept: "application/json" } });
+        if (!geoResponse.ok) throw new Error("Open-Meteo geocoding HTTP " + geoResponse.status);
+        const geo = await geoResponse.json() as { results?: Array<{ name?: string; country?: string; latitude?: number; longitude?: number; elevation?: number; timezone?: string }> };
+        const place = geo.results?.[0];
+        if (!place || typeof place.latitude !== "number" || typeof place.longitude !== "number") {
+          return Response.json({ provider: "Open-Meteo", available: false, message: "Coordonnées introuvables pour cette ville." }, { headers: JSON_HEADERS });
+        }
+        const weather = new URL("https://api.open-meteo.com/v1/forecast");
+        weather.searchParams.set("latitude", String(place.latitude));
+        weather.searchParams.set("longitude", String(place.longitude));
+        weather.searchParams.set("hourly", "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code");
+        weather.searchParams.set("forecast_days", "16");
+        weather.searchParams.set("timezone", place.timezone || "auto");
+        const weatherResponse = await fetch(weather.toString(), { headers: { Accept: "application/json" } });
+        if (!weatherResponse.ok) throw new Error("Open-Meteo forecast HTTP " + weatherResponse.status);
+        const payload = await weatherResponse.json() as { hourly?: { time?: string[]; temperature_2m?: number[]; relative_humidity_2m?: number[]; precipitation?: number[]; precipitation_probability?: number[]; wind_speed_10m?: number[]; weather_code?: number[] }; elevation?: number };
+        const times = payload.hourly?.time ?? [];
+        const indexes = times.map((time, index) => time.slice(0, 10) === date ? index : -1).filter(index => index >= 0);
+        const hourly = indexes.map(index => ({
+          time: times[index],
+          temperatureC: payload.hourly?.temperature_2m?.[index] ?? null,
+          humidityPct: payload.hourly?.relative_humidity_2m?.[index] ?? null,
+          precipitationMm: payload.hourly?.precipitation?.[index] ?? null,
+          precipitationProbabilityPct: payload.hourly?.precipitation_probability?.[index] ?? null,
+          windKph: payload.hourly?.wind_speed_10m?.[index] ?? null,
+          weatherCode: payload.hourly?.weather_code?.[index] ?? null
+        }));
+        const body = JSON.stringify({ provider: "Open-Meteo", available: hourly.length > 0, place: { name: place.name, country: place.country, latitude: place.latitude, longitude: place.longitude, elevationM: place.elevation ?? payload.elevation ?? null }, date, hourly, apiKeyRequired: false, note: "Prévisions météo du secteur géographique, pas mesure directe de l'état de la pelouse ou de l'intérieur du stade." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.warn("Open-Meteo match weather unavailable", city, date, error);
+        return Response.json({ provider: "Open-Meteo", available: false, error: "Prévisions météo indisponibles." }, { status: 502, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
       if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });

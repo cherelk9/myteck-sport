@@ -870,6 +870,8 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length) continue;
       await persistProviderFixtures(env, sport, matchProvider, matches);
+      await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
+        .bind(matchProvider).run();
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};

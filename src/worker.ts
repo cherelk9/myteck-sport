@@ -790,7 +790,7 @@ export default {
         let provider = "Historique local Cloudflare D1";
         let coverageFrom = from;
         const stored = await env.DB.prepare(
-          "SELECT f.id, f.provider_fixture_id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, h.name AS home_team, h.provider_team_id AS home_team_id, h.logo_url AS home_team_logo, a.name AS away_team, a.provider_team_id AS away_team_id, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? AND lower(f.status) IN ('finished','complete','final') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL ORDER BY f.starts_at DESC LIMIT 1500"
+          "SELECT f.id, f.provider_fixture_id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, h.name AS home_team, h.provider_team_id AS home_team_id, h.logo_url AS home_team_logo, a.name AS away_team, a.provider_team_id AS away_team_id, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? AND lower(trim(f.status)) IN ('finished','ft','aet','pen','complete','completed','final','full time','ended','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL ORDER BY f.starts_at DESC LIMIT 1500"
         ).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
         const localMatches: FeedMatch[] = (stored.results ?? []).map((row) => ({
           ...row, id: row.provider_fixture_id ?? row.id, start_time: row.starts_at,
@@ -995,6 +995,16 @@ export default {
         console.error("Bookmaker odds unavailable", fixtureId, error);
         return Response.json({ provider: "API-Football", available: false, error: "Les cotes bookmaker sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
       }
+    }
+
+    if (url.pathname === "/api/intelligence/ratings" && request.method === "GET") {
+      try {
+        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v1:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
+        if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        const rows=SPORTS[sport]?await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all():await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
+        const body=JSON.stringify({model:"M Sports Contextual Elo v2",source:"D1 trained ratings",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
+        await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+      } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
@@ -2016,7 +2026,7 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
     new Date(startMs + index * 86400000).toISOString().slice(0, 10));
   const results: FeedMatch[] = [];
   for (let offset = 0; offset < dates.length; offset += 10) {
-    const batch = await Promise.all(dates.slice(offset, offset + 10).map(async (date) => {
+    const batch = await Promise.all(dates.slice(offset, offset + 3).map(async (date) => {
       const key = "sportscore:history:" + sport + ":" + date;
       const cached = await env.CACHE.get(key);
       if (cached) { try { return JSON.parse(cached) as FeedMatch[]; } catch { /* refresh corrupt cache */ } }

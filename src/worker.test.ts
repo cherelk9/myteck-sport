@@ -148,7 +148,7 @@ describe("cross-provider team identity matching", () => {
 });
 
 
-import { probabilityBand, normalizeOdds, blendProbabilities, brierScore, independentCombinationProbability, isLiveMatch, isFinishedMatch, sortSportEvents } from "./mSportsIntelligence";
+import { probabilityBand, normalizeOdds, blendProbabilities, brierScore, independentCombinationProbability, isLiveMatch, isFinishedMatch, sortSportEvents, normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
 describe("M Sports Intelligence probability and live-event safeguards", () => {
   it("uses transparent probability bands", () => {
     expect(probabilityBand(80)).toBe("high");
@@ -289,14 +289,15 @@ describe("M Sports contextual learning factors", () => {
   });
 });
 
-import { normalizeStatus, matchStartTimestamp } from "./mSportsIntelligence";
 describe("M Sports cross-sport live status normalization", () => {
   it("keeps only genuinely active events and excludes completed or scheduled games", () => {
-    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);
-    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","Set 2","Innings 1"]) expect(isLiveMatch({status})).toBe(true);
+    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed","STATUS_FINAL"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","3rd Quarter","Set 2","Innings 1","STATUS_IN_PROGRESS"]) expect(isLiveMatch({status})).toBe(true);
     expect(isLiveMatch({status:"Scheduled"})).toBe(false);
     expect(isFinishedMatch({status:{short:"FT",long:"Match Finished"}})).toBe(true);
     expect(normalizeStatus({status:{short:"2H",long:"Second Half"}})).toBe("2h");
+    for (const status of ["STATUS_FINAL","STATUS_FULL_TIME","STATUS_FINAL_AET","STATUS_FINAL_PEN","STATUS_POSTPONED","STATUS_CANCELED"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["STATUS_IN_PROGRESS","STATUS_HALFTIME","STATUS_FIRST_HALF","STATUS_SECOND_HALF","STATUS_END_PERIOD"]) expect(isLiveMatch({status})).toBe(true);
   });
   it("uses kickoff timestamps to place the most recently started live events first", () => {
     const events=[{start_time:"2026-12-08T10:00:00Z"},{start_time:"2026-12-08T19:00:00Z"},{start_time:"2026-12-08T15:00:00Z"}];

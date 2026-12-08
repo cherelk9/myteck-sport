@@ -31,7 +31,7 @@ function percentages(home: number, away: number, drawRate: number, contextAdjust
   return [homePct, drawPct, 100 - homePct - drawPct];
 }
 
-/** Indicative form-based estimate; not a trained or calibrated model. */
+/** Indicative contextual estimate; the live feed is not yet calibrated against the full trained Elo model. */
 export function buildPrediction(match: Match, sport: string): Prediction | null {
   const status = String(match.status ?? match.state ?? match.strStatus ?? "").toLowerCase();
   if (/live|in progress|finished|complete|full.?time|cancel|postpon|abandon|en cours|terminé|final/.test(status)) return null;
@@ -82,7 +82,7 @@ export function buildPrediction(match: Match, sport: string): Prediction | null 
   };
   const contextAdjustment = contextualRatingAdjustment(context);
   const drawRate = Math.min(0.4, (sport === "football" ? 0.24 : sport === "rugby" ? 0.12 : 0) + weatherDrawAdjustment(context.weather));
-  const [home, drawPct, away] = percentages(homeStrength, awayStrength, drawRate, contextAdjustment);
+  const [home, drawPct, away] = percentages(0.5, 0.5, drawRate, contextAdjustment);
   const draw = drawRate ? drawPct : null;
   const candidates = [
     { key: "home" as const, value: home },

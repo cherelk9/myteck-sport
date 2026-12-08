@@ -709,6 +709,18 @@ export default {
             if (providerMatches.length) provider = "API-SPORTS · API-Football (historique)";
           } catch (error) { console.warn("API-SPORTS historical football fallback", error); }
         }
+        if (SPORT_SCORE_HISTORY.has(sport)) {
+          try {
+            const sportScoreMatches = await fetchSportScoreHistory(env, sport, from, to);
+            if (sportScoreMatches.length) {
+              providerMatches = [...providerMatches, ...sportScoreMatches];
+              provider = providerMatches.some((match) => match.provider === "API-SPORTS")
+                ? "API-SPORTS + SportScore · historique"
+                : "SportScore · historique (90 jours)";
+              await persistProviderFixtures(env, sport, "SportScore", sportScoreMatches).catch((error) => console.warn("SportScore history persistence failed", error));
+            }
+          } catch (error) { console.warn("SportScore historical fallback", sport, error); }
+        }
         if (!providerMatches.length && ESPN_FEEDS[sport]) {
           try {
             providerMatches = await fetchEspnMatches(sport, from + "-" + to);
@@ -731,8 +743,9 @@ export default {
           providerMatches = daily.flat();
           if (providerMatches.length) provider = "TheSportsDB · historique récent (couverture gratuite limitée)";
         }
-        if (providerMatches.length && provider.startsWith("API-SPORTS") && sport === "football") {
-          await persistProviderFixtures(env, sport, "API-SPORTS", providerMatches).catch((error) => console.warn("Historical fixture persistence failed", error));
+        const apiSportsHistory = providerMatches.filter((match) => match.provider === "API-SPORTS");
+        if (apiSportsHistory.length && sport === "football") {
+          await persistProviderFixtures(env, sport, "API-SPORTS", apiSportsHistory).catch((error) => console.warn("Historical fixture persistence failed", error));
         }
         const all = [...providerMatches, ...localMatches];
         const seen = new Set<string>();
@@ -1052,17 +1065,17 @@ function feedText(value: unknown, fallback = ""): string {
   return fallback;
 }
 function feedStatus(match: FeedMatch): string {
-  return feedText(match.status ?? match.state ?? match.strStatus ?? match.status_short, "scheduled");
+  return feedText(match.status ?? match.match_status ?? match.state ?? match.strStatus ?? match.status_short, "scheduled");
 }
 function feedScore(match: FeedMatch): string {
-  const home = feedText(match.home_score ?? match.homeScore ?? match.intHomeScore ?? match.score_home, "").trim();
-  const away = feedText(match.away_score ?? match.awayScore ?? match.intAwayScore ?? match.score_away, "").trim();
+  const home = feedText(match.home_score ?? match.home_goals ?? match.homeScore ?? match.intHomeScore ?? match.score_home, "").trim();
+  const away = feedText(match.away_score ?? match.away_goals ?? match.awayScore ?? match.intAwayScore ?? match.score_away, "").trim();
   return !home && !away ? "VS" : (home || "0") + " – " + (away || "0");
 }
 function feedTeams(match: FeedMatch) {
   return {
-    home: feedText(match.home_team ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe à confirmer"),
-    away: feedText(match.away_team ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe à confirmer")
+    home: feedText(match.home_team ?? match.home_team_name ?? match.home_club_name ?? match.homeTeam ?? match.strHomeTeam ?? match.home ?? match.team1, "Équipe à confirmer"),
+    away: feedText(match.away_team ?? match.away_team_name ?? match.away_club_name ?? match.awayTeam ?? match.strAwayTeam ?? match.away ?? match.team2, "Équipe à confirmer")
   };
 }
 function feedIsLive(status: string): boolean {
@@ -1390,8 +1403,8 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
       const parsed = Number(value);
       return value === null || value === undefined || value === "" || !Number.isFinite(parsed) ? null : parsed;
     };
-    const homeScore = scoreNumber(fixture.home_score ?? fixture.intHomeScore ?? fixture.score_home);
-    const awayScore = scoreNumber(fixture.away_score ?? fixture.intAwayScore ?? fixture.score_away);
+    const homeScore = scoreNumber(fixture.home_score ?? fixture.home_goals ?? fixture.intHomeScore ?? fixture.score_home);
+    const awayScore = scoreNumber(fixture.away_score ?? fixture.away_goals ?? fixture.intAwayScore ?? fixture.score_away);
     const homeLogo = feedText(fixture.home_team_logo ?? fixture.strHomeTeamBadge ?? fixture.homeLogo, "");
     const awayLogo = feedText(fixture.away_team_logo ?? fixture.strAwayTeamBadge ?? fixture.awayLogo, "");
     const country = feedText(fixture.country ?? fixture.strCountry, "");
@@ -1534,6 +1547,53 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
     seen.add(id);
     return true;
   });
+}
+
+const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis"]);
+async function fetchSportScoreHistory(env: Env, sport: string, from: string, to: string): Promise<FeedMatch[]> {
+  if (!SPORT_SCORE_HISTORY.has(sport)) return [];
+  const startMs = Date.parse(from + "T00:00:00Z");
+  const endMs = Date.parse(to + "T00:00:00Z");
+  const dates = Array.from({ length: Math.floor((endMs - startMs) / 86400000) + 1 }, (_, index) =>
+    new Date(startMs + index * 86400000).toISOString().slice(0, 10));
+  const results: FeedMatch[] = [];
+  for (let offset = 0; offset < dates.length; offset += 10) {
+    const batch = await Promise.all(dates.slice(offset, offset + 10).map(async (date) => {
+      const key = "sportscore:history:" + sport + ":" + date;
+      const cached = await env.CACHE.get(key);
+      if (cached) { try { return JSON.parse(cached) as FeedMatch[]; } catch { /* refresh corrupt cache */ } }
+      try {
+        const endpoint = "https://sportscore.com/api/v1/fixtures/?sport=" + encodeURIComponent(sport) + "&date=" + date + "&status=finished&limit=100";
+        const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        if (!response.ok) return [];
+        const payload = await response.json() as Record<string, unknown>;
+        const rows = [payload.data, payload.fixtures, payload.matches, payload.events, payload.results]
+          .find((value) => Array.isArray(value)) as Array<Record<string, unknown>> | undefined;
+        const normalized = (rows ?? []).map((row): FeedMatch => {
+          const score = row.score && typeof row.score === "object" ? row.score as Record<string, unknown> : {};
+          return {
+            ...row,
+            id: row.match_id ?? row.fixture_id ?? row.event_id ?? row.id,
+            home_team: row.home_team_name ?? row.home_club_name ?? row.home_team ?? row.homeTeam ?? row.home,
+            away_team: row.away_team_name ?? row.away_club_name ?? row.away_team ?? row.awayTeam ?? row.away,
+            home_score: row.home_goals ?? row.home_score ?? row.homeScore ?? score.home,
+            away_score: row.away_goals ?? row.away_score ?? row.awayScore ?? score.away,
+            competition: row.competition_name ?? row.league_name ?? row.competition ?? row.league,
+            start_time: row.kickoff_utc ?? row.kickoff_date ?? row.start_time ?? row.date,
+            status: row.match_status ?? row.status ?? "finished",
+            provider: "SportScore"
+          };
+        }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
+        await env.CACHE.put(key, JSON.stringify(normalized), { expirationTtl: 86400 }).catch(() => undefined);
+        return normalized;
+      } catch (error) {
+        console.warn("SportScore historical day unavailable", sport, date, error);
+        return [];
+      }
+    }));
+    results.push(...batch.flat());
+  }
+  return results;
 }
 
 async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {

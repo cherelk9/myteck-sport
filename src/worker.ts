@@ -1020,6 +1020,9 @@ export default {
           trainCount: Number(state.train_count || latestRun?.trainCount || 0),
           validationCount: Number(state.validation_count || latestRun?.validationCount || 0),
           accuracyPct: state.accuracy_pct ? Number(state.accuracy_pct) : latestRun?.accuracyPct ?? null,
+          baselineAccuracyPct: state.baseline_accuracy_pct ? Number(state.baseline_accuracy_pct) : null,
+          balancedAccuracyPct: state.balanced_accuracy_pct ? Number(state.balanced_accuracy_pct) : null,
+          validationBySport: (() => { try { return JSON.parse(state.validation_by_sport || "{}"); } catch { return {}; } })(),
           brierScore: state.brier_score ? Number(state.brier_score) : latestRun?.brierScore ?? null,
           teamCount: teamCount?.total ?? 0,
           finishedFixtureCount: fixtureCount?.total ?? 0,
@@ -1035,7 +1038,7 @@ export default {
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
           bookmakerOdds: { provider: "API-Football / API-Sports", freePlan: true, configured: Boolean(env.API_SPORTS_KEY), dailyRequestLimit: 100, note: "Clé gratuite nécessaire pour accéder aux cotes et blessures." },
           weatherProvider: { provider: "Open-Meteo", apiKeyRequired: false },
-          note: "Précision et Brier mesurés sur une validation chronologique ; aucune garantie sur les prochains matchs."
+          note: "Validation chronologique préquentielle, comparée à une référence majoritaire et détaillée par sport ; aucune garantie sur les prochains matchs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
@@ -2190,12 +2193,15 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Contextual Elo v2"],
-      ["algorithm", "Elo chronologique + forme récente pondérée par phase de saison + récupération + congestion sur 7 jours · K=24"],
+      ["model_version", "M Sports Adaptive Elo v3"],
+      ["algorithm", "Elo chronologique adaptatif (K 12–32 selon expérience) + forme récente pondérée + récupération + congestion · validation par sport et référence majoritaire"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
       ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
+      ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
+      ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
+      ["validation_by_sport", JSON.stringify(trained.validationBySport)],
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],

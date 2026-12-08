@@ -291,8 +291,8 @@ describe("M Sports contextual learning factors", () => {
 
 describe("M Sports cross-sport live status normalization", () => {
   it("keeps only genuinely active events and excludes completed or scheduled games", () => {
-    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed"]) expect(isLiveMatch({status})).toBe(false);
-    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","Set 2","Innings 1"]) expect(isLiveMatch({status})).toBe(true);
+    for (const status of ["FT","AET","PEN","Match Finished","Full Time","Final","Ended","Completed","STATUS_FINAL"]) expect(isLiveMatch({status})).toBe(false);
+    for (const status of ["1H","2H","In Progress","Second Half","Q2","3rd Period","3rd Quarter","Set 2","Innings 1","STATUS_IN_PROGRESS"]) expect(isLiveMatch({status})).toBe(true);
     expect(isLiveMatch({status:"Scheduled"})).toBe(false);
     expect(isFinishedMatch({status:{short:"FT",long:"Match Finished"}})).toBe(true);
     expect(normalizeStatus({status:{short:"2H",long:"Second Half"}})).toBe("2h");

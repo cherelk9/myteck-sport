@@ -442,7 +442,7 @@ export default function App() {
             if (cached) {
               setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
             } else {
-              setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n'a été transmis par les fournisseurs." }, savedAt: Date.now() } }));
+              setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() } }));
             }
           }
         } catch {
@@ -530,7 +530,7 @@ export default function App() {
     fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"})
       .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles."); return payload; })
       .then(payload => { if (cancelled) return; if (view === "history") setAiCenterHistory(payload.history ?? []); else if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
-      .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données IA indisponibles."); })
+      .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données sportives indisponibles."); })
       .finally(() => { if (!cancelled) setAiCenterLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, aiCenterTab, aiCenterSport, online]);
@@ -1027,7 +1027,7 @@ export default function App() {
       if (!response.ok) throw new Error(payload.error || "Analyse M Sports indisponible.");
       setPickAiAnswers((current) => ({ ...current, [key]: payload.answer || "Aucune analyse retournée." }));
     } catch (error) {
-      setPickAiError((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Analyse IA indisponible." }));
+      setPickAiError((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Analyse M Sports indisponible." }));
     } finally {
       setPickAiLoading(null);
     }
@@ -1246,7 +1246,7 @@ export default function App() {
         const latest = mSportsStatus?.trainedAt ? new Date(mSportsStatus.trainedAt).toLocaleString("fr-FR") : "Pas encore entraîné";
         return <section className="daily-analysis-page section intelligence-page bilan-page">
           <div className="bilan-hero"><div><div className="eyebrow">M PREDICTIONS · CENTRE DE PERFORMANCE</div><h1>Bilan <span>M Predictions</span></h1><p>Mesure les prédictions confrontées aux résultats réels et suis la progression du moteur M Sports. Les données non confirmées ne sont jamais comptées comme des succès.</p></div><button className="bilan-refresh" onClick={() => { setAiCenterError(""); setAiCenterLoading(true); fetch("/api/ai-predictions?view=history&sport="+encodeURIComponent(aiCenterSport),{cache:"no-store"}).then(async r=>{const p=await r.json() as {history?:typeof aiCenterHistory;error?:string};if(!r.ok)throw new Error(p.error||"Historique indisponible");setAiCenterHistory(p.history??[]);}).catch(e=>setAiCenterError(e instanceof Error?e.message:"Historique indisponible")).finally(()=>setAiCenterLoading(false)); fetch("/api/intelligence/status",{cache:"no-store"}).then(r=>r.json()).then(p=>setMSportsStatus(p as NonNullable<typeof mSportsStatus>)).catch(()=>undefined); }}>↻ Actualiser</button></div>
-          <div className="bilan-model-banner"><div className="bilan-model-mark">M<span>·</span></div><div className="bilan-model-copy"><span className="bilan-live-status"><i/> {mSportsStatus?.status==="trained"?"APPRENTISSAGE ACTIF":mSportsStatus?.status==="insufficient_data"?"COLLECTE EN COURS":"INITIALISATION DU MOTEUR"}</span><h2>{mSportsStatus?.model || "M Sports Calibrated Elo v6 · préparation"}</h2><p>{mSportsStatus?.algorithm || "Elo adaptatif, apprentissage chronologique et validation par discipline sur les résultats sportifs vérifiés."}</p></div><div className="bilan-model-updated"><small>Dernier entraînement</small><b>{latest}</b></div></div>
+          <div className="bilan-model-banner"><div className="bilan-model-mark">M<span>·</span></div><div className="bilan-model-copy"><span className="bilan-live-status"><i/> {mSportsStatus?.status==="trained"?"APPRENTISSAGE ACTIF":mSportsStatus?.status==="insufficient_data"?"COLLECTE EN COURS":"INITIALISATION DU MOTEUR"}</span><h2>{mSportsStatus?.model || "M Sports · Initialisation"}</h2><p>{mSportsStatus?.algorithm || "Elo adaptatif, apprentissage chronologique et validation par discipline sur les résultats sportifs vérifiés."}</p></div><div className="bilan-model-updated"><small>Dernier entraînement</small><b>{latest}</b></div></div>
           <div className="bilan-filter-row"><div className="daily-analysis-sports"><button className={aiCenterSport==="all"?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport("all")}>Tous</button>{SPORT_CATALOG.map(s=><button key={s.slug} className={aiCenterSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport(s.slug)}><i>{s.icon}</i>{s.name}</button>)}</div>
             <div className="bilan-controls"><label>Période<select value={aiBilanPeriod} onChange={e=>setAiBilanPeriod(e.target.value)}><option value="all">Depuis le début</option><option value="7">7 derniers jours</option><option value="30">30 derniers jours</option><option value="90">90 derniers jours</option></select></label><label>Résultat<select value={aiBilanResult} onChange={e=>setAiBilanResult(e.target.value)}><option value="all">Tous</option><option value="won">Réussis</option><option value="lost">Échoués</option><option value="pending">En attente</option></select></label><input value={aiBilanSearch} onChange={e=>setAiBilanSearch(e.target.value)} placeholder="Équipe, compétition, marché…" aria-label="Rechercher dans le bilan"/></div>
           </div>
@@ -1359,7 +1359,7 @@ export default function App() {
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
           {dailyAnalysisError && <div className="empty-state">{dailyAnalysisError}</div>}
           {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport fiable n’est disponible pour cette discipline aujourd’hui. Cela peut venir d’une absence de rencontres futures ou d’une source momentanément indisponible ; M SPORT n’invente ni match ni pronostic.</div>}
-          {dailyAnalysis && <><div className="daily-analysis-meta"><span>Source : M Sports</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
+          {dailyAnalysis && <><div className="daily-analysis-meta"><span>Analyse M Sports</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
         <div className="analysis-data-note">Rapports automatiques actuellement connectés : football, basketball, cricket, tennis, rugby, baseball, hockey et sports automobiles. Les autres disciplines restent au catalogue ; aucun rapport automatique n’est affiché sans flux fiable.</div>
         <section className="m-sport-chat">
@@ -1413,7 +1413,7 @@ export default function App() {
         {activePage === "home" && <nav className="filters" aria-label="Filtrer par sport">{sports.map((sport) => <button key={sport} className={active === sport ? "filter active" : "filter"} onClick={() => setActive(sport)}>{sport}</button>)}</nav>}
         {activePage === "sport" && <div className="sport-filter-summary"><span>Filtrer</span><span>{sportGender === "Tous" ? "Toutes catégories" : sportGender}</span><span>{sportAge === "Tous" ? "Tous âges" : sportAge}</span><span>{sportCompetition}</span></div>}
         <div className="data-toolbar"><span>{filteredShown.length} / {shown.length} rencontre(s)</span><div className="toolbar-actions"><input aria-label="Rechercher une équipe ou une compétition" placeholder="Rechercher une équipe…" value={query} onChange={(event) => setQuery(event.target.value)} /><button className={liveOnly ? "filter active" : "filter"} onClick={() => setLiveOnly((value) => !value)}>● En direct</button><button onClick={() => void refresh()} disabled={loading || !online || dayOffset !== 0}>{loading ? "Actualisation…" : dayOffset === 0 ? "↻ Actualiser" : "Archive locale"}</button></div></div>
-        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Baseball", "Hockey", "Motorsport"].includes(active) && <div className="empty-state">Le calendrier gratuit de {active} est interrogé, mais aucun flux de scores en direct fiable n’est connecté pour cette discipline. Les rencontres s’affichent uniquement lorsque le fournisseur en retourne.</div>}
+        {active !== "Tous" && !["Football", "Basketball", "Cricket", "Tennis", "Baseball", "Hockey", "Motorsport"].includes(active) && <div className="empty-state">Le calendrier de {active} est consulté, mais aucun flux de scores en direct fiable n’est encore disponible. Les rencontres s’affichent dès que des données confirmées sont reçues.</div>}
         {message && <div className="empty-state">{message}</div>}
          {Object.values(items).some((entry) => entry.payload?.fallbackRange) && <div className="empty-state">Aucune rencontre confirmée à la date choisie : voici les prochaines rencontres vérifiées des sept jours suivants. Les dates et heures réelles sont conservées sur chaque carte.</div>}
         {!filteredShown.length && !message && <div className="empty-state">{online ? "Aucune rencontre disponible dans les sources gratuites pour cette sélection, ou chargement en cours." : "Aucune donnée de cette journée n’a encore été enregistrée sur cet appareil."}</div>}
@@ -1457,11 +1457,11 @@ export default function App() {
             <article><span className="form-team">{matchTeams(selectedMatch).away}</span><strong>{awayForm ? awayPoints + " / 15 pts" : "Données absentes"}</strong><p>{formLabel(awayForm)}</p>{awayForm && <div className="form-track"><i style={{ width: (awayPoints / 15 * 100) + "%" }} /></div>}</article>
           </div>;
         })()}
-        <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure uniquement les points obtenus sur les cinq derniers résultats transmis par le fournisseur. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la source ne transmet pas la forme récente, aucun pronostic n'est calculé.</p></div>
+        <div className="analysis-disclaimer"><b>Comment lire cette analyse ?</b><p>V = victoire, N = nul, D = défaite. L'indice mesure les points obtenus sur les cinq derniers résultats confirmés. Ce n'est ni une probabilité de victoire ni un conseil de pari. Si la forme récente n'est pas disponible, aucun pronostic n'est calculé.</p></div>
         <div className="ai-assistant">
           <button className="ai-analysis-button" onClick={() => void askMSport()} disabled={!online || aiLoading}>{aiLoading ? "M Sports analyse…" : "✳ Lancer l’analyse M Sports"}</button>
-          <span>Bascule automatique entre plusieurs fournisseurs IA configurés ; les quotas externes restent soumis aux limites de chaque fournisseur.</span>
-          {!online && <p className="ai-error">L'analyse IA nécessite une connexion Internet.</p>}
+          <span>M Hello assure la continuité de la conversation lorsque le moteur de réponse doit changer.</span>
+          {!online && <p className="ai-error">Cette analyse nécessite une connexion Internet.</p>}
           {aiError && <p className="ai-error">{aiError}</p>}
           {aiAnswer && <pre className="ai-answer">{aiAnswer}</pre>}
         </div>
@@ -1556,7 +1556,7 @@ export default function App() {
         </div>
         <p className="data-note">Les classements sont fournis par SportScore et nécessitent une connexion pour être actualisés.</p>
       </section>
-      <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">L’INTELLIGENCE DU SPORT</div><h2>Découvrez M SPORT</h2><p>Analyses des rencontres, statistiques disponibles et explication des tendances. Les informations non vérifiées ne sont jamais présentées comme certaines.</p></div><span className="coming">IA · MULTI-MODÈLES</span></section>
+      <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">M SPORTS</div><h2>Découvrez M SPORT</h2><p>Analyses des rencontres, statistiques disponibles et explication des tendances. Les informations non vérifiées ne sont jamais présentées comme certaines.</p></div><span className="coming">ANALYSES SPORTIVES</span></section>
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span><a href="https://sportscore.com/" target="_blank" rel="dofollow noopener noreferrer" aria-label="Données sportives fournies par SportScore">Données sportives ↗</a></footer>
     </main>
   );

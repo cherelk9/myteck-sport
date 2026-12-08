@@ -1426,7 +1426,7 @@ function parseNewsRss(xml: string): NewsArticle[] {
   }).filter((article) => article.title && article.link.startsWith("http"));
 }
 
-const SPORTS_NEWS_TERMS = /\\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\\b/i;
+const SPORTS_NEWS_TERMS = /\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\b/i;
 const SPORTS_NEWS_STOP_WORDS = new Set(["actualite","actualites","information","informations","news","sport","sports","latest","dernieres","dernier","les","des","pour","avec","sur","dans","the","and","for","from","une","un","du","de","la","le","et","vs","contre"]);
 function isSportsNewsQuery(query: string): boolean {
   return !query.trim() || SPORTS_NEWS_TERMS.test(query);
@@ -1435,14 +1435,14 @@ function isSportsNewsArticle(article: NewsArticle): boolean {
   return SPORTS_NEWS_TERMS.test(article.title + " " + article.description + " " + article.source);
 }
 function filterAndDedupeSportsNews(articles: NewsArticle[], query: string): NewsArticle[] {
-  const terms = query.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").match(/[a-z0-9]{3,}/g) ?? [];
+  const terms = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9]{3,}/g) ?? [];
   const usefulTerms = [...new Set(terms.filter((term) => !SPORTS_NEWS_STOP_WORDS.has(term)))];
   const seen = new Set<string>();
   return articles.filter((article) => {
-    if (!article.title || !/^https?:\\/\\//i.test(article.link) || !isSportsNewsArticle(article)) return false;
-    const text = (article.title + " " + article.description + " " + article.source).toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    if (!article.title || !/^https?:\/\//i.test(article.link) || !isSportsNewsArticle(article)) return false;
+    const text = (article.title + " " + article.description + " " + article.source).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     if (usefulTerms.length && !usefulTerms.some((term) => text.includes(term))) return false;
-    const canonical = article.link.toLowerCase().replace(/[?#].*$/, "").replace(/\\/$/, "");
+    const canonical = article.link.toLowerCase().replace(/[?#].*$/, "").replace(/\/$/, "");
     const title = article.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const key = canonical || title;
     if (seen.has(key) || seen.has("title:" + title)) return false;
@@ -1507,15 +1507,12 @@ async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; 
     { name: "Bing News RSS", run: () => fetchNewsRss("https://www.bing.com/news/search?q=" + encodeURIComponent(query + " sport") + "&format=rss&setlang=fr&cc=CM", "Bing News") },
     { name: "ESPN", run: () => fetchEspnNews(query) }
   ];
-  const failures: string[] = [];
   for (const provider of providers) {
     try {
       const raw = await provider.run();
       const articles = filterAndDedupeSportsNews(raw, query);
       if (articles.length) return { articles, provider: provider.name };
-      failures.push(provider.name + ": aucun résultat pertinent");
     } catch (error) {
-      failures.push(provider.name + ": " + (error instanceof Error ? error.message : "indisponible"));
       console.warn("Sports news provider fallback", provider.name, error);
     }
   }

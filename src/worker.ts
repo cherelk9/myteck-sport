@@ -573,9 +573,11 @@ export default {
           matches = await fetchEspnMatches(sport, from + "-" + to);
           if (matches.length) provider = "ESPN · flux public";
         }
+        let coverageFrom = from;
         if (!matches.length) {
           const fallbackDays = Math.min(days, 14);
           const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
+          coverageFrom = fallbackStart.toISOString().slice(0, 10);
           const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
           const daily = await Promise.all(dates.map(async (date) => {
             try {
@@ -608,7 +610,16 @@ export default {
           status: feedStatus(match)
         })).filter((match) => Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore))
           .sort((a, b) => b.date.localeCompare(a.date));
-        const body = JSON.stringify({ sport, from, to, days, provider, matches: results, fetchedAt: new Date().toISOString() });
+        const body = JSON.stringify({
+          sport,
+          from: coverageFrom,
+          to,
+          requestedDays: days,
+          coverageDays: Math.max(1, Math.floor((new Date(to + "T00:00:00Z").getTime() - new Date(coverageFrom + "T00:00:00Z").getTime()) / 86400000) + 1),
+          provider,
+          matches: results,
+          fetchedAt: new Date().toISOString()
+        });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {

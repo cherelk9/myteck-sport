@@ -699,3 +699,30 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .upcoming-bookmakers p{margin:6px 0 0;color:var(--muted);font-size:10px;line-height:1.5}
 .upcoming-disclaimer{padding:12px 14px;border-radius:10px;background:#f1f4f7;color:var(--muted);font-size:10px;line-height:1.6}
 @media(max-width:700px){.upcoming-grid{grid-template-columns:1fr}.upcoming-hero{padding-top:14px}.upcoming-filters{display:grid;grid-template-columns:1fr 1fr}.upcoming-filters select{min-width:0;width:100%}}
+
+
+/* M SPORTS Intelligence: transparent signal and audit pages */
+.intelligence-page{max-width:1120px;margin-inline:auto}
+.intelligence-legend{display:flex;flex-wrap:wrap;gap:12px;padding:12px 0;color:var(--muted);font-size:9px}
+.intelligence-legend span{display:flex;align-items:center;gap:6px}
+.signal-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9aa3af}
+.signal-dot.high{background:#16a36b}.signal-dot.favorable{background:#4387e8}.signal-dot.uncertain{background:#e8a33b}.signal-dot.low{background:#df5555}
+.signal-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border-radius:99px;font-size:9px;font-weight:800}
+.signal-pill.high{background:#e5f5ec;color:#16764e}.signal-pill.favorable{background:#e8f1ff;color:#245db5}.signal-pill.uncertain{background:#fff2dc;color:#a66a13}.signal-pill.low{background:#ffebeb;color:#b23a3a}.signal-pill.unknown{background:#eef1f4;color:#697487}
+.intelligence-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:15px 0;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.intelligence-summary b{font:750 15px Manrope,sans-serif}.intelligence-summary span{color:var(--muted);font-size:10px}
+.intelligence-picks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.intelligence-pick{min-width:0;padding:16px 0;border-bottom:1px solid var(--line)}
+.intelligence-pick-top{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:9px}
+.intelligence-pick h3{margin:11px 0;font:750 16px/1.35 Manrope,sans-serif;color:var(--ink)}
+.intelligence-market{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:10px}
+.intelligence-market span{color:var(--muted)}
+.intelligence-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 0}
+.intelligence-values>div{display:grid;gap:4px;min-width:0}
+.intelligence-values b{font:800 17px Manrope,sans-serif;overflow-wrap:anywhere}
+.intelligence-values small,.intelligence-source{color:var(--muted);font-size:9px;line-height:1.5}
+.intelligence-pick>p{color:#657185;font-size:10px;line-height:1.6}
+.intelligence-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+.intelligence-metrics article{display:grid;gap:8px;padding:14px 10px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.intelligence-metrics small{color:var(--muted);font-size:9px}.intelligence-metrics b{font:750 14px Manrope,sans-serif;overflow-wrap:anywhere}
+@media(max-width:720px){.intelligence-picks{grid-template-columns:1fr}.intelligence-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.intelligence-summary{align-items:flex-start;flex-direction:column}.intelligence-values b{font-size:15px}}

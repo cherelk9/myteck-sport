@@ -1398,7 +1398,7 @@ function feedText(value: unknown, fallback = ""): string {
   if (Array.isArray(value)) return value.map((item) => feedText(item, "")).filter(Boolean).join(", ") || fallback;
   if (value && typeof value === "object") {
     const item = value as Record<string, unknown>;
-    return feedText(item.name ?? item.title ?? item.displayName, fallback);
+    return feedText(item.short ?? item.long ?? item.name ?? item.title ?? item.displayName, fallback);
   }
   return fallback;
 }
@@ -1417,7 +1417,7 @@ function feedTeams(match: FeedMatch) {
   };
 }
 function feedIsLive(status: string): boolean {
-  return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status);
+  return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status.replace(/[_-]+/g, " "));
 }
 async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }): Promise<{ sent: number; failed: number; expired: number }> {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return { sent: 0, failed: 0, expired: 0 };
@@ -1956,7 +1956,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
   const results = await Promise.all(leagues.map(async (league) => {
     try {
       const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + league + "/scoreboard?dates=" + compactDate;
-      const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
       let events: Array<Record<string, unknown>> = [];
       let leagueName = league.toUpperCase();
       if (response.ok) {
@@ -1970,7 +1970,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
       if (!events.length && mapping.sport === "soccer" && ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1"].includes(league)) {
         try {
           const cdnUrl = "https://cdn.espn.com/core/" + league + "/scoreboard?xhr=1&date=" + compactDate;
-          const cdnResponse = await fetch(cdnUrl, { headers: { Accept: "application/json" } });
+          const cdnResponse = await fetchWithTimeout(cdnUrl, { headers: { Accept: "application/json" } });
           if (cdnResponse.ok) {
             const cdnPayload = await cdnResponse.json() as { content?: Record<string, unknown>; events?: Array<Record<string, unknown>> };
             const content = cdnPayload.content && typeof cdnPayload.content === "object" ? cdnPayload.content : {};

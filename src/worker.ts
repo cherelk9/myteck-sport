@@ -364,7 +364,7 @@ export default {
             const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
             answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nRéférence simple : "+(state.baseline_accuracy_pct?state.baseline_accuracy_pct+" %":"non mesurée")+"\nPrécision équilibrée : "+(state.balanced_accuracy_pct?state.balanced_accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
-          return Response.json({answer,model:"M Sports local",source:"native-model",externalAIUsed:false},{headers:JSON_HEADERS});
+          return Response.json({answer},{headers:JSON_HEADERS});
         }
         if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "M Hello est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
         const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
@@ -377,7 +377,7 @@ export default {
           ...history,
           { role: "user", content: question }
         ], 350, 0.25);
-        return Response.json({ answer: completion.answer, model: completion.model, fallback: "automatic" }, { headers: JSON_HEADERS });
+        return Response.json({ answer: completion.answer }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
         return Response.json({ error: "M Hello ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
@@ -424,7 +424,7 @@ export default {
           : prediction
             ? "### Analyse M SPORTS · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
             : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
-        return Response.json({ answer, model: prediction?.engine || "M Sports local", source: "native-model", externalAIUsed: false, prediction }, { headers: JSON_HEADERS });
+        return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
       }

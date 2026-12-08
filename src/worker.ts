@@ -376,7 +376,8 @@ export default {
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
         }, matchData.sport || "football");
-        const live = isLiveMatch({status:matchData.status});\n        const finished = isFinishedMatch({status:matchData.status});
+        const live = isLiveMatch({status:matchData.status});
+        const finished = isFinishedMatch({status:matchData.status});
         const answer = live
           ? "### Analyse M SPORTS · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
@@ -2034,7 +2035,9 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
 
 
 async function importOpenFootballHistory(env: Env): Promise<number> {
-  const currentYear = new Date().getUTCFullYear();\n  const currentSeason = new Date().getUTCMonth() >= 6 ? currentYear + "-" + String(currentYear + 1).slice(-2) : (currentYear - 1) + "-" + String(currentYear).slice(-2);\n  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
+  const currentYear = new Date().getUTCFullYear();
+  const currentSeason = new Date().getUTCMonth() >= 6 ? currentYear + "-" + String(currentYear + 1).slice(-2) : (currentYear - 1) + "-" + String(currentYear).slice(-2);
+  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
   const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1"];
   let imported = 0;
   for (const season of seasons) {

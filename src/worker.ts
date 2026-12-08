@@ -2362,9 +2362,12 @@ export class SportsScheduler extends DurableObject<Env> {
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (minute === 6 && now.getUTCHours() % 3 === 0) {
+      else if (minute === 6) {
+        // Train one sport every hour instead of every three hours. With eight
+        // sports, each discipline is refreshed every eight hours; 24-hour
+        // history caches prevent a matching increase in upstream API traffic.
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-        const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
+        const sport = trainingSports[now.getUTCHours() % trainingSports.length];
         const learningKey = "m-sports:training:" + now.toISOString().slice(0, 13) + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {
           await runMSportsTraining(this.env, sport);

@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
-import { trainEloModel, type LearningFixture } from "./mSportsLearning";
+import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -880,11 +880,12 @@ export default {
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       try {
-        const [stateRows, latestRun, teamCount, fixtureCount, providerRows] = await Promise.all([
+        const [stateRows, latestRun, teamCount, fixtureCount, openFootballCount, providerRows] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
           env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
+          env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
           env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
@@ -899,6 +900,7 @@ export default {
           brierScore: state.brier_score ? Number(state.brier_score) : latestRun?.brierScore ?? null,
           teamCount: teamCount?.total ?? 0,
           finishedFixtureCount: fixtureCount?.total ?? 0,
+          openFootballFixtureCount: openFootballCount?.total ?? 0,
           trainedAt: state.trained_at || latestRun?.completedAt || null,
           lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
           lastError: state.last_error || latestRun?.errorMessage || null,
@@ -1928,13 +1930,62 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
 }
 
 
+
+async function importOpenFootballHistory(env: Env): Promise<number> {
+  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
+  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1"];
+  let imported = 0;
+  for (const season of seasons) {
+    const isCurrent = season === "2026-27";
+    const seasonKey = "m-sports:openfootball:imported:" + season;
+    if (await env.CACHE.get(seasonKey)) continue;
+    let successfulFiles = 0;
+    for (const league of leagues) {
+      try {
+        const dataKey = "m-sports:openfootball:data:" + season + ":" + league;
+        let payload: unknown = null;
+        const cached = await env.CACHE.get(dataKey);
+        if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
+        if (!payload) {
+          const response = await fetch("https://raw.githubusercontent.com/openfootball/football.json/master/" + season + "/" + league + ".json", {
+            headers: { Accept: "application/json", "User-Agent": "MYTECK-SPORT/1.0 (open sports research)" }
+          });
+          if (!response.ok) continue;
+          const raw = await response.text();
+          try { payload = JSON.parse(raw); } catch { continue; }
+          await env.CACHE.put(dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
+        }
+        const matches = parseOpenFootballSeason(season, league, payload);
+        successfulFiles += 1;
+        for (let offset = 0; offset < matches.length; offset += 80) {
+          const chunk = matches.slice(offset, offset + 80);
+          if (!chunk.length) continue;
+          const values: unknown[] = [];
+          const placeholders = chunk.map(() => "(?,?,?,?,?,?,?,?,?)").join(",");
+          for (const match of chunk) values.push(match.id, match.sport, match.competition, match.home, match.away, match.startsAt, match.homeScore, match.awayScore, match.source);
+          const sql = "INSERT INTO m_sports_training_fixtures (fixture_key, sport, competition, home_team, away_team, starts_at, home_score, away_score, source) VALUES " + placeholders +
+            " ON CONFLICT(fixture_key) DO UPDATE SET competition=excluded.competition, home_team=excluded.home_team, away_team=excluded.away_team, starts_at=excluded.starts_at, home_score=excluded.home_score, away_score=excluded.away_score, updated_at=CURRENT_TIMESTAMP";
+          await env.DB.prepare(sql).bind(...values).run();
+          imported += chunk.length;
+        }
+      } catch (error) { console.warn("OpenFootball import failed", season, league, error); }
+    }
+    if (successfulFiles > 0) await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
+  }
+  return imported;
+}
+
 async function runMSportsTraining(env: Env): Promise<void> {
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
-    .bind(runId, startedAt, "SportScore public fixtures API + historique D1").run();
+    .bind(runId, startedAt, "OpenFootball CC0 + SportScore/ESPN API + historique D1").run();
   try {
     const now = new Date();
+    await importOpenFootballHistory(env).catch(error => {
+      console.warn("OpenFootball historical import unavailable", error);
+      return 0;
+    });
     const to = now.toISOString().slice(0, 10);
     for (const sport of ["football", "basketball", "tennis", "cricket"]) {
       const days = sport === "football" ? 30 : 14;
@@ -1950,12 +2001,24 @@ async function runMSportsTraining(env: Env): Promise<void> {
       } catch (error) { console.warn("M Sports history ingestion failed", sport, error); }
     }
     const history = await env.DB.prepare(`
-      SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
-             f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt
-      FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-      WHERE lower(f.status) = 'finished' AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-        AND date(f.starts_at) >= date('now', '-3 years')
-      ORDER BY f.starts_at ASC LIMIT 20000
+      SELECT id, sport, home, away, homeScore, awayScore, startsAt
+      FROM (
+        SELECT id, sport, home, away, homeScore, awayScore, startsAt,
+               ROW_NUMBER() OVER (PARTITION BY sport, lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
+        FROM (
+          SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
+                 home_score AS homeScore, away_score AS awayScore, starts_at AS startsAt, 0 AS sourceRank
+          FROM m_sports_training_fixtures
+          UNION ALL
+          SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
+                 f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt, 1 AS sourceRank
+          FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
+          WHERE lower(f.status) = 'finished' AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+            AND date(f.starts_at) >= date('now', '-3 years')
+        )
+      )
+      WHERE rowNumber = 1
+      ORDER BY startsAt ASC LIMIT 20000
     `).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {
@@ -1981,7 +2044,7 @@ async function runMSportsTraining(env: Env): Promise<void> {
       ["brier_score", trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
-      ["data_sources", "SportScore API + fixtures D1"],
+      ["data_sources", "OpenFootball CC0 + SportScore/ESPN API + fixtures D1"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
@@ -2101,6 +2164,11 @@ export class SportsScheduler extends DurableObject<Env> {
       if (!(await this.env.CACHE.get(firstLearningKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(firstLearningKey, "1", { expirationTtl: 365 * 86400 });
+      }
+      const openFootballBootstrapKey = "m-sports:training:openfootball-v1";
+      if (!(await this.env.CACHE.get(openFootballBootstrapKey))) {
+        await runMSportsTraining(this.env);
+        await this.env.CACHE.put(openFootballBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);

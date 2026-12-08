@@ -422,26 +422,35 @@ export default function App() {
     const entries: Array<[string, string]> = active === "Tous"
       ? Object.entries(sportKeys)
       : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
-    await Promise.all(entries.map(async ([, key]) => {
-      try {
-        const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
-        if (!response.ok) throw new Error("Source indisponible");
-        const payload = await response.json() as MatchResponse;
-        await saveDaySnapshot(key, day, payload);
-        const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
-        if (hasFreshRecords) {
-          setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
-        } else {
+    // Keep the provider fan-out bounded when "Tous les sports" is selected.
+    for (let offset = 0; offset < entries.length; offset += 4) {
+      const batch = entries.slice(offset, offset + 4);
+      await Promise.all(batch.map(async ([, key]) => {
+        try {
+          const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
+          if (!response.ok) throw new Error("Source indisponible");
+          const payload = await response.json() as MatchResponse;
+          const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
+          if (hasFreshRecords) {
+            const savedAt = Date.now();
+            await saveDaySnapshot(key, day, payload);
+            setItems((old) => ({ ...old, [key]: { payload, savedAt } }));
+          } else {
+            // Preserve the last useful snapshot instead of replacing it with an empty response.
+            const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+            if (cached) {
+              setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+            } else {
+              setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n'a été transmis par les fournisseurs." }, savedAt: Date.now() } }));
+            }
+          }
+        } catch {
           const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
           if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-          else setItems((old) => ({ ...old, [key]: { payload, savedAt: Date.now() } }));
+          else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
         }
-      } catch {
-        const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-        if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-        else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
-      }
-    }));
+      }));
+    }
     setLoading(false);
   };
 

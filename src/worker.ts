@@ -100,7 +100,7 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
       lastError = error;
       console.warn("M SPORT provider fallback", attempt.name, error);
       const failure = String(error);
-      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded|5\\d\\d/i.test(failure)) {
+      if (/429|402|403|401|rate.?limit|quota|capacity|overloaded|5\d\d/i.test(failure)) {
         const retry = failure.match(/retry-after=([0-9]{1,5})/i);
         const status = failure.match(/HTTP ([0-9]{3})/i)?.[1] || "";
         const seconds = retry ? Math.min(86400, Math.max(5, Number(retry[1]))) :

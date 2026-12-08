@@ -607,9 +607,9 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .trend-legend span{display:flex;align-items:center;gap:5px}
 .trend-legend i{width:7px;height:7px;border-radius:50%}
 .trend-for{background:#159b68}.trend-against{background:#df8c35}
-.team-best-competition{display:grid;gap:4px;margin-top:12px;padding:10px;border-left:3px solid var(--accent);border-radius:7px;background:rgba(30,150,98,.055)}
+.team-best-competition{display:grid;gap:6px;margin-top:12px;padding:11px;border-left:3px solid var(--accent);border-radius:9px;background:rgba(30,150,98,.055)}
 .team-best-competition b{color:#526174;font-size:9px}
-.team-best-competition span{color:#788596;font-size:9px;line-height:1.4}
+.team-best-competition span{color:#788596;font-size:9px;line-height:1.45;padding-top:4px;border-top:1px solid rgba(120,145,160,.12)}
 .team-recent-results{display:flex;gap:6px;overflow-x:auto;padding:12px 0 3px}
 .team-recent-results>span{display:grid;gap:3px;justify-items:center;min-width:48px;padding:7px 5px;border:1px solid rgba(130,151,178,.16);border-radius:9px;background:#fbfcfd}
 .team-recent-results small{color:#8993a0;font-size:7px}

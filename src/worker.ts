@@ -563,7 +563,7 @@ export default {
       const start = new Date(end.getTime() - (days - 1) * 86400000);
       const from = start.toISOString().slice(0, 10);
       const to = end.toISOString().slice(0, 10);
-      const cacheKey = "stats-history:" + sport + ":" + from + ":" + to;
+      const cacheKey = "stats-history:v2:" + sport + ":" + from + ":" + to;
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -573,9 +573,11 @@ export default {
           matches = await fetchEspnMatches(sport, from + "-" + to);
           if (matches.length) provider = "ESPN · flux public";
         }
+        let coverageFrom = from;
         if (!matches.length) {
           const fallbackDays = Math.min(days, 14);
           const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
+          coverageFrom = fallbackStart.toISOString().slice(0, 10);
           const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
           const daily = await Promise.all(dates.map(async (date) => {
             try {
@@ -608,7 +610,16 @@ export default {
           status: feedStatus(match)
         })).filter((match) => Number.isFinite(match.homeScore) && Number.isFinite(match.awayScore))
           .sort((a, b) => b.date.localeCompare(a.date));
-        const body = JSON.stringify({ sport, from, to, days, provider, matches: results, fetchedAt: new Date().toISOString() });
+        const body = JSON.stringify({
+          sport,
+          from: coverageFrom,
+          to,
+          requestedDays: days,
+          coverageDays: Math.max(1, Math.floor((new Date(to + "T00:00:00Z").getTime() - new Date(coverageFrom + "T00:00:00Z").getTime()) / 86400000) + 1),
+          provider,
+          matches: results,
+          fetchedAt: new Date().toISOString()
+        });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
@@ -905,7 +916,11 @@ async function generateDailyAnalyses(env: Env) {
     return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
   }).slice(0, 4);
 
-  for (const sport of DAILY_ANALYSIS_SPORTS) {
+  const analysisSports = [...DAILY_ANALYSIS_SPORTS];
+  const rotation = Math.floor(Date.parse(analysisDate + "T00:00:00Z") / 86400000) % analysisSports.length;
+  const orderedAnalysisSports = [...analysisSports.slice(rotation), ...analysisSports.slice(0, rotation)];
+
+  for (const sport of orderedAnalysisSports) {
     let analysisProvider = "Sources gratuites";
     try {
       const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
@@ -956,8 +971,11 @@ async function generateDailyAnalyses(env: Env) {
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
         continue;
       }
-      const reservation = await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
-      if ((reservation.meta?.changes ?? 0) < 1) continue;
+      const globalReservation = await env.DB.prepare(
+        "INSERT INTO ai_daily_auto_quota (usage_day, request_count) VALUES (?, 1) ON CONFLICT(usage_day) DO UPDATE SET request_count = request_count + 1, updated_at = CURRENT_TIMESTAMP WHERE request_count < 5 RETURNING request_count"
+      ).bind(analysisDate).first<{ request_count: number }>();
+      if (!globalReservation) break;
+      await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
       const inputMatches = upcoming.map((match) => ({
         competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée"),
         home: feedTeams(match).home,
@@ -966,23 +984,18 @@ async function generateDailyAnalyses(env: Env) {
         homeRecentForm: feedText(match.home_form ?? match.homeForm ?? match.form_home ?? match.home_last_5, "Non fournie"),
         awayRecentForm: feedText(match.away_form ?? match.awayForm ?? match.form_away ?? match.away_last_5, "Non fournie")
       }));
-      const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-        messages: [
-          { role: "system", content: "Tu es M SPORT, analyste sportif. Analyse uniquement les rencontres futures et les données exactes fournies. Pour chaque match, présente les faits disponibles, la forme récente si elle existe, un scénario ou pronostic prudent seulement si les données suffisent, et le niveau de confiance. N'invente jamais blessures, compositions, résultats, statistiques, probabilités ou confrontations. Si les formes sont absentes, indique clairement qu'aucun pronostic chiffré fiable n'est possible. Aucun conseil de pari. Réponds en français, avec des sections lisibles." },
-          { role: "user", content: "Analyse quotidienne du sport " + sport + " pour le " + analysisDate + ". Voici les rencontres et seules données connues : " + JSON.stringify(inputMatches) }
-        ],
-        max_tokens: 280,
-        temperature: 0.15
-      });
-      const response = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-      const analysis = response.choices?.[0]?.message?.content ?? response.response ?? "";
+      const messages = [
+        { role: "system", content: "Tu es M SPORT, analyste sportif. Analyse uniquement les rencontres futures et les données exactes fournies. Pour chaque match, présente les faits disponibles, la forme récente si elle existe, un scénario ou pronostic prudent seulement si les données suffisent, et le niveau de confiance. N'invente jamais blessures, compositions, résultats, statistiques, probabilités ou confrontations. Si les formes sont absentes, indique clairement qu'aucun pronostic chiffré fiable n'est possible. Aucun conseil de pari. Réponds en français, avec des sections lisibles." },
+        { role: "user", content: "Analyse quotidienne du sport " + sport + " pour le " + analysisDate + ". Voici les rencontres et seules données connues : " + JSON.stringify(inputMatches) }
+      ];
+      const { answer: analysis, model } = await runMSportAI(env, messages, 280, 0.15);
       if (!analysis.trim()) {
         await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.").run();
         continue;
       }
       await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
-        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI", upcoming.length, analysis).run();
+        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI (" + model + ")", upcoming.length, analysis).run();
       await storeSportNotification(
         env, sport, "analysis:" + analysisDate + ":" + sport, "analysis",
         "Nouvelle analyse M SPORT",

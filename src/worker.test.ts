@@ -303,3 +303,17 @@ describe("M Sports cross-sport live status normalization", () => {
     expect([...events].sort((a,b)=>matchStartTimestamp(b)-matchStartTimestamp(a))[0].start_time).toContain("19:00");
   });
 });
+
+import { buildPrediction as buildNativePrediction } from "./predictions";
+describe("M Sports native Elo prediction path", () => {
+  it("uses trained ratings without requiring the external AI or provider form feed", () => {
+    const result = buildNativePrediction({
+      status: "Scheduled", home_team: "Home FC", away_team: "Away FC",
+      home_elo_rating: 1660, away_elo_rating: 1480,
+      home_elo_matches: 18, away_elo_matches: 15
+    }, "football");
+    expect(result?.engine).toBe("M Sports Elo");
+    expect(result?.sampleSize).toBe(15);
+    expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);
+  });
+});

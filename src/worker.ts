@@ -497,7 +497,7 @@ export default {
           const base = API_SPORTS_GAMES[sport];
           const headers = { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" };
           const gameUrl = base + "/games?id=" + encodeURIComponent(identifier);
-          const gameResponse = await fetch(gameUrl, { headers });
+          const gameResponse = await fetchWithTimeout(gameUrl, { headers });
           if (!gameResponse.ok) throw new Error("API-SPORTS " + sport + " game HTTP " + gameResponse.status);
           const gamePayload = await gameResponse.json() as { response?: Array<Record<string, unknown>> };
           const game = gamePayload.response?.[0] ?? {};
@@ -507,7 +507,7 @@ export default {
           let statistics: Array<{ name: string; home: string | null; away: string | null }> = [];
           let events: Array<Record<string, unknown>> = [];
           if (sport === "basketball") {
-            const statsResponse = await fetch(base + "/games/statistics/teams?id=" + encodeURIComponent(identifier), { headers });
+            const statsResponse = await fetchWithTimeout(base + "/games/statistics/teams?id=" + encodeURIComponent(identifier), { headers });
             if (statsResponse.ok) {
               const statsPayload = await statsResponse.json() as { response?: Array<Record<string, unknown>> };
               const map = new Map<string, { home: string | null; away: string | null }>();
@@ -534,7 +534,7 @@ export default {
               statistics = [...map.entries()].map(([name, values]) => ({ name, ...values }));
             }
           } else if (sport === "hockey") {
-            const eventsResponse = await fetch(base + "/games/events?game=" + encodeURIComponent(identifier), { headers });
+            const eventsResponse = await fetchWithTimeout(base + "/games/events?game=" + encodeURIComponent(identifier), { headers });
             if (eventsResponse.ok) {
               const eventsPayload = await eventsResponse.json() as { response?: Array<Record<string, unknown>> };
               events = eventsPayload.response ?? [];
@@ -885,7 +885,7 @@ export default {
         geocode.searchParams.set("count", "1");
         geocode.searchParams.set("language", "fr");
         geocode.searchParams.set("format", "json");
-        const geoResponse = await fetch(geocode.toString(), { headers: { Accept: "application/json" } });
+        const geoResponse = await fetchWithTimeout(geocode.toString(), { headers: { Accept: "application/json" } });
         if (!geoResponse.ok) throw new Error("Open-Meteo geocoding HTTP " + geoResponse.status);
         const geo = await geoResponse.json() as { results?: Array<{ name?: string; country?: string; latitude?: number; longitude?: number; elevation?: number; timezone?: string }> };
         const place = geo.results?.[0];
@@ -898,7 +898,7 @@ export default {
         weather.searchParams.set("hourly", "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,weather_code");
         weather.searchParams.set("forecast_days", "16");
         weather.searchParams.set("timezone", place.timezone || "auto");
-        const weatherResponse = await fetch(weather.toString(), { headers: { Accept: "application/json" } });
+        const weatherResponse = await fetchWithTimeout(weather.toString(), { headers: { Accept: "application/json" } });
         if (!weatherResponse.ok) throw new Error("Open-Meteo forecast HTTP " + weatherResponse.status);
         const payload = await weatherResponse.json() as { hourly?: { time?: string[]; temperature_2m?: number[]; relative_humidity_2m?: number[]; precipitation?: number[]; precipitation_probability?: number[]; wind_speed_10m?: number[]; weather_code?: number[] }; elevation?: number };
         const times = payload.hourly?.time ?? [];
@@ -929,7 +929,7 @@ export default {
         const cacheKey = "api-sports:football:injuries:" + fixtureId;
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
-        const response = await fetch("https://v3.football.api-sports.io/injuries?fixture=" + encodeURIComponent(fixtureId), {
+        const response = await fetchWithTimeout("https://v3.football.api-sports.io/injuries?fixture=" + encodeURIComponent(fixtureId), {
           headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" }
         });
         if (!response.ok) throw new Error("API-Football injuries HTTP " + response.status);
@@ -964,7 +964,7 @@ export default {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const endpoint = "https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId);
-        const response = await fetch(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+        const response = await fetchWithTimeout(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
         if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
         const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
         if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
@@ -1433,7 +1433,7 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
         data: { title: notification.title, body: notification.message, tag: notification.id, url: notification.href, icon: "/icons/myteck-sport-emblem.svg" },
         options: { ttl: 300, urgency: "high", topic: notification.id.slice(0, 32) }
       }, subscription, vapid);
-      const response = await fetch(subscription.endpoint, payload);
+      const response = await fetchWithTimeout(subscription.endpoint, payload);
       if (response.status === 404 || response.status === 410) {
         await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(row.endpoint).run();
         return "expired" as const;
@@ -1491,7 +1491,7 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length && LIVE_SPORTS.has(sport)) {
         try {
-          const response = await fetch("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
+          const response = await fetchWithTimeout("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
           if (response.ok) {
             const payload = await response.json() as { matches?: FeedMatch[] };
             matches = Array.isArray(payload.matches) ? payload.matches : [];
@@ -1706,7 +1706,7 @@ function filterAndDedupeSportsNews(articles: NewsArticle[], query: string): News
   }).slice(0, 24);
 }
 async function fetchNewsRss(url: string, provider: string): Promise<NewsArticle[]> {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     headers: { Accept: "application/rss+xml, application/xml, text/xml, application/atom+xml" },
     signal: AbortSignal.timeout(3500)
   });
@@ -1724,7 +1724,7 @@ async function fetchEspnNews(query: string): Promise<NewsArticle[]> {
         : ["soccer/eng.1", "soccer/uefa.champions", "basketball/nba"];
   for (const feedPath of feeds) {
     try {
-      const response = await fetch("https://site.api.espn.com/apis/site/v2/sports/" + feedPath + "/news", {
+      const response = await fetchWithTimeout("https://site.api.espn.com/apis/site/v2/sports/" + feedPath + "/news", {
         headers: { Accept: "application/json" }, signal: AbortSignal.timeout(3500)
       });
       if (!response.ok) continue;
@@ -1819,7 +1819,7 @@ async function syncNewsEvents(env: Env) {
   let pushedAlerts = 0;
   for (const item of queries) {
     try {
-      const feed = await fetch("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
+      const feed = await fetchWithTimeout("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
       if (!feed.ok) continue;
       const xml = await feed.text();
       const articles = parseNewsRss(xml).filter((article) =>

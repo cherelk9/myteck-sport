@@ -31,6 +31,12 @@ const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> =
   hockey: { sport: "hockey", league: "nhl" },
   motorsport: { sport: "racing", league: "f1" }
 };
+const API_SPORTS_GAMES: Record<string, string> = {
+  basketball: "https://v1.basketball.api-sports.io",
+  baseball: "https://v1.baseball.api-sports.io",
+  hockey: "https://v1.hockey.api-sports.io",
+  rugby: "https://v1.rugby.api-sports.io"
+};
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
 const M_SPORT_AI_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -1460,6 +1466,39 @@ async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOn
   }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
   await env.CACHE.put(cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 21600 }).catch(() => undefined);
   return matches;
+}
+async function fetchApiSportsGames(env: Env, sport: string, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
+  const baseUrl = API_SPORTS_GAMES[sport];
+  if (!env.API_SPORTS_KEY || !baseUrl) return [];
+  const dates = liveOnly ? [from] : Array.from({ length: Math.floor((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1 }, (_, index) => new Date(Date.parse(from + "T00:00:00Z") + index * 86400000).toISOString().slice(0, 10));
+  const daily = await Promise.all(dates.map(async (date) => {
+    const cacheKey = liveOnly ? "api-sports:" + sport + ":live:" + date : "api-sports:" + sport + ":date:" + date;
+    const cached = await env.CACHE.get(cacheKey);
+    if (cached) { try { return JSON.parse(cached) as FeedMatch[]; } catch { /* refresh invalid cache */ } }
+    const endpoint = new URL(baseUrl + "/games");
+    endpoint.searchParams.set("date", date);
+    endpoint.searchParams.set("timezone", "Africa/Douala");
+    const response = await fetch(endpoint.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY!, Accept: "application/json" } });
+    if (!response.ok) throw new Error("API-SPORTS " + sport + " HTTP " + response.status);
+    const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+    if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-SPORTS " + sport + " returned provider errors");
+    const rows = Array.isArray(payload.response) ? payload.response : [];
+    const matches = rows.map((item): FeedMatch => {
+      const game = item.game && typeof item.game === "object" ? item.game as Record<string, unknown> : item.fixture && typeof item.fixture === "object" ? item.fixture as Record<string, unknown> : item;
+      const teams = item.teams && typeof item.teams === "object" ? item.teams as Record<string, unknown> : {};
+      const home = teams.home && typeof teams.home === "object" ? teams.home as Record<string, unknown> : item.home_team && typeof item.home_team === "object" ? item.home_team as Record<string, unknown> : item.home && typeof item.home === "object" ? item.home as Record<string, unknown> : {};
+      const away = teams.away && typeof teams.away === "object" ? teams.away as Record<string, unknown> : item.away_team && typeof item.away_team === "object" ? item.away_team as Record<string, unknown> : item.away && typeof item.away === "object" ? item.away as Record<string, unknown> : {};
+      const league = item.league && typeof item.league === "object" ? item.league as Record<string, unknown> : {};
+      const scores = item.scores && typeof item.scores === "object" ? item.scores as Record<string, unknown> : item.score && typeof item.score === "object" ? item.score as Record<string, unknown> : {};
+      const homeScore = scores.home && typeof scores.home === "object" ? scores.home as Record<string, unknown> : {};
+      const awayScore = scores.away && typeof scores.away === "object" ? scores.away as Record<string, unknown> : {};
+      const status = game.status && typeof game.status === "object" ? game.status as Record<string, unknown> : {};
+      return { id: game.id ?? item.id, home_team: feedText(home.name ?? home.team_name, "Équipe à confirmer"), away_team: feedText(away.name ?? away.team_name, "Équipe à confirmer"), home_team_id: feedText(home.id, ""), away_team_id: feedText(away.id, ""), home_team_logo: feedText(home.logo ?? home.image, ""), away_team_logo: feedText(away.logo ?? away.image, ""), competition: feedText(league.name ?? league.title, sport), competition_id: feedText(league.id, ""), start_time: feedText(game.date ?? game.timestamp ?? item.date ?? item.event_date, ""), status: feedText(status.long ?? status.short ?? game.status ?? item.status, "scheduled"), home_score: homeScore.total ?? homeScore.points ?? homeScore.score ?? scores.home ?? item.home_score ?? null, away_score: awayScore.total ?? awayScore.points ?? awayScore.score ?? scores.away ?? item.away_score ?? null, provider: "API-SPORTS" };
+    }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
+    await env.CACHE.put(cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 86400 }).catch(() => undefined);
+    return matches;
+  }));
+  return daily.flat();
 }
 let schedulerBootstrapPromise: Promise<void> | null = null;
 async function ensureSportsScheduler(env: Env): Promise<void> {

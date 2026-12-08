@@ -15,7 +15,11 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  if(!elo&&(hf.length<3||af.length<3))return null;if(elo&&Math.min(hm,am)<3&&(hf.length<3||af.length<3))return null;
  const hs=strength(hf),as=strength(af),w=m.weather&&typeof m.weather==="object"?m.weather as Record<string,unknown>:{};
  const c:MatchContext={homeRecentForm:hf.length?hs:undefined,awayRecentForm:af.length?as:undefined,homeRestDays:num(m,"home_rest_days","homeRestDays"),awayRestDays:num(m,"away_rest_days","awayRestDays"),homeMatchesLast7Days:num(m,"home_matches_last_7_days","homeMatchesLast7Days"),awayMatchesLast7Days:num(m,"away_matches_last_7_days","awayMatchesLast7Days"),homeInjuryImpact:num(m,"home_injury_impact","homeInjuryImpact"),awayInjuryImpact:num(m,"away_injury_impact","awayInjuryImpact"),homeSuspensionImpact:num(m,"home_suspension_impact","homeSuspensionImpact"),awaySuspensionImpact:num(m,"away_suspension_impact","awaySuspensionImpact"),homeLineupStrength:num(m,"home_lineup_strength","homeLineupStrength"),awayLineupStrength:num(m,"away_lineup_strength","awayLineupStrength"),homeTravelKm:num(m,"home_travel_km","homeTravelKm"),awayTravelKm:num(m,"away_travel_km","awayTravelKm"),homeAltitudeAdaptation:num(m,"home_altitude_adaptation","homeAltitudeAdaptation"),awayAltitudeAdaptation:num(m,"away_altitude_adaptation","awayAltitudeAdaptation"),attendanceRatio:num(m,"attendance_ratio","attendanceRatio"),seasonProgress:num(m,"season_progress","seasonProgress"),weather:{precipitationMm:typeof w.precipitationMm==="number"?w.precipitationMm:undefined,windKph:typeof w.windKph==="number"?w.windKph:undefined,temperatureC:typeof w.temperatureC==="number"?w.temperatureC:undefined,humidityPct:typeof w.humidityPct==="number"?w.humidityPct:undefined}};
- const adj=contextualRatingAdjustment(c);
+ // In the form-only fallback, recent form is already encoded in the synthetic rating
+ // difference below. Exclude it from the contextual adjustment to avoid counting it twice.
+ const adj=elo
+  ? contextualRatingAdjustment(c)
+  : contextualRatingAdjustment({...c,homeRecentForm:undefined,awayRecentForm:undefined});
  const modelHomeRating=elo?hr!+adj:(hs-as)*250+adj,modelAwayRating=elo?ar!:0;
  const baseOutcomes=eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
  let calibratedOutcomes=baseOutcomes;

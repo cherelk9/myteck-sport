@@ -1955,8 +1955,12 @@ async function syncScheduledFixtures(env: Env) {
         next[id] = true;
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
-      await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
-        .bind(provider).run();
+      // A successful HTTP response with an empty calendar is not proof that
+      // the provider supplied usable data. Preserve the last real success timestamp.
+      if (events.length) {
+        await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
+          .bind(provider).run();
+      }
     } catch (error) {
       console.error("Scheduled fixture sync failed", sport, error);
       await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message")
@@ -2043,9 +2047,11 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
 
 const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 9000): Promise<Response> {
-  // AbortSignal.timeout remains active while the response body is consumed;
-  // clearing a setTimeout as soon as headers arrive would leave body reads unbounded.
-  return fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  // Keep the request bounded through body consumption, and preserve a caller's
+  // shorter abort deadline instead of silently overwriting it with the default.
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
+  return fetch(input, { ...init, signal });
 }
 
 async function fetchSportScoreHistory(env: Env, sport: string, from: string, to: string): Promise<FeedMatch[]> {

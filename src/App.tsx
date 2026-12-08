@@ -697,7 +697,24 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections") return;
-    if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); setPicksWatchlist([]); return; }
+    const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+    const restoreCachedPicks = (): string | null => {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (!raw) return null;
+        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
+        if (Array.isArray(cached.picks)) setPicks(cached.picks);
+        if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
+        return cached.savedAt ?? null;
+      } catch { return null; }
+    };
+    if (!online) {
+      const savedAt = restoreCachedPicks();
+      setPicksError(savedAt
+        ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."
+        : "Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil.");
+      return;
+    }
     let cancelled = false;
     setPicksLoading(true); setPicksError("");
     fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
@@ -706,8 +723,19 @@ export default function App() {
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         return payload;
       })
-      .then((payload) => { if (!cancelled) { setPicks(payload.picks ?? []); setPicksWatchlist(payload.watchlist ?? []); } })
-      .catch((error: unknown) => { if (!cancelled) { setPicks([]); setPicksWatchlist([]); setPicksError(error instanceof Error ? error.message : "Pronostics indisponibles."); } })
+      .then((payload) => {
+        if (cancelled) return;
+        const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
+        setPicks(next.picks); setPicksWatchlist(next.watchlist);
+        try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const savedAt = restoreCachedPicks();
+        setPicksError(savedAt
+          ? (error instanceof Error ? error.message : "Pronostics indisponibles.") + " Dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées."
+          : error instanceof Error ? error.message : "Pronostics indisponibles.");
+      })
       .finally(() => { if (!cancelled) setPicksLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);

@@ -1557,7 +1557,7 @@ export default function App() {
         <p className="data-note">Les classements nécessitent une connexion pour être actualisés. Leur disponibilité varie selon les compétitions.</p>
       </section>
       <section className="insight" id="m-sport" style={{ display: activePage === "home" ? undefined : "none" }}><div className="insight-icon">✳</div><div><div className="eyebrow">M SPORTS</div><h2>Découvrez M SPORT</h2><p>Analyses des rencontres, statistiques disponibles et explication des tendances. Les informations non vérifiées ne sont jamais présentées comme certaines.</p></div><span className="coming">ANALYSES SPORTIVES</span></section>
-      <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span><a href="https://sportscore.com/" target="_blank" rel="dofollow noopener noreferrer" aria-label="Données sportives fournies par SportScore">Données sportives ↗</a></footer>
+      <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span><a href="https://sportscore.com/" target="_blank" rel="dofollow noopener noreferrer" aria-label="Données sportives">Données sportives ↗</a></footer>
     </main>
   );
 }

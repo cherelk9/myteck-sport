@@ -25,15 +25,17 @@ Plateforme multisport indépendante : scores, calendriers, classements, statisti
 - M SPORT utilise Cloudflare Workers AI (GLM-4.7-Flash) pour produire une analyse en français à partir des seules informations de la rencontre.
 - Les données manquantes sont signalées ; l'assistant ne doit pas inventer de forme, statistiques ou probabilités et ne donne pas de conseils de pari.
 - Les probabilités Bet Better sont des estimations du modèle et ses fair odds sont des cotes théoriques, jamais des cotes de bookmakers. Aucune cote bookmaker n'est publiée par ce flux.
-- Le quota applicatif est techniquement limité à 5 analyses automatiques par jour pour l'ensemble de l'application. Les disciplines tournent quotidiennement afin de répartir l'accès à Workers AI gratuit.
+- Les analyses automatiques quotidiennes restent planifiées et séparées des conversations interactives. Les limites gratuites des fournisseurs externes restent indépendantes, non cumulables à l'infini et peuvent évoluer.
 - L'analyse IA nécessite une connexion et n'est pas présentée comme un pronostic garanti.
 
 ## Agenda multisport et API-SPORTS
-- L'agenda « À venir » utilise maintenant un seul endpoint agrégé sur sept jours, au lieu de 56 appels navigateur indépendants.
+- L'agenda « À venir » utilise maintenant un seul endpoint agrégé sur sept jours, au lieu de 56 appels navigateur indépendants. Les données sont normalisées côté serveur et conservent le fournisseur et l'identifiant d'origine pour les liens vers les détails.
 - API-SPORTS est prioritaire dès que le secret Cloudflare `API_SPORTS_KEY` est configuré : API-Football (football), API-Basketball, API-Baseball, API-Hockey et API-Rugby. Les calendriers, scores, statuts, compétitions, identifiants et logos sont normalisés côté serveur.
 - La clé API-SPORTS est personnelle et ne doit jamais être commise dans GitHub ni exposée au navigateur. Le plan gratuit officiel annonce 100 requêtes/jour par API et 10 requêtes/minute ; les calendriers multisports sont mis en cache 24 heures (football 6 heures) et les flux live 20 minutes pour rester sous les quotas.
 - Sans clé, les sources publiques ESPN (non officielles) et TheSportsDB restent des solutions de secours avec leur couverture limitée. L'interface ne fabrique aucun résultat.
 - Tennis, cricket et sports automobiles conservent ESPN/TheSportsDB en secours selon leur couverture. Les disciplines restantes nécessitent encore une source vérifiée ; elles ne sont jamais remplies par des scores inventés.
+- L'historique 90 jours interroge d'abord API-Football (football si la clé est présente), puis ESPN, puis l'archive D1 et enfin le repli TheSportsDB limité. Les périodes réellement couvertes sont toujours indiquées.
+- Les statistiques live football peuvent utiliser l'identifiant API-SPORTS du match pour récupérer le résumé, les événements et les statistiques de la rencontre. Les identifiants de fournisseurs ne sont pas interchangeables.
 
 ## Notifications push PWA
 - Les abonnements Web Push sont conservés dans Cloudflare D1 ; les clés VAPID sont des secrets Cloudflare Worker, jamais des variables publiques du dépôt.

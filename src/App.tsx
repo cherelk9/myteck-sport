@@ -346,6 +346,7 @@ export default function App() {
   const [picksSport, setPicksSport] = useState("football");
   const [picksLeague, setPicksLeague] = useState("epl");
   const [picks, setPicks] = useState<Array<{ game: string; gameTimeUtc: string | null; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; confidence: string; verdict: string; leanOnly: boolean }>>([]);
+  const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksError, setPicksError] = useState("");
   const [pickAiAnswers, setPickAiAnswers] = useState<Record<string,string>>({});
@@ -696,17 +697,17 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections") return;
-    if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); return; }
+    if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); setPicksWatchlist([]); return; }
     let cancelled = false;
     setPicksLoading(true); setPicksError("");
     fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
       .then(async (response) => {
-        const payload = await response.json() as { picks?: typeof picks; error?: string };
+        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         return payload;
       })
-      .then((payload) => { if (!cancelled) setPicks(payload.picks ?? []); })
-      .catch((error: unknown) => { if (!cancelled) { setPicks([]); setPicksError(error instanceof Error ? error.message : "Pronostics indisponibles."); } })
+      .then((payload) => { if (!cancelled) { setPicks(payload.picks ?? []); setPicksWatchlist(payload.watchlist ?? []); } })
+      .catch((error: unknown) => { if (!cancelled) { setPicks([]); setPicksWatchlist([]); setPicksError(error instanceof Error ? error.message : "Pronostics indisponibles."); } })
       .finally(() => { if (!cancelled) setPicksLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);
@@ -1192,7 +1193,8 @@ export default function App() {
         <div className="intelligence-legend"><span><i className="signal-dot high"/> ≥ 80 % · Élevée</span><span><i className="signal-dot favorable"/> 56–79 % · Favorable</span><span><i className="signal-dot uncertain"/> 45–55 % · Incertaine</span><span><i className="signal-dot low"/> &lt; 45 % · Faible</span></div>
         <div className="intelligence-summary"><b>Radar des opportunités</b><span>{picks.filter(p=>probabilityBand(p.modelProbabilityPct)==="high").length} estimation(s) élevées · {picks.length} sélection(s) disponibles</span></div>
         {picksLoading&&<div className="empty-state">Récupération des sélections…</div>}{picksError&&<div className="empty-state">{picksError}</div>}
-        {!picksLoading&&!picksError&&!picks.length&&<div className="empty-state">Aucune sélection vérifiée n'est disponible pour cette discipline. Les événements et les cotes ne seront pas inventés.</div>}
+        {!picksLoading&&!picksError&&!picks.length&&<div className="empty-state">Aucune prédiction chiffrée n'est encore suffisamment documentée. Les rencontres connues restent visibles dans la liste de suivi ci-dessous.</div>}
+        {!picks.length && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Rencontres suivies par M SPORT</h3><p>Le moteur connaît ces rencontres, mais attend davantage de résultats historiques vérifiés avant de calculer des probabilités.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
         <div className="intelligence-picks">{picks.map((pick,index)=>{const band=probabilityBand(pick.modelProbabilityPct);return <article className="intelligence-pick" key={pick.game+"-"+pick.market+"-"+index}><div className="intelligence-pick-top"><span>{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire non communiqué"}</span><span className={"signal-pill "+band}><i className={"signal-dot "+band}/>{probabilityLabel(pick.modelProbabilityPct)}</span></div><h3>{pick.game}</h3><div className="intelligence-market"><span>{pick.market}</span><b>{pick.selection}</b></div><div className="intelligence-values"><div><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité publiée</small></div><div><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable IA</small></div><div><b>{pick.confidence||"—"}</b><small>Confiance source</small></div></div><p>{pick.verdict}</p><small className="intelligence-source">Source : flux de pronostics gratuit · Cote bookmaker réelle non fournie.</small></article>})}</div>
         <p className="data-note">Les cotes équitables sont des estimations théoriques, pas des prix de bookmakers. Le flux gratuit actuel ne fournit pas de cotes bookmaker authentifiées ; elles ne sont donc pas simulées.</p>
       </section>}
@@ -1265,12 +1267,13 @@ export default function App() {
         <div className="picks-controls">
           <label>Sport<select value={picksSport} onChange={(event) => { const sport = event.target.value; setPicksSport(sport); setPicksLeague(sport === "football" ? "epl" : sport === "basketball" ? "nba" : sport === "baseball" ? "mlb" : sport === "hockey" ? "nhl" : sport === "american-football" ? "nfl" : sport === "australian-football" ? "afl" : sport === "rugby" ? "nrl" : sport === "combat" ? "ufc" : sport); }}>{[["football","Football"],["basketball","Basketball"],["baseball","Baseball"],["hockey","Hockey"],["cricket","Cricket"],["tennis","Tennis"],["american-football","Football américain"],["australian-football","Football australien"],["rugby","Rugby à XIII"],["combat","MMA / UFC"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           <label>Compétition<select value={picksLeague} onChange={(event) => setPicksLeague(event.target.value)}>{(picksSport === "football" ? [["epl","Premier League"],["championship","Championship"],["laliga","La Liga"],["seriea","Serie A"],["bundesliga","Bundesliga"],["ligue1","Ligue 1"],["mls","MLS"],["brasileirao","Brasileirão"],["worldcup","Coupe du monde"],["aleague","A-League"]] : picksSport === "basketball" ? [["nba","NBA"],["wnba","WNBA"],["ncaab","NCAA Basketball"]] : picksSport === "baseball" ? [["mlb","MLB"]] : picksSport === "hockey" ? [["nhl","NHL"]] : picksSport === "cricket" ? [["cricket","Cricket · ligues couvertes"]] : picksSport === "tennis" ? [["tennis","WTA"]] : picksSport === "american-football" ? [["nfl","NFL"],["ncaaf","NCAA Football"]] : picksSport === "australian-football" ? [["afl","AFL"]] : picksSport === "rugby" ? [["nrl","NRL"]] : [["ufc","UFC"]]).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <button onClick={() => { setPicksError(""); setPicks([]); setPicksLoading(true); fetch("/api/picks?sport="+picksSport+"&league="+picksLeague,{cache:"no-store"}).then(async r=>{const p=await r.json() as {picks?:typeof picks;error?:string};if(!r.ok)throw new Error(p.error||"Indisponible");setPicks(p.picks??[]);}).catch(e=>setPicksError(e instanceof Error?e.message:"Flux indisponible")).finally(()=>setPicksLoading(false)); }} disabled={!online || picksLoading}>↻ Actualiser</button>
+          <button onClick={() => { setPicksError(""); setPicks([]); setPicksLoading(true); fetch("/api/picks?sport="+picksSport+"&league="+picksLeague,{cache:"no-store"}).then(async r=>{const p=await r.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;error?:string};if(!r.ok)throw new Error(p.error||"Indisponible");setPicks(p.picks??[]);setPicksWatchlist(p.watchlist??[]);}).catch(e=>setPicksError(e instanceof Error?e.message:"Flux indisponible")).finally(()=>setPicksLoading(false)); }} disabled={!online || picksLoading}>↻ Actualiser</button>
         </div>
         <div className="picks-key"><span><i className="high"/>Confiance élevée</span><span><i className="lean"/>Tendance</span><span><i className="low"/>Faible confiance</span></div>
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}
         {picksError && <div className="empty-state">{picksError}</div>}
-        {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucun pronostic gratuit publié pour cette compétition à cet instant. Le flux se renouvelle plusieurs fois par jour ; aucun événement ni cote n'est inventé.</div>}
+        {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucun pronostic chiffré suffisamment fiable pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
+        {!picks.length && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Rencontres suivies par M SPORT</h3><p>Le calendrier a bien fourni des rencontres, mais l'historique des équipes est encore trop limité pour publier une probabilité responsable.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
         <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
           <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>

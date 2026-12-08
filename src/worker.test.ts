@@ -122,3 +122,45 @@ describe("cross-provider team identity matching", () => {
     expect(teamIdentity("Barcelona SC")).not.toBe(teamIdentity("FC Barcelona"));
   });
 });
+
+
+import { probabilityBand, normalizeOdds, blendProbabilities, brierScore, independentCombinationProbability, isLiveMatch, isFinishedMatch, sortSportEvents } from "./mSportsIntelligence";
+describe("M Sports Intelligence probability and live-event safeguards", () => {
+  it("uses transparent probability bands", () => {
+    expect(probabilityBand(80)).toBe("high");
+    expect(probabilityBand(56)).toBe("favorable");
+    expect(probabilityBand(45)).toBe("uncertain");
+    expect(probabilityBand(44.9)).toBe("low");
+    expect(probabilityBand(null)).toBe("unknown");
+  });
+  it("removes bookmaker overround from complete decimal odds", () => {
+    const values = normalizeOdds([2, 3, 4]);
+    expect(values).not.toBeNull();
+    expect(values?.reduce((a,b)=>a+b,0)).toBeCloseTo(1);
+    expect(normalizeOdds([1, 2])).toBeNull();
+  });
+  it("blends model and normalized market probabilities", () => {
+    const result = blendProbabilities([0.6,0.4],[0.5,0.5],0.5);
+    expect(result?.[0]).toBeCloseTo(0.55);
+    expect(result?.[1]).toBeCloseTo(0.45);
+  });
+  it("scores probability forecasts and rejects invalid actual outcomes", () => {
+    expect(brierScore([0.8,0.2],0)).toBeCloseTo(0.04);
+    expect(brierScore([0.8,0.2],3)).toBeNull();
+  });
+  it("excludes finished matches from the live view", () => {
+    expect(isLiveMatch({status:"1H"})).toBe(true);
+    expect(isFinishedMatch({status:"FT"})).toBe(true);
+    expect(isLiveMatch({status:"FT"})).toBe(false);
+    expect(isLiveMatch({status:"Scheduled"})).toBe(false);
+    expect(isLiveMatch({status:{short:"2H",long:"Second Half"}})).toBe(true);
+  });
+  it("sorts upcoming and live events in their intended order", () => {
+    const rows=[{start_time:"2026-12-10T10:00:00Z"},{start_time:"2026-12-09T10:00:00Z"}];
+    expect(sortSportEvents(rows)[0].start_time).toContain("2026-12-09");
+    expect(sortSportEvents(rows,true)[0].start_time).toContain("2026-12-10");
+  });
+  it("combines event probabilities only under the independence assumption", () => {
+    expect(independentCombinationProbability([50,50])).toBe(25);
+  });
+});

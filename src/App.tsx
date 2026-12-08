@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
+import { isFinishedMatch, isLiveMatch, sortSportEvents, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
 type Sport = "Tous" | string;
@@ -252,7 +253,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string;source:string}>>([]);
@@ -279,6 +280,7 @@ export default function App() {
   const [aiCenterSport, setAiCenterSport] = useState("all");
   const [aiCenterStats, setAiCenterStats] = useState<{total:number;upcoming:number;bySport:Array<{sport:string;total:number;upcoming:number}>;note:string}|null>(null);
   const [aiCenterPicks, setAiCenterPicks] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string}>>([]);
+  const [aiCenterHistory, setAiCenterHistory] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string|null;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string;resultStatus:string;predictionResult:string|null;actualOutcome:string|null;actualHomeScore:number|null;actualAwayScore:number|null}>>([]);
   const [aiCenterError, setAiCenterError] = useState("");
   const [aiCenterLoading, setAiCenterLoading] = useState(false);
   const [pushState, setPushState] = useState("Activer");
@@ -498,13 +500,13 @@ export default function App() {
   }, [activePage, historySport, online]);
 
   useEffect(() => {
-    if (activePage !== "ai-center") return;
+    if (activePage !== "ai-center" && activePage !== "bilan") return;
     let cancelled = false;
     setAiCenterLoading(true); setAiCenterError("");
-    const view = aiCenterTab === "picks" ? "picks" : "stats";
+    const view = activePage === "bilan" ? "history" : aiCenterTab === "picks" ? "picks" : "stats";
     fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"})
-      .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:typeof aiCenterStats extends infer T ? T extends {bySport:infer A} ? A : never : never;predictions?:typeof aiCenterPicks;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données IA indisponibles."); return payload; })
-      .then(payload => { if (cancelled) return; if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:(payload.bySport ?? []) as Array<{sport:string;total:number;upcoming:number}>,note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
+      .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données IA indisponibles."); return payload; })
+      .then(payload => { if (cancelled) return; if (view === "history") setAiCenterHistory(payload.history ?? []); else if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
       .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données IA indisponibles."); })
       .finally(() => { if (!cancelled) setAiCenterLoading(false); });
     return () => { cancelled = true; };
@@ -674,7 +676,7 @@ export default function App() {
   }, [authEmail, authStatus]);
 
   useEffect(() => {
-    if (activePage !== "picks") return;
+    if (activePage !== "picks" && activePage !== "selections") return;
     if (!online) { setPicksError("Les pronostics nécessitent une connexion. Aucun flux hors ligne n'est présenté comme actualisé."); setPicks([]); return; }
     let cancelled = false;
     setPicksLoading(true); setPicksError("");
@@ -839,7 +841,7 @@ export default function App() {
       match, key: key + "-" + index, sportLabel, savedAt: saved.savedAt,
       provider: saved.payload.provider ?? "Source sportive"
     }));
-  }), [items, active, activePage, selectedCatalogSport]);
+  }).sort((a,b)=>Date.parse(String(a.match.start_time ?? a.match.date ?? a.match.dateEvent ?? ""))-Date.parse(String(b.match.start_time ?? b.match.date ?? b.match.dateEvent ?? ""))), [items, active, activePage, selectedCatalogSport]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -855,16 +857,15 @@ export default function App() {
   const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
     const teams = matchTeams(match);
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
-    const status = matchStatus(match).toLocaleLowerCase();
-    const isLive = /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/.test(status);
+    const isLive = isLiveMatch(match) && !isFinishedMatch(match);
     const competition = text(match.competition ?? match.league ?? match.strLeague, sportLabel).toLocaleLowerCase();
     const gender = text(match.gender ?? match.sex ?? match.category_gender, "").toLocaleLowerCase();
     const age = text(match.age_group ?? match.ageCategory ?? match.category_age, "").toLocaleLowerCase();
     const genderMatch = sportGender === "Tous" || !gender || gender.includes(sportGender.toLocaleLowerCase());
     const ageMatch = sportAge === "Tous" || !age || age.includes(sportAge.toLocaleLowerCase());
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
-    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || isLive) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
-  }), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
+  }).sort((a,b)=>liveOnly ? sortSportEvents([a.match,b.match],true)[0]===a.match ? -1 : 1 : 0), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
   const submitPrivateSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1113,6 +1114,9 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
+        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Sélections IA</b><small>Marchés sportifs classés par probabilité</small></div></button>
+        <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Bilan IA</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
+        <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Laboratoire IA</b><small>Modèles, calibration et qualité des données</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M SPORT IA</b><small>Rapports quotidiens et assistant IA</small></div></button>
         <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
         <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("ai-center"); setAiCenterTab("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Statistiques et pronostics de l’IA</b><small>Historique des analyses et matchs à venir</small></div></button>
@@ -1161,6 +1165,29 @@ export default function App() {
       {activePage === "catalog" && <section className="catalog-page section">
         <div className="catalog-hero"><div className="eyebrow">UN SEUL ESPACE · 20 DISCIPLINES</div><h1>Choisis ton <span>sport.</span></h1><p>Explore les disciplines, retrouve les compétitions disponibles et ouvre un espace dédié à chaque sport. Les badges indiquent le niveau réel de connexion des données.</p></div>
         {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map(group=><section className="catalog-group" key={group}><div className="catalog-group-head"><h2>{group}</h2><span>{SPORT_CATALOG.filter(s=>s.group===group).length} discipline(s)</span></div><div className="catalog-grid">{SPORT_CATALOG.filter(s=>s.group===group).map(s=><button className="catalog-sport" key={s.slug} onClick={()=>{setSelectedCatalogSport(s.slug);setActive(s.slug in sportKeys?s.name as Sport:"Tous");setActivePage("sport");setSportGender("Tous");setSportAge("Tous");setSportCompetition("Toutes");}}><span className="catalog-sport-icon">{s.icon}</span><span className="catalog-sport-copy"><b>{s.name}</b><small>{s.description}</small></span><span className={s.supported?"catalog-state ready":"catalog-state"}>{s.supported?"DONNÉES CONNECTÉES":"À CONNECTER"}</span><span className="catalog-arrow">↗</span></button>)}</div></section>)}
+      </section>}
+      {activePage === "selections" && <section className="daily-analysis-page section intelligence-page">
+        <div className="daily-analysis-hero"><div className="eyebrow">M SPORTS INTELLIGENCE · RADAR DES MARCHÉS</div><h1>Sélections <span>IA</span></h1><p>Choisis une discipline pour consulter les marchés sportifs disponibles et leur probabilité estimée.</p></div>
+        <div className="daily-analysis-sports picks-sport-chips">{SPORT_CATALOG.map(sport=><button key={sport.slug} className={picksSport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(sport.slug);setPicksLeague(sport.slug==="football"?"epl":sport.slug==="basketball"?"nba":sport.slug==="baseball"?"mlb":sport.slug==="hockey"?"nhl":sport.slug);}}><i>{sport.icon}</i>{sport.name}</button>)}</div>
+        <div className="intelligence-legend"><span><i className="signal-dot high"/> ≥ 80 % · Élevée</span><span><i className="signal-dot favorable"/> 56–79 % · Favorable</span><span><i className="signal-dot uncertain"/> 45–55 % · Incertaine</span><span><i className="signal-dot low"/> &lt; 45 % · Faible</span></div>
+        <div className="intelligence-summary"><b>Radar des opportunités</b><span>{picks.filter(p=>probabilityBand(p.modelProbabilityPct)==="high").length} estimation(s) élevées · {picks.length} sélection(s) disponibles</span></div>
+        {picksLoading&&<div className="empty-state">Récupération des sélections…</div>}{picksError&&<div className="empty-state">{picksError}</div>}
+        {!picksLoading&&!picksError&&!picks.length&&<div className="empty-state">Aucune sélection vérifiée n'est disponible pour cette discipline. Les événements et les cotes ne seront pas inventés.</div>}
+        <div className="intelligence-picks">{picks.map((pick,index)=>{const band=probabilityBand(pick.modelProbabilityPct);return <article className="intelligence-pick" key={pick.game+"-"+pick.market+"-"+index}><div className="intelligence-pick-top"><span>{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire non communiqué"}</span><span className={"signal-pill "+band}><i className={"signal-dot "+band}/>{probabilityLabel(pick.modelProbabilityPct)}</span></div><h3>{pick.game}</h3><div className="intelligence-market"><span>{pick.market}</span><b>{pick.selection}</b></div><div className="intelligence-values"><div><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité publiée</small></div><div><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable IA</small></div><div><b>{pick.confidence||"—"}</b><small>Confiance source</small></div></div><p>{pick.verdict}</p><small className="intelligence-source">Source : flux de pronostics gratuit · Cote bookmaker réelle non fournie.</small></article>})}</div>
+        <p className="data-note">Les cotes équitables sont des estimations théoriques, pas des prix de bookmakers. Le flux gratuit actuel ne fournit pas de cotes bookmaker authentifiées ; elles ne sont donc pas simulées.</p>
+      </section>}
+      {activePage === "bilan" && <section className="daily-analysis-page section intelligence-page">
+        <div className="daily-analysis-hero"><div className="eyebrow">M SPORTS INTELLIGENCE · AUDIT DES PRÉDICTIONS</div><h1>Bilan <span>IA</span></h1><p>Historique des prédictions enregistrées. Une réussite ne sera comptée qu'après rapprochement avec un résultat officiel.</p></div>
+        <div className="daily-analysis-sports"><button className={aiCenterSport==="all"?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport("all")}>Tous les sports</button>{SPORT_CATALOG.map(s=><button key={s.slug} className={aiCenterSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport(s.slug)}><i>{s.icon}</i>{s.name}</button>)}</div>
+        {aiCenterLoading&&<div className="empty-state">Chargement de l'historique…</div>}{aiCenterError&&<div className="empty-state">{aiCenterError}</div>}
+        {!aiCenterLoading&&!aiCenterError&&<><div className="intelligence-metrics"><article><small>Prédictions archivées</small><b>{aiCenterHistory.length}</b></article><article><small>Résultats vérifiés</small><b>{aiCenterHistory.filter(p=>p.predictionResult==="won"||p.predictionResult==="lost").length}</b></article><article><small>À évaluer</small><b>{aiCenterHistory.filter(p=>p.resultStatus!=="settled").length}</b></article><article><small>Taux de réussite</small><b>{aiCenterHistory.some(p=>p.predictionResult==="won"||p.predictionResult==="lost")?Math.round(aiCenterHistory.filter(p=>p.predictionResult==="won").length/Math.max(1,aiCenterHistory.filter(p=>p.predictionResult==="won"||p.predictionResult==="lost").length)*100)+" %":"En attente"}</b></article></div><div className="intelligence-picks">{aiCenterHistory.map(pick=><article className="intelligence-pick" key={pick.id}><div className="intelligence-pick-top"><span>{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR"):"Date non communiquée"}</span><span className={"signal-pill "+(pick.predictionResult==="won"?"high":pick.predictionResult==="lost"?"low":"unknown")}>{pick.predictionResult==="won"?"Réussi":pick.predictionResult==="lost"?"Échoué":pick.resultStatus==="settled"?"Score connu · marché non évalué":"En attente du résultat"}</span></div><h3>{pick.game}</h3><div className="intelligence-market"><span>{pick.league} · {pick.market}</span><b>{pick.selection}</b></div><div className="intelligence-values"><div><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité annoncée</small></div><div><b>{pick.actualOutcome==="home"?"Domicile":pick.actualOutcome==="draw"?"Match nul":pick.actualOutcome==="away"?"Extérieur":pick.actualOutcome||"—"}</b><small>Résultat réel</small></div><div><b>{pick.actualHomeScore===null||pick.actualAwayScore===null?"—":pick.actualHomeScore+" – "+pick.actualAwayScore}</b><small>Score final</small></div></div><small className="intelligence-source">{pick.provider} · {pick.predictionResult==="won"?"Prédiction réussie · résultat vérifié":pick.predictionResult==="lost"?"Prédiction échouée · résultat vérifié":pick.resultStatus==="settled"?"Score final vérifié · marché non comparable":"Pas de rapprochement fiable à ce jour."}</small></article>)}</div>{!aiCenterHistory.length&&<div className="empty-state">Aucune prédiction archivée pour cette sélection.</div>}</>}
+        <p className="data-note">Le système ne transforme pas une prédiction non évaluée en réussite ou en échec. Les données manquantes restent explicitement en attente.</p>
+      </section>}
+      {activePage === "laboratory" && <section className="daily-analysis-page section intelligence-page">
+        <div className="daily-analysis-hero"><div className="eyebrow">M SPORTS INTELLIGENCE · OBSERVABILITÉ</div><h1>Laboratoire <span>IA</span></h1><p>Suivi transparent des composants statistiques et des futures étapes d'apprentissage.</p></div>
+        <div className="intelligence-metrics"><article><small>Version du moteur</small><b>M Sports Core v1</b></article><article><small>Calculs</small><b>Déterministes & légers</b></article><article><small>Entraînement automatique</small><b>Non activé</b></article><article><small>Modèle neuronal</small><b>À valider</b></article></div>
+        <div className="intelligence-picks"><article className="intelligence-pick"><h3>Normalisation des cotes</h3><p>Retire la marge implicite lorsque toutes les cotes d'un même marché sont disponibles.</p></article><article className="intelligence-pick"><h3>Calibration et score de Brier</h3><p>Mesure la qualité des probabilités à partir de prédictions et de résultats vérifiés.</p></article><article className="intelligence-pick"><h3>Apprentissage contrôlé</h3><p>Le réentraînement et le choix d'un modèle champion doivent reposer sur un historique suffisant, des tests chronologiques et un retour arrière.</p></article><article className="intelligence-pick"><h3>Simulateur</h3><p>Les probabilités combinées supposent l'indépendance des événements ; les corrélations doivent être prises en compte avant toute interprétation.</p></article></div>
+        <p className="data-note">Le moteur statistique léger est en cours de fondation. Aucun entraînement sur des millions de données n'est prétendu à ce stade : il faudra d'abord constituer et évaluer un jeu de données fiable.</p>
       </section>}
       {activePage === "ai-center" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">TABLEAU DE BORD · INTELLIGENCE SPORTIVE</div><h1>Statistiques et pronostics <span>de l’IA</span></h1><p>Retrouve les pronostics archivés et les rencontres futures, classés par discipline.</p></div>

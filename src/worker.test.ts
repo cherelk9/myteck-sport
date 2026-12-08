@@ -192,12 +192,12 @@ describe("M Sports Intelligence probability and live-event safeguards", () => {
 import { trainEloModel, type LearningFixture, eloOutcomeProbabilities } from "./mSportsLearning";
 
 describe("M Sports lightweight chronological Elo learning", () => {
-  it("uses one shared probability formula and allows balanced football draws to be the favorite", () => {
+  it("uses one shared probability formula and retains a calibrated draw probability", () => {
     const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
     expect(probabilities).toHaveLength(3);
     expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+    expect(probabilities[1]).toBeGreaterThan(0.2);
+    expect(probabilities[1]).toBeLessThan(0.35);
     expect(eloOutcomeProbabilities(1500, 1500, "rugby")).toHaveLength(3);
   });
 

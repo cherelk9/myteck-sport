@@ -222,3 +222,45 @@ describe("OpenFootball public historical dataset ingestion", () => {
     expect(parseOpenFootballSeason("2025-26", "en.1", { matches: "invalid" })).toEqual([]);
   });
 });
+
+import { contextualRatingAdjustment, seasonProgress, weatherDrawAdjustment } from "./mSportsContext";
+
+describe("M Sports contextual learning factors", () => {
+  it("does not invent contextual advantages when source data is missing", () => {
+    expect(contextualRatingAdjustment({})).toBe(0);
+    expect(weatherDrawAdjustment()).toBe(0);
+  });
+
+  it("uses recent form, recovery, congestion and season phase when available", () => {
+    const advantage = contextualRatingAdjustment({
+      homeRecentForm: 0.9, awayRecentForm: 0.3,
+      homeRestDays: 6, awayRestDays: 2,
+      homeMatchesLast7Days: 1, awayMatchesLast7Days: 3,
+      seasonProgress: 0.8
+    });
+    expect(advantage).toBeGreaterThan(80);
+    expect(advantage).toBeLessThanOrEqual(180);
+  });
+
+  it("uses verified player availability and venue context only when supplied", () => {
+    const advantage = contextualRatingAdjustment({
+      homeInjuryImpact: 0.1, awayInjuryImpact: 0.8,
+      homeSuspensionImpact: 0, awaySuspensionImpact: 0.5,
+      homeLineupStrength: 0.9, awayLineupStrength: 0.5,
+      homeTravelKm: 20, awayTravelKm: 900,
+      homeAltitudeAdaptation: 0.8, awayAltitudeAdaptation: 0.2,
+      attendanceRatio: 0.9
+    });
+    expect(advantage).toBeGreaterThan(50);
+  });
+
+  it("treats severe rain and wind as a small uncertainty modifier", () => {
+    expect(weatherDrawAdjustment({ precipitationMm: 15, windKph: 55 })).toBeGreaterThan(0.04);
+    expect(weatherDrawAdjustment({ precipitationMm: 0, windKph: 5 })).toBe(0);
+  });
+
+  it("calculates season phase without requiring standings or inventing motivation", () => {
+    expect(seasonProgress("2026-08-01T15:00:00Z", "football")).toBe(0);
+    expect(seasonProgress("invalid", "football")).toBeNull();
+  });
+});

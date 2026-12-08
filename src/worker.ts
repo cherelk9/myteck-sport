@@ -325,6 +325,30 @@ export default {
         const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
         const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
         if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
+        const localSport = SPORTS[sport] ? sport : "football";
+        const localRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
+        const questionKey = teamIdentity(question);
+        const namedTeams = (localRows.results ?? []).map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
+          .filter(row => row.key.length >= 4 && row.position >= 0).sort((a,b)=>a.position-b.position);
+        const localIntent = /\b(top|meilleur|meilleure|fort|forte|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|analyse|comparer|comparaison|contre|vs|match)\b/i.test(question);
+        if (localIntent && (namedTeams.length > 0 || /top|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision/i.test(question))) {
+          let answer = "";
+          if (namedTeams.length >= 2 && /pronostic|analyse|comparer|comparaison|contre|vs|match/i.test(question)) {
+            const home = namedTeams[0], away = namedTeams[1];
+            const prediction = buildPrediction({status:"Scheduled",home_team:home.team_name,away_team:away.team_name,home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches},localSport);
+            answer = prediction
+              ? "**M Sports local Elo · " + localSport + "**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
+              : "J'ai retrouvé les deux équipes dans le modèle, mais leur historique est encore trop limité pour publier des probabilités responsables.";
+          } else if (namedTeams.length) {
+            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par notre modèle M Sports à partir des résultats terminés enregistrés.";
+          } else {
+            const top = (localRows.results ?? []).slice(0,10);
+            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('model_version','sample_count','accuracy_pct','brier_score','trained_at')").all<{state_key:string;state_value:string}>();
+            const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
+            answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+          }
+          return Response.json({answer,model:"M Sports local",source:"native-model",externalAIUsed:false},{headers:JSON_HEADERS});
+        }
         if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "Aucun fournisseur IA n'est configuré." }, { status: 503, headers: JSON_HEADERS });
         const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
           role: message.role === "assistant" ? "assistant" : "user",
@@ -1577,27 +1601,30 @@ async function generateDailyAnalyses(env: Env) {
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
         continue;
       }
-      await env.DB.prepare("INSERT OR IGNORE INTO ai_daily_auto_usage (usage_day, sport, request_count) VALUES (?, ?, 1)").bind(analysisDate, sport).run();
-      const inputMatches = upcoming.map((match) => ({
-        competition: feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée"),
-        home: feedTeams(match).home,
-        away: feedTeams(match).away,
-        start: feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué"),
-        homeRecentForm: feedText(match.home_form ?? match.homeForm ?? match.form_home ?? match.home_last_5, "Non fournie"),
-        awayRecentForm: feedText(match.away_form ?? match.awayForm ?? match.form_away ?? match.away_last_5, "Non fournie")
-      }));
-      const messages = [
-        { role: "system", content: "Tu es M SPORT, analyste sportif. Analyse uniquement les rencontres futures et les données exactes fournies. Pour chaque match, présente les faits disponibles, la forme récente si elle existe, un scénario ou pronostic prudent seulement si les données suffisent, et le niveau de confiance. N'invente jamais blessures, compositions, résultats, statistiques, probabilités ou confrontations. Si les formes sont absentes, indique clairement qu'aucun pronostic chiffré fiable n'est possible. Aucun conseil de pari. Réponds en français, avec des sections lisibles." },
-        { role: "user", content: "Analyse quotidienne du sport " + sport + " pour le " + analysisDate + ". Voici les rencontres et seules données connues : " + JSON.stringify(inputMatches) }
-      ];
-      const { answer: analysis, model } = await runMSportAI(env, messages, 280, 0.15);
+      const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+      const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      const reports = upcoming.map(match => {
+        const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
+        const prediction = buildPrediction({
+          ...match, sport, home_team: teams.home, away_team: teams.away,
+          home_elo_rating: home?.rating, away_elo_rating: away?.rating,
+          home_elo_matches: home?.matches, away_elo_matches: away?.matches
+        }, sport);
+        const competition = feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée");
+        const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
+        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nHistorique Elo insuffisant pour produire une probabilité fiable. M Sports conserve la rencontre en observation.";
+        return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports Elo : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
+      });
+      const analysis = "# Rapport M Sports · " + sport.toUpperCase() + "\nDate : " + analysisDate + "\n\n" + reports.join("\n\n") + "\n\nCes estimations proviennent du modèle interne entraîné sur les résultats historiques disponibles. Elles sont expérimentales, non garanties et ne constituent pas un conseil de pari.";
+      const model = "M Sports local Elo";
+
       if (!analysis.trim()) {
         await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.").run();
         continue;
       }
       await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
-        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + Workers AI (" + model + ")", upcoming.length, analysis).run();
+        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + " + model, upcoming.length, analysis).run();
       await storeSportNotification(
         env, sport, "analysis:" + analysisDate + ":" + sport, "analysis",
         "Nouvelle analyse M SPORT",

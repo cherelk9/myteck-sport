@@ -61,7 +61,7 @@ async function runOpenAICompatibleAI(provider: "Groq" | "OpenRouter", key: strin
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json",
       ...(provider === "OpenRouter" ? { "HTTP-Referer": "https://myteck-sport.cherel-ongouda.workers.dev", "X-Title": "MYTECK SPORT" } : {}) },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: false })
-  });
+  }, 20000);
   if (!response.ok) throw new Error(provider + " HTTP " + response.status + " retry-after=" + (response.headers.get("retry-after") || ""));
   const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
   const answer = payload.choices?.[0]?.message?.content?.trim();
@@ -76,7 +76,7 @@ async function runGeminiAI(key: string, messages: AIMessage[], maxTokens: number
   const response = await fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: maxTokens, temperature } })
-  });
+  }, 20000);
   if (!response.ok) throw new Error("Gemini HTTP " + response.status + " retry-after=" + (response.headers.get("retry-after") || ""));
   const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const answer = payload.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
@@ -2028,10 +2028,9 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
 
 const SPORT_SCORE_HISTORY = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 9000): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort("upstream timeout"), timeoutMs);
-  try { return await fetch(input, { ...init, signal: controller.signal }); }
-  finally { clearTimeout(timer); }
+  // AbortSignal.timeout remains active while the response body is consumed;
+  // clearing a setTimeout as soon as headers arrive would leave body reads unbounded.
+  return fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function fetchSportScoreHistory(env: Env, sport: string, from: string, to: string): Promise<FeedMatch[]> {

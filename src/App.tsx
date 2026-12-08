@@ -119,9 +119,9 @@ function matchTime(match: Match) {
 }
 function upcomingKickoff(match: Match): string {
   const raw = text(match.start_time ?? match.strTimestamp ?? match.date_utc ?? match.date ?? match.dateEvent, "");
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(raw)) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     const time = text(match.strTime ?? match.time, "");
-    if (/^\\d{2}:\\d{2}/.test(time)) return raw + "T" + time.slice(0, 8);
+    if (/^\d{2}:\d{2}/.test(time)) return raw + "T" + time.slice(0, 8);
   }
   return raw;
 }
@@ -130,7 +130,7 @@ function isUpcomingFixture(match: Match, now = Date.now()): boolean {
   if (!kickoff) return false;
   const status = text(match.status ?? match.state ?? match.strStatus ?? match.status_short, "").toLowerCase();
   if (/finished|ended|final|postponed|cancelled|canceled|terminé|annulé|abandoned/i.test(status)) return false;
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(kickoff)) return kickoff >= dateKey(0);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(kickoff)) return kickoff >= dateKey(0);
   const timestamp = Date.parse(kickoff);
   return Number.isFinite(timestamp) && timestamp >= now;
 }

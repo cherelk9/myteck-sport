@@ -1018,6 +1018,17 @@ export default {
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       try {
+        const loadTrainingCoverage = async () => {
+          const cacheKey = "m-sports:data-coverage:v2";
+          const cached = await env.CACHE.get(cacheKey);
+          if (cached) {
+            try { return JSON.parse(cached) as Array<Record<string, unknown>>; } catch { /* refresh malformed cache */ }
+          }
+          const result = await env.DB.prepare("WITH history AS (SELECT sport, home_team, away_team, starts_at FROM m_sports_training_fixtures UNION ALL SELECT f.sport_id AS sport, h.name AS home_team, a.name AS away_team, f.starts_at FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND date(f.starts_at) >= date('now','-3 years')), counts AS (SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || date(starts_at)) AS sampleCount, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM history GROUP BY sport), team_rows AS (SELECT sport, lower(home_team) AS team FROM history UNION SELECT sport, lower(away_team) AS team FROM history), team_counts AS (SELECT sport, COUNT(*) AS teams FROM team_rows GROUP BY sport) SELECT counts.sport, counts.sampleCount, COALESCE(team_counts.teams, 0) AS teams, counts.firstMatchAt, counts.lastMatchAt FROM counts LEFT JOIN team_counts ON team_counts.sport = counts.sport ORDER BY counts.sampleCount DESC").all();
+          const rows = result.results ?? [];
+          await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 3600 }).catch(() => undefined);
+          return rows;
+        };
         const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, providerRows, trainingDataBySport] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
           env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, source, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
@@ -1026,7 +1037,7 @@ export default {
           env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
           env.DB.prepare("SELECT provider, last_success_at AS lastSuccessAt, status, error_message AS errorMessage FROM provider_sync_state ORDER BY last_success_at DESC LIMIT 12").all(),
-          env.DB.prepare("SELECT sport, COUNT(*) AS sampleCount, COUNT(DISTINCT lower(home_team)) AS teams, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM m_sports_training_fixtures GROUP BY sport ORDER BY sampleCount DESC").all()
+          loadTrainingCoverage()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
@@ -1049,7 +1060,7 @@ export default {
           lastError: state.last_error || latestRun?.errorMessage || null,
           latestRun: latestRun || null,
           recentRuns: recentRuns.results ?? [],
-          trainingDataBySport: trainingDataBySport.results ?? [],
+          trainingDataBySport: trainingDataBySport,
           providers: providerRows.results ?? [],
           contextualSamples: Number(state.contextual_samples || 0),
           featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),

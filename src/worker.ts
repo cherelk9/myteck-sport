@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
@@ -28,27 +29,6 @@ const SPORTS: Record<string, string> = {
   "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
-const PUBLIC_PROVIDER_REFS: Record<string, string> = {
-  "API-SPORTS": "source-a",
-  "API-FOOTBALL": "source-a",
-  "ESPN": "source-b",
-  "SPORTSCORE": "source-c",
-  "THESPORTSDB": "source-d",
-  "CLOUDFLARE D1": "source-e"
-};
-const INTERNAL_PROVIDER_REFS: Record<string, string> = {
-  "source-a": "API-SPORTS",
-  "source-b": "ESPN",
-  "source-c": "SportScore",
-  "source-d": "TheSportsDB",
-  "source-e": "Cloudflare D1"
-};
-function publicProviderRef(provider: unknown): string {
-  const value = String(provider ?? "").trim().toUpperCase();
-  const match = Object.keys(PUBLIC_PROVIDER_REFS).find(name => value.includes(name));
-  return match ? PUBLIC_PROVIDER_REFS[match] : "";
-}
-
 const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 // Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
@@ -458,7 +438,7 @@ export default {
       try {
         const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
         const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
-        const requestedProvider = (INTERNAL_PROVIDER_REFS[requestedProviderInput] || requestedProviderInput).toUpperCase();
+        const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
         const cacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });

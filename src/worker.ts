@@ -343,9 +343,9 @@ export default {
             answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par notre modèle M Sports à partir des résultats terminés enregistrés.";
           } else {
             const top = (localRows.results ?? []).slice(0,10);
-            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('model_version','sample_count','accuracy_pct','brier_score','trained_at')").all<{state_key:string;state_value:string}>();
+            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('model_version','sample_count','accuracy_pct','baseline_accuracy_pct','balanced_accuracy_pct','brier_score','trained_at')").all<{state_key:string;state_value:string}>();
             const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
-            answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+            answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nRéférence simple : "+(state.baseline_accuracy_pct?state.baseline_accuracy_pct+" %":"non mesurée")+"\nPrécision équilibrée : "+(state.balanced_accuracy_pct?state.balanced_accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer,model:"M Sports local",source:"native-model",externalAIUsed:false},{headers:JSON_HEADERS});
         }
@@ -1028,8 +1028,8 @@ export default {
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
         return Response.json({
-          model: state.model_version || "M Sports Elo v1 · initialisation",
-          algorithm: state.algorithm || "Elo en ligne · apprentissage chronologique",
+          model: state.model_version || "M Sports Adaptive Elo v4 · initialisation",
+          algorithm: state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique et validation par discipline",
           status: state.training_status || latestRun?.status || "collecting",
           sampleCount: Number(state.sample_count || latestRun?.sampleCount || 0),
           trainCount: Number(state.train_count || latestRun?.trainCount || 0),
@@ -2151,6 +2151,8 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
     .bind(runId, startedAt, "OpenFootball CC0 + SportScore/ESPN API + historique D1").run();
   try {
+    await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
+      .bind(startedAt).run();
     const now = new Date();
     await importOpenFootballHistory(env).catch(error => {
       console.warn("OpenFootball historical import unavailable", error);
@@ -2207,8 +2209,8 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Adaptive Elo v3"],
-      ["algorithm", "Elo chronologique adaptatif (K 12–32 selon expérience) + forme récente pondérée + récupération + congestion · validation par sport et référence majoritaire"],
+      ["model_version", "M Sports Adaptive Elo v4"],
+      ["algorithm", "Elo adaptatif prudent (K 24–28 selon expérience) + forme récente pondérée + récupération + congestion · rappel par résultat et validation par sport"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
@@ -2219,6 +2221,8 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
+      ["last_attempt_at", startedAt],
+      ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
       ["data_sources", "OpenFootball CC0 + SportScore/ESPN + résultats D1 ; contexte dérivé des calendriers"],
@@ -2339,7 +2343,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
-      const nativeBootstrapKey = "m-sports:training:native-v4";
+      const nativeBootstrapKey = "m-sports:training:native-v5";
       if (!(await this.env.CACHE.get(nativeBootstrapKey))) {
         await runMSportsTraining(this.env);
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });

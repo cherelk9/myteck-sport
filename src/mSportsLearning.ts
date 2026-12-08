@@ -21,14 +21,14 @@ export type EloTrainingResult = {
   baselineAccuracyPct: number | null;
   balancedAccuracyPct: number | null;
   brierScore: number | null;
-  validationBySport: Record<string, { sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number; brierScore: number }>;
+  validationBySport: Record<string, { sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number; classRecallPct: Record<string, number | null>; brierScore: number }>;
   trainedAt: string;
   contextualSamples: number;
   featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
 };
 const START_RATING = 1500;
-const K_FACTOR = 32;
-const MIN_K_FACTOR = 12;
+const K_FACTOR = 28;
+const MIN_K_FACTOR = 24;
 const HOME_ADVANTAGE = 55;
 
 export function parseOpenFootballSeason(season: string, league: string, payload: unknown): OpenFootballTrainingFixture[] {
@@ -193,7 +193,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
     const expectedHome = expectedScore(homeRating + (fixture.sport === "football" ? HOME_ADVANTAGE : 0) + adjustment - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
-    const adaptiveK = Math.max(MIN_K_FACTOR, K_FACTOR - Math.min(50, experience) * 0.4);
+    const adaptiveK = Math.max(MIN_K_FACTOR, K_FACTOR - Math.min(20, experience) * 0.2);
     const delta = adaptiveK * (actualHome - expectedHome);
     ratings.set(homeKey, homeRating + delta);
     ratings.set(awayKey, awayRating - delta);
@@ -220,11 +220,17 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const recalls = metrics.classCounts.map((count, index) => count ? metrics.classCorrect[index] / count : null).filter((value): value is number => value !== null);
     const balanced = recalls.length ? recalls.reduce((sum, value) => sum + value, 0) / recalls.length * 100 : 0;
     balancedScores.push(balanced);
+    const classNames = sport === "football" ? ["homeWin", "draw", "awayWin"] : ["homeWin", "awayWin"];
+    const classRecallPct = Object.fromEntries(metrics.classCounts.map((count, index) => [
+      classNames[index],
+      count ? Math.round(metrics.classCorrect[index] / count * 10000) / 100 : null
+    ]));
     validationBySport[sport] = {
       sampleCount: metrics.count,
       accuracyPct: Math.round(metrics.correct / metrics.count * 10000) / 100,
       baselineAccuracyPct: Math.round(metrics.baselineCorrect / metrics.count * 10000) / 100,
       balancedAccuracyPct: Math.round(balanced * 100) / 100,
+      classRecallPct,
       brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000
     };
   }

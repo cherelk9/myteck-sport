@@ -1516,9 +1516,26 @@ async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; 
       console.warn("Sports news provider fallback", provider.name, error);
     }
   }
+  // Last resort: keep the page useful with the latest sports headlines, while clearly
+  // distinguishing them from an exact match for the user's query.
+  const broadQuery = "football basketball tennis actualités sport";
+  const broadProviders: Array<{ name: string; run: () => Promise<NewsArticle[]> }> = [
+    { name: "Google News RSS", run: () => fetchNewsRss("https://news.google.com/rss/search?q=" + encodeURIComponent(broadQuery) + "&hl=fr&gl=CM&ceid=CM:fr", "Google News") },
+    { name: "Bing News RSS", run: () => fetchNewsRss("https://www.bing.com/news/search?q=" + encodeURIComponent(broadQuery) + "&format=rss&setlang=fr&cc=CM", "Bing News") },
+    { name: "ESPN", run: () => fetchEspnNews(broadQuery) }
+  ];
+  for (const provider of broadProviders) {
+    try {
+      const articles = filterAndDedupeSportsNews(await provider.run(), "");
+      if (articles.length) return {
+        articles, provider: provider.name,
+        notice: "Aucun résultat suffisamment précis pour « " + query + " ». Voici les dernières actualités sportives disponibles."
+      };
+    } catch (error) { console.warn("Broad sports news fallback failed", provider.name, error); }
+  }
   return {
     articles: [], provider: "Sources sportives vérifiées",
-    notice: "Aucun article sportif suffisamment pertinent n'a été trouvé pour cette recherche. Les sources ont été essayées automatiquement ; reformule avec le nom d'une équipe, d'un joueur ou d'une compétition."
+    notice: "Les sources sportives sont momentanément injoignables. Aucun article n'a été inventé ; réessaie dans quelques instants."
   };
 }
 

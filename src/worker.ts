@@ -2403,7 +2403,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
       } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
     }
-    const historyLimit = ["football", "basketball", "tennis", "baseball"].includes(selectedSport) ? 60000 : 30000;
+    const historyLimit = selectedSport === "football" ? 120000 : ["basketball", "tennis", "baseball"].includes(selectedSport) ? 60000 : 30000;
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (

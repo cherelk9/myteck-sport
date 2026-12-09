@@ -39,6 +39,24 @@ describe("sport-specific model inference", () => {
     expect(basketball.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
   });
 
+  it("makes every registered sport model available to production prediction inference", () => {
+    for (const [sport, profile] of Object.entries(SPORT_MODEL_REGISTRY)) {
+      const prediction = buildPrediction({
+        status: "Scheduled",
+        home_team: "Home Team",
+        away_team: "Away Team",
+        home_elo_rating: 1540,
+        away_elo_rating: 1460,
+        home_elo_matches: 12,
+        away_elo_matches: 12
+      }, sport);
+      expect(prediction, sport).not.toBeNull();
+      expect(prediction?.modelId).toBe(profile.id);
+      expect(prediction?.modelName).toBe(profile.name);
+      expect(prediction!.home + prediction!.away + (prediction!.draw ?? 0)).toBe(100);
+    }
+  });
+
   it("returns the exact dedicated model identity on each prediction", () => {
     const prediction = buildPrediction({
       status: "Scheduled", home_team: "Home", away_team: "Away",

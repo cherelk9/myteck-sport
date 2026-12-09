@@ -19,7 +19,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Record import start time
+        run: echo "IMPORT_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
       - name: Import CC BY football archive (bounded to 40k recent matches)
+        id: import
         run: python scripts/import_world_football_history.py
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -27,6 +30,7 @@ jobs:
 
 
       - name: Start scheduler and verify M Football retrained
+        if: steps.import.outputs.already_imported != 'true'
         run: |
           curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused -X POST https://myteck-sport.cherel-ongouda.workers.dev/api/scheduler/start
           ready=0
@@ -34,8 +38,9 @@ jobs:
             payload=$(curl --fail --silent --show-error "https://myteck-sport.cherel-ongouda.workers.dev/api/intelligence/model-health")
             count=$(node -e 'const d=JSON.parse(process.argv[1]); const m=d.models.find(x=>x.sport==="football"); console.log(m?.validationSampleCount ?? 0)' "$payload")
             accuracy=$(node -e 'const d=JSON.parse(process.argv[1]); const m=d.models.find(x=>x.sport==="football"); console.log(m?.accuracyPct ?? "pending")' "$payload")
-            echo "M Football validation sample: $count; accuracy: $accuracy"
-            if [ "$count" -ge 100 ]; then ready=1; break; fi
+            trained_at=$(node -e 'const d=JSON.parse(process.argv[1]); const m=d.models.find(x=>x.sport==="football"); console.log(m?.trainedAt ? Math.floor(Date.parse(m.trainedAt)/1000) : 0)' "$payload")
+            echo "M Football validation sample: $count; accuracy: $accuracy; trained_at: $trained_at"
+            if [ "$count" -ge 100 ] && [ "$trained_at" -ge "$IMPORT_STARTED_AT" ]; then ready=1; break; fi
             sleep 60
           done
           if [ "$ready" -ne 1 ]; then echo "M Football did not finish validation in the allotted time"; exit 1; fi

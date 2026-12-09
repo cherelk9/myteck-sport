@@ -2406,21 +2406,25 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     }
     const trained = trainEloModel(fixtures);
     const validationIsLargeEnough = trained.validationCount >= 30;
-    await env.DB.prepare("DELETE FROM m_sports_team_ratings").run();
+    const previousValidationState = await env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("validation_by_sport").first<{state_value:string}>();
+    let mergedValidation: Record<string, unknown> = {};
+    try { mergedValidation = JSON.parse(previousValidationState?.state_value || "{}"); } catch { mergedValidation = {}; }
+    Object.assign(mergedValidation, trained.validationBySport);
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport).run();
     const ratingStatements = trained.ratings.map(row => env.DB.prepare(
       "INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)"
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Calibrated Elo v7"],
-      ["algorithm", "Elo adaptatif prudent (K 24–28) + probabilités partagées entre entraînement et production + prior de nul modéré + validation par résultat"],
+      ["model_version", modelProfile.id + " " + modelProfile.version],
+      ["algorithm", modelProfile.algorithm],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
       ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
       ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
       ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
-      ["validation_by_sport", JSON.stringify(trained.validationBySport)],
+      ["validation_by_sport", JSON.stringify(mergedValidation)],
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
@@ -2428,14 +2432,14 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["data_sources", "OpenFootball CC0 (2014-2027, championnats européens + UEFA Champions League) + SportScore/ESPN + résultats D1 ; données compactes de scores finaux"],
+      ["data_sources", "OpenFootball CC0 (football) + FiveThirtyEight NBA Elo CC-BY-4.0 (basketball) + SportScore/ESPN + résultats D1 ; données compactes filtrées par sport"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
       "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
     ).bind(key, value)));
-    await env.CACHE.delete("m-sports:ratings:v1:all").catch(() => undefined);
-    for (const sport of Object.keys(SPORTS)) await env.CACHE.delete("m-sports:ratings:v1:" + sport).catch(() => undefined);
+    await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
+    await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
     await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
       .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
   } catch (error) {

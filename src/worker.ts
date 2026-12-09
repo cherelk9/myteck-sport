@@ -119,6 +119,12 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
 
 
 
+function isMDialogueInScope(question: string, history: AIMessage[]): boolean {
+  const applicationScope = /\b(myteck|m dialogue|m predictions|m sports|m statistics|m hello|application|appli|app|interface|page|menu|bouton|fonctionnalit|navigation|profil|compte|connexion|notification|alerte|réglage|paramètre|parametre|erreur|bug|affichage|écran|ecran|prédiction|prediction|pronostic|statistique|score|résultat|resultat|match|rencontre|compétition|competition|calendrier|classement|équipe|equipe|joueur|football|basketball|basket|tennis|rugby|cricket|hockey|baseball|formule|modèle|modele|elo|analyse sportive)\b/i;
+  if (applicationScope.test(question)) return true;
+  return history.slice(-8).some(message => message.role === "user" && applicationScope.test(message.content));
+}
+
 async function runMDialogueAI(env: Env, messages: AIMessage[], maxTokens: number, temperature: number) {
   // Separate conversational engine. M Hello keeps its existing route and routing order.
   if (env.AI) {
@@ -178,6 +184,24 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.waitUntil(ensureSportsScheduler(env).catch((error) => console.error("Sports scheduler bootstrap failed", error)));
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/intelligence/train" && request.method === "POST") {
+      const email = await authenticatedEmail(request, env);
+      if (!email) return Response.json({ error: "Connexion requise pour lancer l'entraînement." }, { status: 401, headers: JSON_HEADERS });
+      const lockKey = "m-sports:manual-training:lock";
+      if (await env.CACHE.get(lockKey)) return Response.json({ error: "Un entraînement est déjà en cours. Consulte le laboratoire dans quelques instants." }, { status: 409, headers: JSON_HEADERS });
+      await env.CACHE.put(lockKey, "1", { expirationTtl: 15 * 60 });
+      try {
+        await runMSportsTraining(env, undefined, false);
+        const latest = await env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<Record<string, unknown>>();
+        return Response.json({ training: latest ?? null, message: "Entraînement terminé sur les résultats historiques enregistrés. Les métriques de validation permettent de mesurer l'évolution." }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Manual M Sports training failed", error);
+        return Response.json({ error: "L'entraînement n'a pas pu être terminé." }, { status: 503, headers: JSON_HEADERS });
+      } finally {
+        await env.CACHE.delete(lockKey).catch(() => undefined);
+      }
+    }
 
     if (url.pathname === "/api/scheduler/start" && request.method === "POST") {
       await ensureSportsScheduler(env);
@@ -345,8 +369,11 @@ export default {
         const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
         if (question.length < 2) return Response.json({ error: "Écris un message pour M Dialogue." }, { status: 400, headers: JSON_HEADERS });
         const history = Array.isArray(body.history) ? body.history.slice(-12).map(message => ({ role: message.role === "assistant" ? "assistant" : "user", content: typeof message.content === "string" ? message.content.slice(0, 1800) : "" })).filter(message => message.content) : [];
+        if (!isMDialogueInScope(question, history)) {
+          return Response.json({ answer: "Je suis M Dialogue, réservé à MyTeck Sport. Je peux uniquement t'aider sur l'application et ses données sportives : navigation, fonctionnalités, scores, statistiques, compétitions et prédictions." }, { headers: JSON_HEADERS });
+        }
         const answer = await runMDialogueAI(env, [
-          { role: "system", content: "Tu es M Dialogue, un assistant conversationnel généraliste, distinct de M Hello. Échange naturellement en français sauf si l’utilisateur choisit une autre langue. Comprends l’intention même si la demande est courte, familière, mal formulée ou contient des fautes. Réponds directement avec précision et chaleur, sans ton robotique ni listes excessives. Garde le fil à partir de l’historique, réutilise les détails déjà donnés et ne redemande pas ce qui est connu. Si la demande est ambiguë, pose une seule question ciblée. Aide à interpréter, expliquer, comparer, planifier et reformuler. N’invente pas de faits, de recherches web ou d’actions réalisées. Distingue les faits des hypothèses. Le contexte sportif sélectionné est " + sport + ". Ne prétends pas avoir accès à Internet en direct." },
+          { role: "system", content: "Tu es M Dialogue, l'assistant d'aide intégré à MYTECK SPORT. Tu es exclusivement consacré à cette application : son utilisation, ses pages, ses menus, ses comptes, son profil, ses notifications, ses réglages, ses erreurs, ses scores, ses rencontres, ses compétitions, ses équipes, ses statistiques, ses pronostics et le fonctionnement des modèles M Sports / M Predictions. Réponds uniquement lorsqu'une demande concerne directement MYTECK SPORT ou les données sportives affichées et exploitées dans l'application. Refuse brièvement et poliment toute demande extérieure (culture générale, devoirs, programmation sans lien avec l'application, politique, météo, conseils personnels, autres produits ou sujets). Ne tente pas de détourner une question hors sujet vers une réponse générale. Pour une demande hors périmètre, dis : 'Je suis M Dialogue, réservé à MyTeck Sport. Je peux uniquement t'aider sur l'application et ses données sportives.' Pour les demandes dans le périmètre, réponds en français sauf autre langue demandée, naturellement et clairement. Comprends les fautes et les formulations familières. N'invente jamais de scores, statistiques, actions, réglages modifiés ou données en direct non fournies. Distingue faits et estimations. Le sport sélectionné est " + sport + ". M Hello est un assistant distinct : ne modifie pas son comportement et ne prétends pas être lui." },
           ...history,
           { role: "user", content: question }
         ], 700, 0.55);
@@ -2233,7 +2260,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
   return imported;
 }
 
-async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
+async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
@@ -2248,7 +2275,7 @@ async function runMSportsTraining(env: Env, syncSport?: string): Promise<void> {
     });
     const to = now.toISOString().slice(0, 10);
     const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-    for (const sport of (syncSport && trainingSports.includes(syncSport) ? [syncSport] : trainingSports.slice(0, 4))) {
+    if (refreshHistory) for (const sport of (syncSport && trainingSports.includes(syncSport) ? [syncSport] : trainingSports.slice(0, 4))) {
       const days = sport === "football" ? 14 : 7;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {

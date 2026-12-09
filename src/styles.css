@@ -1038,3 +1038,7 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .ai-ticket-safe{border-top:3px solid #248257}.ai-ticket-balanced{border-top:3px solid #4275a8}.ai-ticket-ambitious{border-top:3px solid #bd8a38}.ai-ticket-strategy{border-top:3px solid #8065a8}
 @media(max-width:680px){.ai-ticket-page{padding:12px 10px 44px}.ai-ticket-hero{padding:20px;border-radius:18px}.ai-ticket-hero-mark{width:56px;height:56px;flex-basis:56px;border-radius:17px;font-size:25px}.ai-ticket-overview{grid-template-columns:repeat(2,minmax(0,1fr))}.ai-ticket-card{padding:15px;border-radius:16px}.ai-ticket-match{grid-template-columns:25px minmax(0,1fr) 83px;gap:8px}.ai-ticket-match-index{width:24px;height:24px}.ai-ticket-match-main>b{font-size:12px}.ai-ticket-match-metrics>b{font-size:14px}.ai-ticket-match-metrics>small{font-size:8px}.ai-ticket-totals{gap:13px}.ai-ticket-totals>span{width:100%;margin-left:0}}
 @media(max-width:390px){.ai-ticket-hero{align-items:flex-start}.ai-ticket-hero-mark{display:none}.ai-ticket-match{grid-template-columns:22px minmax(0,1fr) 74px;gap:6px}.ai-ticket-match-main>small{font-size:9px}.ai-ticket-match-metrics>b{font-size:13px}}
+
+.ai-ticket-refresh{justify-self:start;min-height:40px;padding:0 15px;border:1px solid #cfe1d4;border-radius:11px;background:#edf6ef;color:#1c6844;font-size:11px;font-weight:850;white-space:nowrap}
+.ai-ticket-refresh:disabled{opacity:.5;cursor:wait}
+@media(max-width:680px){.ai-ticket-refresh{width:100%}}

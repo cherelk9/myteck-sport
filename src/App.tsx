@@ -1093,6 +1093,21 @@ export default function App() {
     }
   };
 
+  const refreshAiTickets = async () => {
+    if (!online || picksLoading) return;
+    setPicksLoading(true); setPicksError("");
+    try {
+      const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=all", { cache: "no-store" });
+      const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
+      if (!response.ok) throw new Error(payload.error || "Impossible d’actualiser les tickets.");
+      const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
+      setPicks(next.picks); setPicksWatchlist(next.watchlist);
+      try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+    } catch (error) {
+      setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
+    } finally { setPicksLoading(false); }
+  };
+
   const sendMDialogue = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const question = dialogueInput.trim();
     if (!question || dialogueLoading || !online) return;
@@ -1328,7 +1343,7 @@ export default function App() {
         const sportName=SPORT_CATALOG.find(s=>s.slug===picksSport)?.name??picksSport;
         return <section className="ai-ticket-page section">
           <div className="ai-ticket-hero"><div><div className="eyebrow">MYTECK SPORT · SÉLECTION AUTOMATIQUE</div><h1>Pronostic <span>IA</span></h1><p>M Sports analyse les rencontres disponibles et compose quatre tickets selon différents profils de risque. Chaque choix est issu des probabilités réellement calculées par le modèle.</p></div><div className="ai-ticket-hero-mark">M<span>✦</span></div></div>
-          <div className="ai-ticket-controls"><div><span className="ai-ticket-control-label">CHOISIR UN SPORT</span><div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}><i>{s.icon}</i>{s.name}</button>)}</div></div><div><span className="ai-ticket-control-label">PÉRIODE DES RENCONTRES</span><div className="ai-ticket-periods"><button className={aiTicketPeriod==="today"?"active":""} onClick={()=>setAiTicketPeriod("today")}>Aujourd’hui</button><button className={aiTicketPeriod==="3days"?"active":""} onClick={()=>setAiTicketPeriod("3days")}>3 jours</button><button className={aiTicketPeriod==="week"?"active":""} onClick={()=>setAiTicketPeriod("week")}>7 jours</button></div></div></div>
+          <div className="ai-ticket-controls"><div><span className="ai-ticket-control-label">CHOISIR UN SPORT</span><div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}><i>{s.icon}</i>{s.name}</button>)}</div></div><div><span className="ai-ticket-control-label">PÉRIODE DES RENCONTRES</span><div className="ai-ticket-periods"><button className={aiTicketPeriod==="today"?"active":""} onClick={()=>setAiTicketPeriod("today")}>Aujourd’hui</button><button className={aiTicketPeriod==="3days"?"active":""} onClick={()=>setAiTicketPeriod("3days")}>3 jours</button><button className={aiTicketPeriod==="week"?"active":""} onClick={()=>setAiTicketPeriod("week")}>7 jours</button></div><button className="ai-ticket-refresh" onClick={()=>void refreshAiTickets()} disabled={!online||picksLoading}>{picksLoading?"Analyse en cours…":"↻ Actualiser les tickets"}</button></div></div>
           <div className="ai-ticket-overview"><div><small>SPORT SÉLECTIONNÉ</small><b>{sportName}</b></div><div><small>RENCONTRES ANALYSÉES</small><b>{periodPicks.length}</b></div><div><small>TICKETS PROPOSÉS</small><b>{ticketDefinitions.filter(t=>t.items.length>0).length} / 4</b></div><div><small>HORIZON</small><b>{aiTicketPeriod==="today"?"Aujourd’hui":aiTicketPeriod==="3days"?"3 jours":"7 jours"}</b></div></div>
           {picksLoading&&<div className="empty-state">M Sports analyse les rencontres et construit les tickets…</div>}{picksError&&<div className="empty-state">{picksError}</div>}
           {!picksLoading&&!picksError&&periodPicks.length===0&&<div className="ai-ticket-empty"><span>◷</span><h2>Aucune sélection fiable pour cette période</h2><p>Il n’y a pas encore assez de rencontres à venir avec des données historiques exploitables pour {sportName}. Essaie une période plus longue ou un autre sport. Aucun match ni aucune cote ne seront inventés pour compléter les tickets.</p></div>}

@@ -1316,7 +1316,7 @@ export default function App() {
       {activePage === "pronostic-ia" && (() => {
         const now = Date.now();
         const days = aiTicketPeriod === "today" ? 1 : aiTicketPeriod === "3days" ? 3 : 7;
-        const end = now + days * 86400000;
+        const end = aiTicketPeriod === "today" ? (()=>{const midnight=new Date();midnight.setHours(24,0,0,0);return midnight.getTime();})() : now + days * 86400000;
         const periodPicks = picks.filter(pick => { const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN; return Number.isFinite(stamp)&&stamp>=now&&stamp<end&&pick.modelProbabilityPct!==null&&pick.modelProbabilityPct>0; });
         const sorted=[...periodPicks].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
         const ticketDefinitions=[

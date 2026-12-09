@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainEloModel, eloOutcomeProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { teamIdentity } from "./analysis";
 
@@ -134,5 +134,19 @@ describe("M Football draw calibration", () => {
 describe("M Tennis neutral court calibration", () => {
   it("does not apply an artificial home advantage to either player", () => {
     expect(eloOutcomeProbabilities(1500, 1500, "tennis")).toEqual([0.5, 0.5]);
+  });
+});
+
+describe("M Basketball margin-of-victory Elo", () => {
+  it("uses larger score margins as stronger evidence but discounts mismatches", () => {
+    const narrow = marginOfVictoryMultiplier(101, 100, 0);
+    const blowout = marginOfVictoryMultiplier(120, 90, 0);
+    const mismatched = marginOfVictoryMultiplier(120, 90, 400);
+    expect(blowout).toBeGreaterThan(narrow);
+    expect(mismatched).toBeLessThan(blowout);
+  });
+
+  it("does not apply a margin multiplier to other sports", () => {
+    expect(marginOfVictoryMultiplier(2, 1, 100)).toBeLessThan(1);
   });
 });

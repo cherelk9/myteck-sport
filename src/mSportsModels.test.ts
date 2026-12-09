@@ -23,3 +23,35 @@ describe("isolated sport model registry", () => {
     expect(getSportModelProfile("unknown-sport")).toBeNull();
   });
 });
+
+import { eloOutcomeProbabilities } from "./mSportsLearning";
+import { buildPrediction } from "./predictions";
+
+describe("sport-specific model inference", () => {
+  it("applies different home-court calibration and outcome spaces by sport", () => {
+    const basketball = eloOutcomeProbabilities(1500, 1500, "basketball");
+    const tennis = eloOutcomeProbabilities(1500, 1500, "tennis");
+    const football = eloOutcomeProbabilities(1500, 1500, "football");
+    expect(basketball).toHaveLength(2);
+    expect(tennis).toHaveLength(2);
+    expect(football).toHaveLength(3);
+    expect(basketball[0]).toBeGreaterThan(tennis[0]);
+    expect(basketball.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+  });
+
+  it("returns the exact dedicated model identity on each prediction", () => {
+    const prediction = buildPrediction({
+      status: "Scheduled", home_team: "Home", away_team: "Away",
+      home_elo_rating: 1500, away_elo_rating: 1500,
+      home_elo_matches: 12, away_elo_matches: 12
+    }, "basketball");
+    expect(prediction?.modelId).toBe("m-basketball");
+    expect(prediction?.modelName).toBe("M Basketball");
+    expect(prediction?.draw).toBeNull();
+    expect(prediction?.engine).toContain("M Basketball");
+  });
+
+  it("refuses to silently use football when a sport has no dedicated model", () => {
+    expect(buildPrediction({status:"Scheduled",home_form:"WWD",away_form:"LLW"},"unregistered")).toBeNull();
+  });
+});

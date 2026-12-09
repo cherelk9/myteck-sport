@@ -118,6 +118,25 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
 }
 
 
+
+async function runMDialogueAI(env: Env, messages: AIMessage[], maxTokens: number, temperature: number) {
+  // Separate conversational engine. M Hello keeps its existing route and routing order.
+  if (env.AI) {
+    try {
+      const result = await env.AI.run("@cf/qwen/qwen3-30b-a3b-fp8", { messages, max_tokens: maxTokens, temperature });
+      const payload = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+      const answer = payload.choices?.[0]?.message?.content ?? payload.response ?? "";
+      if (answer.trim()) return answer.trim();
+    } catch (error) { console.warn("M Dialogue primary model unavailable", String(error)); }
+  }
+  const fallbacks: Array<() => Promise<{answer:string;model:string}>> = [];
+  if (env.GEMINI_API_KEY) fallbacks.push(() => runGeminiAI(env.GEMINI_API_KEY!, messages, maxTokens, temperature));
+  if (env.GROQ_API_KEY) fallbacks.push(() => runOpenAICompatibleAI("Groq", env.GROQ_API_KEY!, "openai/gpt-oss-120b", messages, maxTokens, temperature));
+  if (env.OPENROUTER_API_KEY) fallbacks.push(() => runOpenAICompatibleAI("OpenRouter", env.OPENROUTER_API_KEY!, "openrouter/free", messages, maxTokens, temperature));
+  let lastError: unknown;
+  for (const attempt of fallbacks) { try { return (await attempt()).answer; } catch (error) { lastError = error; } }
+  throw lastError instanceof Error ? lastError : new Error("Aucun moteur de dialogue disponible.");
+}
 function encodeBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -317,6 +336,26 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/m-dialogue/chat" && request.method === "POST") {
+      const length = Number(request.headers.get("content-length") || 0);
+      if (length > 18000) return Response.json({ error: "Message trop volumineux." }, { status: 413, headers: JSON_HEADERS });
+      try {
+        const body = await request.json() as { question?: string; sport?: string; history?: Array<{ role: string; content: string }> };
+        const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
+        const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
+        if (question.length < 2) return Response.json({ error: "Écris un message pour M Dialogue." }, { status: 400, headers: JSON_HEADERS });
+        const history = Array.isArray(body.history) ? body.history.slice(-12).map(message => ({ role: message.role === "assistant" ? "assistant" : "user", content: typeof message.content === "string" ? message.content.slice(0, 1800) : "" })).filter(message => message.content) : [];
+        const answer = await runMDialogueAI(env, [
+          { role: "system", content: "Tu es M Dialogue, un assistant conversationnel généraliste, distinct de M Hello. Échange naturellement en français sauf si l’utilisateur choisit une autre langue. Comprends l’intention même si la demande est courte, familière, mal formulée ou contient des fautes. Réponds directement avec précision et chaleur, sans ton robotique ni listes excessives. Garde le fil à partir de l’historique, réutilise les détails déjà donnés et ne redemande pas ce qui est connu. Si la demande est ambiguë, pose une seule question ciblée. Aide à interpréter, expliquer, comparer, planifier et reformuler. N’invente pas de faits, de recherches web ou d’actions réalisées. Distingue les faits des hypothèses. Le contexte sportif sélectionné est " + sport + ". Ne prétends pas avoir accès à Internet en direct." },
+          ...history,
+          { role: "user", content: question }
+        ], 700, 0.55);
+        return Response.json({ answer }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("M Dialogue failed", error);
+        return Response.json({ error: "M Dialogue est momentanément indisponible. Réessaie dans un instant." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
     if (url.pathname === "/api/m-sport/chat" && request.method === "POST") {
       const length = Number(request.headers.get("content-length") || 0);
       if (length > 12000) return Response.json({ error: "Conversation trop volumineuse." }, { status: 413, headers: JSON_HEADERS });

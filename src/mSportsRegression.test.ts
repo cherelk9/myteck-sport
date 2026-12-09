@@ -149,4 +149,17 @@ describe("M Basketball margin-of-victory Elo", () => {
   it("returns a neutral multiplier when the score margin is zero", () => {
     expect(marginOfVictoryMultiplier(100, 100, 0)).toBe(1);
   });
+
+  it("applies score-margin learning to basketball only", () => {
+    const makeFixture = (sport: string, homeScore: number, awayScore: number): LearningFixture => ({
+      id: sport + "-" + homeScore, sport, home: "Home", away: "Away",
+      homeScore, awayScore, startsAt: "2024-01-01T12:00:00.000Z"
+    });
+    const footballNarrow = trainEloModel([makeFixture("football", 1, 0)]).ratings;
+    const footballBlowout = trainEloModel([makeFixture("football", 5, 0)]).ratings;
+    expect(footballNarrow).toEqual(footballBlowout);
+    const basketballNarrow = trainEloModel([makeFixture("basketball", 101, 100)]).ratings;
+    const basketballBlowout = trainEloModel([makeFixture("basketball", 120, 90)]).ratings;
+    expect(basketballNarrow).not.toEqual(basketballBlowout);
+  });
 });

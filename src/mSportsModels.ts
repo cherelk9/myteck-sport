@@ -68,3 +68,8 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
 export function getSportModelProfile(sport: string): SportModelProfile | null {
   return SPORT_MODEL_REGISTRY[sport.toLowerCase()] ?? null;
 }
+
+export const VALIDATION_MINIMUM_SAMPLE_COUNT = 100;
+export function hasReliableValidationSample(sampleCount: number): boolean {
+  return Number.isFinite(sampleCount) && sampleCount >= VALIDATION_MINIMUM_SAMPLE_COUNT;
+}

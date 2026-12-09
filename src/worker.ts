@@ -1883,14 +1883,25 @@ async function fetchNewsRss(url: string, provider: string): Promise<NewsArticle[
   return parseNewsRss(await response.text());
 }
 async function fetchEspnNews(query: string): Promise<NewsArticle[]> {
-  const normalized = query.toLowerCase();
-  const feeds = /nba|basket|basketball|lebron|curry/.test(normalized)
-    ? ["basketball/nba"]
-    : /tennis|djokovic|alcaraz/.test(normalized)
-      ? ["tennis/atp"]
-      : /f1|formula|formule|motorsport/.test(normalized)
-        ? ["racing/f1"]
-        : ["soccer/eng.1", "soccer/uefa.champions", "basketball/nba"];
+  const normalized = query.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+  let feeds: string[] = [];
+  if (/champions league|ligue des champions|uefa/.test(normalized)) feeds = ["soccer/uefa.champions"];
+  else if (/premier league|england|angleterre/.test(normalized)) feeds = ["soccer/eng.1"];
+  else if (/la liga|laliga|espagne|spanish/.test(normalized)) feeds = ["soccer/esp.1"];
+  else if (/bundesliga|allemagne|germany/.test(normalized)) feeds = ["soccer/ger.1"];
+  else if (/serie a|seriea|italie|italy/.test(normalized)) feeds = ["soccer/ita.1"];
+  else if (/ligue 1|ligue1|france/.test(normalized)) feeds = ["soccer/fra.1"];
+  else if (/afcon|can |coupe d.afrique|caf nations/.test(normalized)) feeds = ["soccer/caf.nations"];
+  else if (/world cup|coupe du monde|fifa/.test(normalized)) feeds = ["soccer/fifa.world"];
+  else if (/euro|championnat d.europe/.test(normalized)) feeds = ["soccer/uefa.euro"];
+  else if (/copa america/.test(normalized)) feeds = ["soccer/conmebol.america"];
+  else if (/basketball|basket|nba|lebron|curry/.test(normalized)) feeds = /wnba|women/.test(normalized) ? ["basketball/wnba"] : ["basketball/nba"];
+  else if (/baseball|mlb/.test(normalized)) feeds = ["baseball/mlb"];
+  else if (/hockey|nhl/.test(normalized)) feeds = ["hockey/nhl"];
+  else if (/tennis|djokovic|alcaraz|atp|wta/.test(normalized)) feeds = /wta|women/.test(normalized) ? ["tennis/wta"] : ["tennis/atp"];
+  else if (/f1|formula|formule|motorsport/.test(normalized)) feeds = ["racing/f1"];
+  else if (/football|soccer|real madrid|barcelona|arsenal|chelsea|liverpool|manchester|psg|bayern/.test(normalized)) feeds = ["soccer/uefa.champions","soccer/eng.1","soccer/esp.1"];
+  else feeds = ["soccer/uefa.champions","basketball/nba","tennis/atp"];
   for (const feedPath of feeds) {
     try {
       const response = await fetchWithTimeout("https://site.api.espn.com/apis/site/v2/sports/" + feedPath + "/news", {
@@ -1938,7 +1949,7 @@ async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; 
   }
   // Last resort: keep the page useful with the latest sports headlines, while clearly
   // distinguishing them from an exact match for the user's query.
-  const broadQuery = "football basketball tennis actualités sport";
+  const broadQuery = query.trim() || "sports latest news football basketball tennis cricket rugby baseball hockey motorsport";
   const broadProviders: Array<{ name: string; run: () => Promise<NewsArticle[]> }> = [
     { name: "Google News RSS", run: () => fetchNewsRss("https://news.google.com/rss/search?q=" + encodeURIComponent(broadQuery) + "&hl=fr&gl=CM&ceid=CM:fr", "Google News") },
     { name: "Bing News RSS", run: () => fetchNewsRss("https://www.bing.com/news/search?q=" + encodeURIComponent(broadQuery) + "&format=rss&setlang=fr&cc=CM", "Bing News") },

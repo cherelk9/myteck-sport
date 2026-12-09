@@ -2524,9 +2524,14 @@ export class SportsScheduler extends DurableObject<Env> {
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
       const nativeBootstrapKey = "m-sports:training:native-v7";
-      if (!(await this.env.CACHE.get(nativeBootstrapKey))) {
-        await runMSportsTraining(this.env);
+      const expandedHistoryBootstrapKey = "m-sports:training:openfootball-v3-bootstrap";
+      // A one-time post-deploy bootstrap starts the expanded CC0 import immediately,
+      // even when an older model bootstrap key already exists. Two seasons are ingested
+      // per run, then the normal hourly learner continues the remaining history.
+      if (!(await this.env.CACHE.get(nativeBootstrapKey)) || !(await this.env.CACHE.get(expandedHistoryBootstrapKey))) {
+        await runMSportsTraining(this.env, undefined, false);
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        await this.env.CACHE.put(expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);

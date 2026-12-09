@@ -2618,7 +2618,7 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const minute = now.getUTCMinutes();
       const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-      const requestedTraining = await this.env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key IN ('training_requested_football','training_requested_tennis','training_requested_basketball','training_requested_cricket','training_requested_sport') ORDER BY CASE state_key WHEN 'training_requested_football' THEN 0 WHEN 'training_requested_tennis' THEN 1 WHEN 'training_requested_basketball' THEN 2 WHEN 'training_requested_cricket' THEN 3 ELSE 4 END LIMIT 1").first<{state_key:string;state_value:string}>();
+      const requestedTraining = await this.env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key IN ('training_requested_football','training_requested_basketball','training_requested_cricket','training_requested_sport') ORDER BY CASE state_key WHEN 'training_requested_football' THEN 0 WHEN 'training_requested_basketball' THEN 1 WHEN 'training_requested_cricket' THEN 2 ELSE 3 END LIMIT 1").first<{state_key:string;state_value:string}>();
       if (requestedTraining?.state_value && trainingSports.includes(requestedTraining.state_value)) {
         const requestedSport = requestedTraining.state_value;
         await runMSportsTraining(this.env, requestedSport);

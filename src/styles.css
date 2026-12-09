@@ -1042,3 +1042,83 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .ai-ticket-refresh{justify-self:start;min-height:40px;padding:0 15px;border:1px solid #cfe1d4;border-radius:11px;background:#edf6ef;color:#1c6844;font-size:11px;font-weight:850;white-space:nowrap}
 .ai-ticket-refresh:disabled{opacity:.5;cursor:wait}
 @media(max-width:680px){.ai-ticket-refresh{width:100%}}
+
+
+/* Pronostic IA — présentation éditoriale, légère et alignée sur les scroll-tabs MYTECK SPORT. */
+.ai-ticket-controls{
+  display:grid;gap:14px;margin:18px 0 22px;padding:0;
+  border:0;border-radius:0;background:transparent;box-shadow:none;
+}
+.ai-ticket-control-label{margin:0 0 4px;color:#899293;font-size:9px;font-weight:800;letter-spacing:.12em}
+.ai-ticket-controls .daily-analysis-sports{
+  display:flex;flex-wrap:nowrap;gap:22px;overflow-x:auto;overflow-y:hidden;
+  margin:0;padding:9px 0 12px;border-bottom:1px solid var(--line);
+  scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;
+}
+.ai-ticket-controls .daily-sport-chip{
+  position:relative;display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;
+  min-height:34px;padding:3px 1px 9px;border:0;border-radius:0;
+  background:transparent;color:#7a8490;font-size:11px;font-weight:700;
+  scroll-snap-align:start;
+}
+.ai-ticket-controls .daily-sport-chip.active{
+  border:0;background:transparent;color:var(--accent);
+}
+.ai-ticket-controls .daily-sport-chip.active::after{
+  position:absolute;right:0;bottom:0;left:0;height:2px;border-radius:2px;
+  background:var(--accent);content:"";
+}
+.ai-ticket-controls .daily-sport-chip i{font-style:normal;font-size:15px}
+.ai-ticket-periods{display:flex;flex-wrap:nowrap;gap:20px;overflow-x:auto;padding:5px 0 8px}
+.ai-ticket-periods button{
+  position:relative;flex:0 0 auto;min-height:32px;padding:3px 1px 8px;
+  border:0;border-radius:0;background:transparent;color:#7a8490;
+  font-size:11px;font-weight:700;white-space:nowrap;
+}
+.ai-ticket-periods button.active{
+  border:0;background:transparent;color:var(--accent);box-shadow:none;
+}
+.ai-ticket-periods button.active::after{
+  position:absolute;right:0;bottom:0;left:0;height:2px;border-radius:2px;
+  background:var(--accent);content:"";
+}
+.ai-ticket-refresh{
+  margin-top:10px;padding:8px 0;border:0;border-bottom:1px solid #dce8e1;
+  border-radius:0;background:transparent;color:var(--accent);
+  font-size:10px;font-weight:800;
+}
+.ai-ticket-overview{gap:0;margin:4px 0 20px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.ai-ticket-overview>div{
+  gap:5px;padding:12px 10px;border:0;border-right:1px solid var(--line);
+  border-radius:0;background:transparent;
+}
+.ai-ticket-overview>div:last-child{border-right:0}
+.ai-ticket-overview small{font-size:8px;letter-spacing:.04em}
+.ai-ticket-overview b{font-size:16px}
+.ai-ticket-card{
+  margin:18px 0;padding:17px 0;border:0;border-top:1px solid var(--line);
+  border-bottom:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;
+}
+.ai-ticket-card>header{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.ai-ticket-tag{padding:0;background:transparent;color:var(--accent);font-size:8px;letter-spacing:.1em}
+.ai-ticket-count{min-width:52px;padding:4px 0;border-radius:0;background:transparent}
+.ai-ticket-count b{font-size:21px}
+.ai-ticket-match-index{border-radius:50%;background:#f0f4f1}
+.ai-ticket-totals{border-top:1px solid var(--line);background:transparent}
+.sidebar-count{
+  display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:20px;background:var(--live);color:#fff;font-size:9px;
+  font-weight:800;line-height:1;flex:0 0 auto;
+}
+.notification-kind.prediction{background:#e8f3ee;color:var(--accent)}
+.live-notification-toast.prediction{border-color:#d5e7dc;background:#fff;color:var(--ink)}
+.live-notification-toast.prediction .live-notification-icon{background:var(--accent-soft);color:var(--accent)}
+.live-notification-toast.prediction .live-notification-copy small{color:#687386}
+.live-notification-toast.prediction .live-notification-action{color:var(--accent)}
+.live-notification-toast.prediction .live-notification-close{color:#687386}
+@media(max-width:560px){
+  .ai-ticket-overview{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ai-ticket-overview>div:nth-child(2){border-right:0}
+  .ai-ticket-overview>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .ai-ticket-card{padding:15px 0}
+}

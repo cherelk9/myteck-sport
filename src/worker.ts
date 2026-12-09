@@ -205,9 +205,10 @@ export default {
     }
 
     if (url.pathname === "/api/scheduler/start" && request.method === "POST") {
-      await ensureSportsScheduler(env);
-      const nextAlarm = await env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global")).status();
-      return Response.json({ started: nextAlarm !== null, nextAlarm: nextAlarm ? new Date(nextAlarm).toISOString() : null }, { headers: JSON_HEADERS });
+      const scheduler = env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global"));
+      const nextAlarm = await scheduler.start();
+      await env.CACHE.put("sports-scheduler:bootstrapped", "1", { expirationTtl: 7 * 86400 });
+      return Response.json({ started: true, nextAlarm: new Date(nextAlarm).toISOString() }, { headers: JSON_HEADERS });
     }
 
     if (url.pathname === "/api/health") {
@@ -2525,8 +2526,10 @@ async function ensureSportsScheduler(env: Env): Promise<void> {
   if (!schedulerBootstrapPromise) {
     schedulerBootstrapPromise = (async () => {
       const bootKey = "sports-scheduler:bootstrapped";
-      if (await env.CACHE.get(bootKey)) return;
-      await env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global")).start();
+      const scheduler = env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global"));
+      // KV is only a bootstrap marker, not proof that the Durable Object alarm
+      // still exists after a deployment or an interrupted scheduler run.
+      if (await scheduler.status() === null) await scheduler.start();
       await env.CACHE.put(bootKey, "1", { expirationTtl: 7 * 86400 });
     })();
   }

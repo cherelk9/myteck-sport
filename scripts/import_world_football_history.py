@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Import World Football Database's CC BY 4.0 historical match results."""
-import csv, hashlib, io, json, os, sys, time, urllib.request
+import csv, hashlib, io, json, os, sys, time, urllib.request, zipfile
 from datetime import date
 DATABASE_ID="6530b19f-fa12-436e-a081-c8d7ed42d15e"
-URL="https://huggingface.co/datasets/mattcrawford/world-football-match-results/resolve/main/data/matches.csv?download=true"
+URL="https://huggingface.co/datasets/mattcrawford/world-football-match-results/resolve/main/wfd-match-results-v1.0.0.zip"\nEXPECTED_SHA256="cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8"
 SOURCE="World Football Database · Matt Crawford · CC BY 4.0 · DOI 10.5281/zenodo.24420784"
 PREFIX="INSERT INTO m_sports_training_fixtures (fixture_key,sport,competition,home_team,away_team,starts_at,home_score,away_score,source) VALUES "
 def d1(account,token,statements):

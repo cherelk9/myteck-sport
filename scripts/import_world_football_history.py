@@ -44,7 +44,13 @@ def main():
             with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=true\n")
         return 0
     req=urllib.request.Request(URL,headers={"User-Agent":"MYTECK-SPORT historical football importer","Accept":"text/csv"})
-    with urllib.request.urlopen(req,timeout=180) as response: raw=response.read().decode("utf-8-sig")
+    with urllib.request.urlopen(req,timeout=180) as response: archive_bytes=response.read()
+    digest=hashlib.sha256(archive_bytes).hexdigest()
+    if digest != EXPECTED_SHA256: raise RuntimeError("World Football Database archive SHA-256 mismatch: "+digest)
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        csv_names=[name for name in archive.namelist() if name.lower().endswith("matches.csv")]
+        if not csv_names: raise RuntimeError("No matches.csv found in World Football Database archive")
+        raw=archive.read(csv_names[0]).decode("utf-8-sig")
     try: dialect=csv.Sniffer().sniff(raw[:8192],delimiters=",;\t")
     except csv.Error: dialect=csv.excel
     reader=csv.DictReader(io.StringIO(raw,newline=""),dialect=dialect)

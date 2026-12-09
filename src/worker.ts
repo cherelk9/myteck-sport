@@ -734,35 +734,51 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/picks/competitions" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const supported = new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Le modèle n'a pas encore de couverture de pronostics suffisante pour cette discipline." }, { headers: JSON_HEADERS });
+      try {
+        const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
+        const competitions = (rows.results ?? []).map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: row.fixture_count }));
+        return Response.json({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Competition directory unavailable", sport, error);
+        return Response.json({ error: "La liste des compétitions est momentanément indisponible.", competitions: [] }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/picks" && request.method === "GET") {
-      const sport=(url.searchParams.get("sport")||"football").toLowerCase(),league=(url.searchParams.get("league")||"epl").toLowerCase();
-      const allowed:Record<string,string[]>={football:["epl","championship","laliga","seriea","bundesliga","ligue1","mls","brasileirao","worldcup","aleague"],basketball:["nba","wnba","ncaab"],baseball:["mlb"],hockey:["nhl"],cricket:["cricket"],tennis:["tennis"],rugby:["nrl"]};
-      if(!allowed[sport]?.includes(league)||!SPORTS[sport])return Response.json({error:"Cette discipline ou compétition n'est pas encore couverte par le moteur local."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:picks:v2:"+sport+":"+league;
+      const sport=(url.searchParams.get("sport")||"football").toLowerCase();
+      const leagueRaw=url.searchParams.get("league")||"all";
+      const league=leagueRaw.toLowerCase();
+      const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
+      const cacheKey="m-sports:picks:v3:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const fixtures=await env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 250").bind(sport,new Date().toISOString()).all<{id:string;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
+        const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
         const ratings=await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
         const ratingFor=(name:string)=> (ratings.results??[]).find(row=>teamIdentity(row.team_name)===teamIdentity(name));
-        const leagueTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nfl:"nfl",ncaaf:"ncaa",afl:"afl",nrl:"",ufc:"ufc"};
-        const term=leagueTerms[league];
-        const candidates=(fixtures.results??[]).filter(f=>!term||String(f.competition||"").toLowerCase().includes(term));
+        const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
+        const term=legacyTerms[league];
+        const candidates=(fixtures.results??[]).filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league));
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];
-          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,leanOnly:false,provider:"M Sports local"}];
+          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,leanOnly:false,provider:"M Sports local"}];
         });
         const predictedIds=new Set(picks.map(p=>p.id));
-        const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,12).map(f=>({
+        const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,20).map(f=>({
           id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,
-          reason:"Rencontre suivie par M SPORT. L'historique vérifié des deux équipes est encore insuffisant pour publier une probabilité fiable."
+          reason:"Rencontre suivie par M Sports. L'historique vérifié est encore insuffisant pour publier une probabilité fiable."
         }));
-        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,league,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,league,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local"));
+        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local"));
         for(let offset=0;offset<inserts.length;offset+=80)await env.DB.batch(inserts.slice(offset,offset+80));
-        const body=JSON.stringify({sport,league,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks,watchlist,coverage:{fixtures:candidates.length,predicted:picks.length,awaitingHistory:watchlist.length}});
+        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks,watchlist,coverage:{fixtures:candidates.length,predicted:picks.length,awaitingHistory:watchlist.length}});
         await env.CACHE.put(cacheKey,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }
@@ -1088,6 +1104,35 @@ export default {
         const body=JSON.stringify({model:"M Sports",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
+    }
+
+    if (url.pathname === "/api/intelligence/insights" && request.method === "GET") {
+      const sport=(url.searchParams.get("sport")||"football").toLowerCase();
+      const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      if(sport!=="all"&&!supported.has(sport))return Response.json({error:"Cette discipline n'est pas encore entraînée pour les pronostics M Sports."},{status:400,headers:JSON_HEADERS});
+      const cacheKey="m-sports:insights:v1:"+sport;
+      try{
+        const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        const [finished,upcoming,ratings,stateRows]=await Promise.all([
+          env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<{id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null}>(),
+          env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>(),
+          env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE (?='all' OR sport=?) ORDER BY rating DESC LIMIT 500").bind(sport,sport).all<{sport:string;team:string;rating:number;matches:number}>(),
+          env.DB.prepare("SELECT state_key AS key,state_value AS value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','accuracy_pct','brier_score','trained_at','training_status','sample_count')").all<{key:string;value:string}>()
+        ]);
+        const results=finished.results??[],future=upcoming.results??[],ratingRows=ratings.results??[];
+        const teams=new Map<string,{name:string;sport:string;rating:number;matches:number}>();
+        for(const row of ratingRows){const key=row.sport+"|"+teamIdentity(row.team);const previous=teams.get(key);if(!previous||row.rating>previous.rating)teams.set(key,{name:row.team,sport:row.sport,rating:Number(row.rating),matches:Number(row.matches)});}
+        const competitionMap=new Map<string,{name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number}>();
+        let homeWins=0,draws=0,awayWins=0,scoreSum=0;
+        for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
+        const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
+        const modelPredictions=future.flatMap(row=>{const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);const prediction=buildPrediction({home_team:row.home,away_team:row.away,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},row.sport);if(!prediction)return[];return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation}];}).slice(0,12);
+        const state=Object.fromEntries((stateRows.results??[]).map(row=>[row.key,row.value]));
+        let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
+        const selectedValidation=sport==="all"?null:validationBySport[sport]||null;
+        const body=JSON.stringify({sport,model:"M Sports",generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
+        await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+      }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
@@ -1801,7 +1846,7 @@ function parseNewsRss(xml: string): NewsArticle[] {
   }).filter((article) => article.title && article.link.startsWith("http"));
 }
 
-const SPORTS_NEWS_TERMS = /\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\b/i;
+const SPORTS_NEWS_TERMS = /\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|real madrid|juventus|inter milan|ac milan|atletico madrid|borussia dortmund|tottenham|man utd|man united|newcastle|napoli|roma|ajax|porto|benfica|galatasaray|fenerbahce|al hilal|al nassr|inter miami|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\b/i;
 const SPORTS_NEWS_STOP_WORDS = new Set(["actualite","actualites","information","informations","news","sport","sports","latest","dernieres","dernier","les","des","pour","avec","sur","dans","the","and","for","from","une","un","du","de","la","le","et","vs","contre"]);
 function isSportsNewsQuery(query: string): boolean {
   return !query.trim() || SPORTS_NEWS_TERMS.test(query);
@@ -1838,14 +1883,25 @@ async function fetchNewsRss(url: string, provider: string): Promise<NewsArticle[
   return parseNewsRss(await response.text());
 }
 async function fetchEspnNews(query: string): Promise<NewsArticle[]> {
-  const normalized = query.toLowerCase();
-  const feeds = /nba|basket|basketball|lebron|curry/.test(normalized)
-    ? ["basketball/nba"]
-    : /tennis|djokovic|alcaraz/.test(normalized)
-      ? ["tennis/atp"]
-      : /f1|formula|formule|motorsport/.test(normalized)
-        ? ["racing/f1"]
-        : ["soccer/eng.1", "soccer/uefa.champions", "basketball/nba"];
+  const normalized = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  let feeds: string[] = [];
+  if (/champions league|ligue des champions|uefa/.test(normalized)) feeds = ["soccer/uefa.champions"];
+  else if (/premier league|england|angleterre/.test(normalized)) feeds = ["soccer/eng.1"];
+  else if (/la liga|laliga|espagne|spanish/.test(normalized)) feeds = ["soccer/esp.1"];
+  else if (/bundesliga|allemagne|germany/.test(normalized)) feeds = ["soccer/ger.1"];
+  else if (/serie a|seriea|italie|italy/.test(normalized)) feeds = ["soccer/ita.1"];
+  else if (/ligue 1|ligue1|france/.test(normalized)) feeds = ["soccer/fra.1"];
+  else if (/afcon|can |coupe d.afrique|caf nations/.test(normalized)) feeds = ["soccer/caf.nations"];
+  else if (/world cup|coupe du monde|fifa/.test(normalized)) feeds = ["soccer/fifa.world"];
+  else if (/euro|championnat d.europe/.test(normalized)) feeds = ["soccer/uefa.euro"];
+  else if (/copa america/.test(normalized)) feeds = ["soccer/conmebol.america"];
+  else if (/basketball|basket|nba|lebron|curry/.test(normalized)) feeds = /wnba|women/.test(normalized) ? ["basketball/wnba"] : ["basketball/nba"];
+  else if (/baseball|mlb/.test(normalized)) feeds = ["baseball/mlb"];
+  else if (/hockey|nhl/.test(normalized)) feeds = ["hockey/nhl"];
+  else if (/tennis|djokovic|alcaraz|atp|wta/.test(normalized)) feeds = /wta|women/.test(normalized) ? ["tennis/wta"] : ["tennis/atp"];
+  else if (/f1|formula|formule|motorsport/.test(normalized)) feeds = ["racing/f1"];
+  else if (/football|soccer|real madrid|barcelona|arsenal|chelsea|liverpool|manchester|psg|bayern/.test(normalized)) feeds = ["soccer/uefa.champions","soccer/eng.1","soccer/esp.1"];
+  else feeds = ["soccer/uefa.champions","basketball/nba","tennis/atp"];
   for (const feedPath of feeds) {
     try {
       const response = await fetchWithTimeout("https://site.api.espn.com/apis/site/v2/sports/" + feedPath + "/news", {
@@ -1893,7 +1949,7 @@ async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; 
   }
   // Last resort: keep the page useful with the latest sports headlines, while clearly
   // distinguishing them from an exact match for the user's query.
-  const broadQuery = "football basketball tennis actualités sport";
+  const broadQuery = query.trim() || "sports latest news football basketball tennis cricket rugby baseball hockey motorsport";
   const broadProviders: Array<{ name: string; run: () => Promise<NewsArticle[]> }> = [
     { name: "Google News RSS", run: () => fetchNewsRss("https://news.google.com/rss/search?q=" + encodeURIComponent(broadQuery) + "&hl=fr&gl=CM&ceid=CM:fr", "Google News") },
     { name: "Bing News RSS", run: () => fetchNewsRss("https://www.bing.com/news/search?q=" + encodeURIComponent(broadQuery) + "&format=rss&setlang=fr&cc=CM", "Bing News") },

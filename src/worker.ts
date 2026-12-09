@@ -1883,7 +1883,7 @@ async function fetchNewsRss(url: string, provider: string): Promise<NewsArticle[
   return parseNewsRss(await response.text());
 }
 async function fetchEspnNews(query: string): Promise<NewsArticle[]> {
-  const normalized = query.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+  const normalized = query.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   let feeds: string[] = [];
   if (/champions league|ligue des champions|uefa/.test(normalized)) feeds = ["soccer/uefa.champions"];
   else if (/premier league|england|angleterre/.test(normalized)) feeds = ["soccer/eng.1"];

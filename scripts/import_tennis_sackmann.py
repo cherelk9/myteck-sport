@@ -45,9 +45,9 @@ def make(rows):
 def main():
     account=os.environ.get("CLOUDFLARE_ACCOUNT_ID","").strip(); token=os.environ.get("CLOUDFLARE_API_TOKEN","").strip()
     if not account or not token: print("Missing Cloudflare credentials",file=sys.stderr); return 2
-    rows=[]; batch=[]; imported=skipped=0
+    valid=[]; skipped=0
     for tour,folder,prefix in (("ATP","atp","atp_matches_"),("WTA","wta","wta_matches_")):
-        for year in range(1968,2027):
+        for year in range(2010,2027):
             url=f"{BASE}/{folder}/{prefix}{year}.csv"
             try:
                 req=urllib.request.Request(url,headers={"User-Agent":"MYTECK-SPORT tennis history importer"})
@@ -56,18 +56,23 @@ def main():
                     for row in reader:
                         item=compact(tour,row)
                         if item is None: skipped+=1; continue
-                        rows.append(item)
-                        if len(rows)==10: batch.append(make(rows)); rows=[]
-                        if len(batch)==100:
-                            d1(account,token,batch); imported+=sum(len(x["params"])//9 for x in batch); batch=[]
-                            print(f"Imported {imported:,} tennis matches.")
+                        valid.append(item)
             except urllib.error.HTTPError as e:
                 if e.code!=404: raise
             print(f"Processed {tour} {year}.")
+    valid.sort(key=lambda item:item[5],reverse=True)
+    selected=valid[:40000]
+    rows=[]; batch=[]; imported=0
+    for item in selected:
+        rows.append(item)
+        if len(rows)==10: batch.append(make(rows)); rows=[]
+        if len(batch)==100:
+            d1(account,token,batch); imported+=sum(len(x["params"])//9 for x in batch); batch=[]
+            print(f"Imported {imported:,} tennis matches.")
     if rows: batch.append(make(rows))
     if batch: d1(account,token,batch); imported+=sum(len(x["params"])//9 for x in batch)
-    d1(account,token,[{"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_sport","tennis"]}])
-    print(f"Imported {imported:,} ATP/WTA matches; skipped {skipped:,}. M Tennis retraining requested.")
+    d1(account,token,[{"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_tennis","tennis"]}])
+    print(f"Imported {imported:,} of {len(valid):,} valid ATP/WTA matches (2010-2026, newest 40,000 cap); skipped {skipped:,}. M Tennis retraining requested.")
     print("Attribution: Jeff Sackmann, ATP/WTA data, CC BY-NC-SA 4.0. Non-commercial use only; share-alike obligations apply.")
     return 0
 if __name__=="__main__": raise SystemExit(main())

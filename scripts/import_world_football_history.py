@@ -31,12 +31,18 @@ def parse(row):
     comp=(row.get("competition_name") or row.get("competition_id") or "Football").strip()
     mid=(row.get("match_id") or "").strip() or hashlib.sha256("|".join((played.isoformat(),comp,home,away)).encode()).hexdigest()[:24]
     return ("wfd:"+mid,"football",comp,home,away,played.isoformat()+"T12:00:00.000Z",str(hg),str(ag),SOURCE)
+def select_tranche(rows, tranche, size=40000):
+    if tranche < 1 or size < 1: raise ValueError("tranche and size must be positive")
+    ordered=sorted(rows,key=lambda item:item[5],reverse=True)
+    start=(tranche-1)*size
+    return ordered[start:start+size]
+
 def make(rows):
     return {"sql":PREFIX+",".join(["("+",".join(["?"]*9)+")"]*len(rows))+" ON CONFLICT(fixture_key) DO NOTHING","params":[v for row in rows for v in row]}
 def main():
     account=os.environ.get("CLOUDFLARE_ACCOUNT_ID","").strip(); token=os.environ.get("CLOUDFLARE_API_TOKEN","").strip()
     if not account or not token: print("Missing Cloudflare credentials",file=sys.stderr); return 2
-    state=d1(account,token,[{"sql":"SELECT state_value FROM m_sports_model_state WHERE state_key = ?","params":["priority_import_done_world_football"]}])
+    state=d1(account,token,[{"sql":"SELECT state_value FROM m_sports_model_state WHERE state_key = ?","params":["priority_import_done_world_football_tranche_2"]}])
     if state["result"][0].get("results"):
         print("World Football Database import is already marked complete; skipping.")
         output=os.environ.get("GITHUB_OUTPUT")
@@ -61,9 +67,10 @@ def main():
         item=parse(row)
         if item is None: skipped+=1; continue
         valid.append(item)
-    # Import the newest 40,000 records in this daily run to stay within the free D1 write budget.
-    valid.sort(key=lambda item:item[5],reverse=True)
-    selected=valid[:40000]
+    # The first 40,000 newest rows were imported in tranche 1. Import the next
+    # 40,000 older rows in tranche 2; deterministic fixture keys + conflict
+    # handling keep this operation safe if upstream rows overlap.
+    selected=select_tranche(valid,2,40000)
     rows=[]; batch=[]; imported=0
     for item in selected:
         rows.append(item)
@@ -80,7 +87,7 @@ def main():
     output=os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=false\n")
-    print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (newest 40,000 cap); skipped {skipped:,}. M Football retraining requested.")
+    print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (second 40,000 tranche (older than tranche 1)); skipped {skipped:,}. M Football retraining requested.")
     print("Attribution: Matt Crawford, World Football Database, CC BY 4.0, DOI 10.5281/zenodo.24420784.")
     return 0
 if __name__=="__main__": raise SystemExit(main())

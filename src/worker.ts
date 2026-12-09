@@ -2345,7 +2345,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
-    .bind(runId, startedAt, "OpenFootball CC0 + SportScore/ESPN API + historique D1").run();
+    .bind(runId, startedAt, (syncSport || "football") + " · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1").run();
   try {
     await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
       .bind(startedAt).run();
@@ -2356,39 +2356,46 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     });
     const to = now.toISOString().slice(0, 10);
     const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-    if (refreshHistory) for (const sport of (syncSport && trainingSports.includes(syncSport) ? [syncSport] : trainingSports.slice(0, 4))) {
-      const days = sport === "football" ? 14 : 7;
+    // Each scheduled run trains exactly one discipline. A bootstrap without an
+    // explicit sport starts with football; the hourly scheduler cycles the rest.
+    const selectedSport = syncSport && trainingSports.includes(syncSport) ? syncSport : "football";
+    const modelProfile = getSportModelProfile(selectedSport);
+    if (!modelProfile) throw new Error("No dedicated model profile for " + selectedSport);
+    if (refreshHistory) {
+      const days = selectedSport === "football" ? 14 : 7;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {
-        let matches = await fetchSportScoreHistory(env, sport, from, to);
-        let source = "SportScore-" + sport;
-        if (!matches.length && ESPN_FEEDS[sport]) {
-          matches = await fetchEspnMatches(sport, from + "-" + to);
-          source = "ESPN-" + sport;
+        let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
+        let source = "SportScore-" + selectedSport;
+        if (!matches.length && ESPN_FEEDS[selectedSport]) {
+          matches = await fetchEspnMatches(selectedSport, from + "-" + to);
+          source = "ESPN-" + selectedSport;
         }
-        if (matches.length) await persistProviderFixtures(env, sport, source, matches);
-      } catch (error) { console.warn("M Sports history ingestion failed", sport, error); }
+        if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
+      } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
     }
+    const historyLimit = selectedSport === "basketball" || selectedSport === "baseball" ? 60000 : 30000;
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (
         SELECT id, sport, home, away, homeScore, awayScore, startsAt,
-               ROW_NUMBER() OVER (PARTITION BY sport, lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
+               ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
         FROM (
           SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
                  home_score AS homeScore, away_score AS awayScore, starts_at AS startsAt, 0 AS sourceRank
-          FROM m_sports_training_fixtures
+          FROM m_sports_training_fixtures WHERE sport = ?
           UNION ALL
           SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
                  f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt, 1 AS sourceRank
           FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-          WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+          WHERE f.sport_id = ? AND lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed')
+            AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
             AND date(f.starts_at) >= date('now', '-3 years')
         )
       )
       WHERE rowNumber = 1
-      ORDER BY startsAt ASC LIMIT 30000
-    `).all<LearningFixture>();
+      ORDER BY startsAt ASC LIMIT ${historyLimit}
+    `).bind(selectedSport, selectedSport).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {
       await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, status = 'insufficient_data', error_message = ? WHERE id = ?")
@@ -2399,36 +2406,49 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     }
     const trained = trainEloModel(fixtures);
     const validationIsLargeEnough = trained.validationCount >= 30;
-    await env.DB.prepare("DELETE FROM m_sports_team_ratings").run();
+    const sourceRows = await env.DB.prepare("SELECT source, COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ? GROUP BY source ORDER BY total DESC").bind(selectedSport).all<{source:string;total:number}>();
+    const dataSources = (sourceRows.results ?? []).map(row => row.source + " (" + row.total + ")").join(" · ") || "Résultats D1 / API non archivés";
+    const previousValidationState = await env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("validation_by_sport").first<{state_value:string}>();
+    let mergedValidation: Record<string, unknown> = {};
+    try { mergedValidation = JSON.parse(previousValidationState?.state_value || "{}"); } catch { mergedValidation = {}; }
+    Object.assign(mergedValidation, trained.validationBySport);
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport).run();
     const ratingStatements = trained.ratings.map(row => env.DB.prepare(
       "INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)"
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Calibrated Elo v7"],
-      ["algorithm", "Elo adaptatif prudent (K 24–28) + probabilités partagées entre entraînement et production + prior de nul modéré + validation par résultat"],
+      ["model_version", modelProfile.id + " " + modelProfile.version],
+      ["model_version_" + selectedSport, modelProfile.id + " " + modelProfile.version],
+      ["algorithm", modelProfile.algorithm],
       ["sample_count", String(trained.sampleCount)],
+      ["sample_count_" + selectedSport, String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
+      ["train_count_" + selectedSport, String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
+      ["validation_count_" + selectedSport, String(trained.validationCount)],
       ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
+      ["accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
       ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
       ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
-      ["validation_by_sport", JSON.stringify(trained.validationBySport)],
+      ["validation_by_sport", JSON.stringify(mergedValidation)],
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
+      ["brier_score_" + selectedSport, !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
+      ["trained_at_" + selectedSport, trained.trainedAt],
       ["last_attempt_at", startedAt],
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["data_sources", "OpenFootball CC0 (2014-2027, championnats européens + UEFA Champions League) + SportScore/ESPN + résultats D1 ; données compactes de scores finaux"],
+      ["data_sources", dataSources],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
       "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
     ).bind(key, value)));
-    await env.CACHE.delete("m-sports:ratings:v1:all").catch(() => undefined);
-    for (const sport of Object.keys(SPORTS)) await env.CACHE.delete("m-sports:ratings:v1:" + sport).catch(() => undefined);
+    await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
+    await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
     await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
       .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
   } catch (error) {
@@ -2563,14 +2583,19 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
       const minute = now.getUTCMinutes();
-      if (minute % 5 === 0) await syncLiveEvents(this.env);
+      const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+      const requestedTraining = await this.env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("training_requested_sport").first<{state_value:string}>();
+      if (requestedTraining?.state_value && trainingSports.includes(requestedTraining.state_value)) {
+        const requestedSport = requestedTraining.state_value;
+        await runMSportsTraining(this.env, requestedSport);
+        await this.env.DB.prepare("DELETE FROM m_sports_model_state WHERE state_key = ?").bind("training_requested_sport").run();
+      } else if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
       else if (minute === 6) {
         // Train one sport every hour instead of every three hours. With eight
         // sports, each discipline is refreshed every eight hours; 24-hour
         // history caches prevent a matching increase in upstream API traffic.
-        const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         const sport = trainingSports[now.getUTCHours() % trainingSports.length];
         const learningKey = "m-sports:training:" + now.toISOString().slice(0, 13) + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {

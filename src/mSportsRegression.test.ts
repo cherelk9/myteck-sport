@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trainEloModel, eloOutcomeProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { teamIdentity } from "./analysis";
 
 describe("M Sports training data integrity", () => {
   it("does not collapse two same-day fixtures in separate kickoff windows", () => {
@@ -90,5 +91,28 @@ describe("OpenFootball compact historical ingestion", () => {
       awayScore: 3,
       source: "OpenFootball · CC0"
     });
+  });
+});
+
+describe("sport-specific historical identity and training", () => {
+  it("matches NBA franchise aliases between historical and live provider names", () => {
+    expect(teamIdentity("Los Angeles Lakers")).toBe(teamIdentity("Lakers"));
+    expect(teamIdentity("Golden State Warriors")).toBe(teamIdentity("Warriors"));
+    expect(teamIdentity("Philadelphia 76ers")).toBe(teamIdentity("Sixers"));
+    expect(teamIdentity("Oklahoma City Thunder")).toBe(teamIdentity("Seattle SuperSonics"));
+  });
+
+  it("can train one sport without creating ratings for another sport", () => {
+    const fixtures: LearningFixture[] = Array.from({ length: 12 }, (_, index) => ({
+      id: "nba-" + index, sport: "basketball",
+      home: index % 2 ? "Boston Celtics" : "Los Angeles Lakers",
+      away: index % 2 ? "Los Angeles Lakers" : "Boston Celtics",
+      homeScore: 100 + index, awayScore: 90 + (index % 3),
+      startsAt: new Date(Date.UTC(2024, 0, index + 1)).toISOString()
+    }));
+    const trained = trainEloModel(fixtures);
+    expect(trained.ratings.length).toBeGreaterThan(0);
+    expect(trained.ratings.every(row => row.sport === "basketball")).toBe(true);
+    expect(Object.keys(trained.validationBySport).every(sport => sport === "basketball")).toBe(true);
   });
 });

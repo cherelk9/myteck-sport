@@ -2375,7 +2375,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
       } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
     }
-    const historyLimit = selectedSport === "basketball" || selectedSport === "baseball" ? 60000 : 30000;
+    const historyLimit = ["football", "basketball", "tennis", "baseball"].includes(selectedSport) ? 60000 : 30000;
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (
@@ -2395,7 +2395,9 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         )
       )
       WHERE rowNumber = 1
-      ORDER BY startsAt ASC LIMIT ${historyLimit}
+      ORDER BY startsAt DESC LIMIT ${historyLimit}
+    )
+    ORDER BY startsAt ASC
     `).bind(selectedSport, selectedSport).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {

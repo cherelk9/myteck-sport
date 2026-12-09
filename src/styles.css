@@ -1240,3 +1240,31 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
   max-width:none;
  }
 }
+
+
+/* Fix iOS horizontal sport selector on the Pronostic IA page.
+   Grid children default to min-width:auto, which can expand the track
+   to the full intrinsic width and leave no scrollable viewport. */
+.ai-ticket-controls,
+.ai-ticket-controls>div,
+.ai-ticket-controls .daily-analysis-sports{
+  min-width:0;
+  max-width:100%;
+  width:100%;
+}
+.ai-ticket-controls .daily-analysis-sports{
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  overflow-y:hidden;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior-x:contain;
+  touch-action:pan-x;
+  scrollbar-width:none;
+}
+.ai-ticket-controls .daily-analysis-sports::-webkit-scrollbar{
+  display:none;
+}
+.ai-ticket-controls .daily-sport-chip{
+  flex:0 0 auto;
+  white-space:nowrap;
+}

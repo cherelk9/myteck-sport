@@ -207,7 +207,6 @@ export default {
     if (url.pathname === "/api/scheduler/start" && request.method === "POST") {
       const scheduler = env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global"));
       const nextAlarm = await scheduler.start();
-      await env.CACHE.put("sports-scheduler:bootstrapped", "1", { expirationTtl: 7 * 86400 });
       return Response.json({ started: true, nextAlarm: new Date(nextAlarm).toISOString() }, { headers: JSON_HEADERS });
     }
 
@@ -2525,12 +2524,10 @@ let schedulerBootstrapPromise: Promise<void> | null = null;
 async function ensureSportsScheduler(env: Env): Promise<void> {
   if (!schedulerBootstrapPromise) {
     schedulerBootstrapPromise = (async () => {
-      const bootKey = "sports-scheduler:bootstrapped";
       const scheduler = env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global"));
-      // KV is only a bootstrap marker, not proof that the Durable Object alarm
-      // still exists after a deployment or an interrupted scheduler run.
+      // Check the Durable Object itself. Avoid a KV write here: the alarm is
+      // durable and KV write quotas should not be a prerequisite for scheduling.
       if (await scheduler.status() === null) await scheduler.start();
-      await env.CACHE.put(bootKey, "1", { expirationTtl: 7 * 86400 });
     })();
   }
   try {

@@ -120,7 +120,7 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
 
 
 function isMDialogueInScope(question: string, history: AIMessage[]): boolean {
-  const applicationScope = /\\b(myteck|m dialogue|m predictions|m sports|m statistics|m hello|application|appli|app|interface|page|menu|bouton|fonctionnalit|navigation|profil|compte|connexion|notification|alerte|réglage|paramètre|parametre|erreur|bug|affichage|écran|ecran|prédiction|prediction|pronostic|statistique|score|résultat|resultat|match|rencontre|compétition|competition|calendrier|classement|équipe|equipe|joueur|football|basketball|basket|tennis|rugby|cricket|hockey|baseball|formule|modèle|modele|elo|analyse sportive)\\b/i;
+  const applicationScope = /\b(myteck|m dialogue|m predictions|m sports|m statistics|m hello|application|appli|app|interface|page|menu|bouton|fonctionnalit|navigation|profil|compte|connexion|notification|alerte|réglage|paramètre|parametre|erreur|bug|affichage|écran|ecran|prédiction|prediction|pronostic|statistique|score|résultat|resultat|match|rencontre|compétition|competition|calendrier|classement|équipe|equipe|joueur|football|basketball|basket|tennis|rugby|cricket|hockey|baseball|formule|modèle|modele|elo|analyse sportive)\b/i;
   if (applicationScope.test(question)) return true;
   return history.slice(-8).some(message => message.role === "user" && applicationScope.test(message.content));
 }

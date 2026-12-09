@@ -63,6 +63,13 @@ function expectedScore(difference: number): number {
 function outcome(homeScore: number, awayScore: number): number {
   return homeScore > awayScore ? 1 : homeScore < awayScore ? 0 : 0.5;
 }
+
+/** FiveThirtyEight-style margin-of-victory multiplier for basketball Elo updates. */
+export function marginOfVictoryMultiplier(homeScore: number, awayScore: number, ratingDifference: number): number {
+  const margin = Math.abs(homeScore - awayScore);
+  if (!Number.isFinite(margin) || !Number.isFinite(ratingDifference) || margin <= 0) return 1;
+  return Math.log(margin + 1) * (2.2 / (2.2 + 0.001 * Math.abs(ratingDifference)));
+}
 export function eloOutcomeProbabilities(homeRating: number, awayRating: number, sport: string): number[] {
   const profile = getSportModelProfile(sport);
   if (!profile) return [];
@@ -200,7 +207,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
     const adaptiveK = Math.max(profile.kFactor * 0.82, profile.kFactor - Math.min(20, experience) * 0.2);
-    const delta = adaptiveK * (actualHome - expectedHome);
+    const marginMultiplier = fixture.sport === "basketball"
+      ? marginOfVictoryMultiplier(fixture.homeScore, fixture.awayScore, homeRating - awayRating)
+      : 1;
+    const delta = adaptiveK * marginMultiplier * (actualHome - expectedHome);
     ratings.set(homeKey, homeRating + delta);
     ratings.set(awayKey, awayRating - delta);
     counts.set(homeKey, (counts.get(homeKey) ?? 0) + 1);

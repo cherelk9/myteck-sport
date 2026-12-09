@@ -31,6 +31,12 @@ def parse(row):
     comp=(row.get("competition_name") or row.get("competition_id") or "Football").strip()
     mid=(row.get("match_id") or "").strip() or hashlib.sha256("|".join((played.isoformat(),comp,home,away)).encode()).hexdigest()[:24]
     return ("wfd:"+mid,"football",comp,home,away,played.isoformat()+"T12:00:00.000Z",str(hg),str(ag),SOURCE)
+def select_tranche(rows, tranche, size=40000):
+    if tranche < 1 or size < 1: raise ValueError("tranche and size must be positive")
+    ordered=sorted(rows,key=lambda item:item[5],reverse=True)
+    start=(tranche-1)*size
+    return ordered[start:start+size]
+
 def make(rows):
     return {"sql":PREFIX+",".join(["("+",".join(["?"]*9)+")"]*len(rows))+" ON CONFLICT(fixture_key) DO NOTHING","params":[v for row in rows for v in row]}
 def main():
@@ -64,8 +70,7 @@ def main():
     # The first 40,000 newest rows were imported in tranche 1. Import the next
     # 40,000 older rows in tranche 2; deterministic fixture keys + conflict
     # handling keep this operation safe if upstream rows overlap.
-    valid.sort(key=lambda item:item[5],reverse=True)
-    selected=valid[40000:80000]
+    selected=select_tranche(valid,2,40000)
     rows=[]; batch=[]; imported=0
     for item in selected:
         rows.append(item)

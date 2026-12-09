@@ -17,6 +17,9 @@ type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
+type ModelCompetitionInsight = {name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number;averageScorePerMatch:number};
+type ModelPredictionInsight = {id:string;sport:string;game:string;competition:string;startsAt:string;homePct:number;drawPct:number|null;awayPct:number;favorite:string;confidence:string;explanation:string};
+type MModelInsights = {sport:string;generatedAt:string;periodDays:number;summary:{finishedMatches:number;upcomingMatches:number;teamsRated:number;competitions:number;averageScorePerMatch:number|null;homeWinPct:number|null;drawPct:number|null;awayWinPct:number|null};predictionSummary:{computed:number;averageTopProbability:number|null;highConfidence:number};validation:{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}|null;topTeams:Array<{name:string;sport:string;rating:number;matches:number}>;competitions:ModelCompetitionInsight[];predictions:ModelPredictionInsight[];notice:string};
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 type Competition = { sport: string; slug: string; name: string };
 const competitions: Competition[] = [
@@ -277,7 +280,10 @@ export default function App() {
   const [historyProvider, setHistoryProvider] = useState("");
   const [historyCoverage, setHistoryCoverage] = useState<{from:string;to:string;requestedDays:number;coverageDays:number}>({from:"",to:"",requestedDays:90,coverageDays:0});
   const [aiCenterTab, setAiCenterTab] = useState<"stats"|"picks">("stats");
-  const [aiCenterSport, setAiCenterSport] = useState("all");
+  const [aiCenterSport, setAiCenterSport] = useState("football");
+  const [mModelInsights, setMModelInsights] = useState<MModelInsights | null>(null);
+  const [mModelInsightsLoading, setMModelInsightsLoading] = useState(false);
+  const [mModelInsightsError, setMModelInsightsError] = useState("");
   const [aiCenterStats, setAiCenterStats] = useState<{total:number;upcoming:number;bySport:Array<{sport:string;total:number;upcoming:number}>;note:string}|null>(null);
   const [aiCenterPicks, setAiCenterPicks] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string}>>([]);
   const [aiCenterHistory, setAiCenterHistory] = useState<Array<{id:string;sport:string;league:string;game:string;gameTimeUtc:string|null;market:string;selection:string;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;provider:string;resultStatus:string;predictionResult:string|null;actualOutcome:string|null;actualHomeScore:number|null;actualAwayScore:number|null}>>([]);
@@ -322,13 +328,15 @@ export default function App() {
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
-  const [newsQuery, setNewsQuery] = useState("sports actualités blessures injury");
-  const [newsSearchTerm, setNewsSearchTerm] = useState("sports actualités blessures injury");
+  const [newsQuery, setNewsQuery] = useState("");
+  const [newsSearchTerm, setNewsSearchTerm] = useState("");
   const [newsArticles, setNewsArticles] = useState<NewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = useState(false);
   const [newsError, setNewsError] = useState("");
   const [newsNotice, setNewsNotice] = useState("");
   const [newsProvider, setNewsProvider] = useState("");
+  const [newsSportFilter, setNewsSportFilter] = useState("all");
+  const [newsCompetitionFilter, setNewsCompetitionFilter] = useState("all");
   const [standingsPayload, setStandingsPayload] = useState<unknown>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
   const [standingsError, setStandingsError] = useState("");
@@ -347,7 +355,9 @@ export default function App() {
   const [aiError, setAiError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [picksSport, setPicksSport] = useState("football");
-  const [picksLeague, setPicksLeague] = useState("epl");
+  const [picksLeague, setPicksLeague] = useState("all");
+  const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
+  const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ game: string; gameTimeUtc: string | null; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; confidence: string; verdict: string; leanOnly: boolean }>>([]);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [picksLoading, setPicksLoading] = useState(false);
@@ -531,6 +541,19 @@ export default function App() {
   }, [activePage, historySport, online]);
 
   useEffect(() => {
+    if (activePage !== "ai-center" || aiCenterTab !== "stats" || !online) return;
+    let cancelled = false;
+    setMModelInsightsLoading(true);
+    setMModelInsightsError("");
+    fetch("/api/intelligence/insights?sport=" + encodeURIComponent(aiCenterSport), { cache: "no-store" })
+      .then(async response => { const payload = await response.json() as MModelInsights & {error?:string}; if (!response.ok) throw new Error(payload.error || "Statistiques du modèle indisponibles."); return payload; })
+      .then(payload => { if (!cancelled) setMModelInsights(payload); })
+      .catch(error => { if (!cancelled) setMModelInsightsError(error instanceof Error ? error.message : "Statistiques du modèle indisponibles."); })
+      .finally(() => { if (!cancelled) setMModelInsightsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, aiCenterTab, aiCenterSport, online]);
+
+  useEffect(() => {
     if (activePage !== "ai-center" && activePage !== "bilan") return;
     let cancelled = false;
     setAiCenterLoading(true); setAiCenterError("");
@@ -675,6 +698,20 @@ export default function App() {
       .finally(() => { if (!cancelled) setNewsLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, newsSearchTerm, online]);
+
+  useEffect(() => {
+    if (activePage !== "picks" || !online) return;
+    let cancelled = false;
+    setPicksCompetitionsLoading(true);
+    fetch("/api/picks/competitions?sport=" + encodeURIComponent(picksSport), { cache: "no-store" })
+      .then(async response => { const payload = await response.json() as {competitions?:typeof picksCompetitions;error?:string}; if (!response.ok) throw new Error(payload.error || "Compétitions indisponibles."); return payload; })
+      .then(payload => { if (!cancelled) { setPicksCompetitions(payload.competitions ?? []); setPicksLeague("all"); } })
+      .catch(() => { if (!cancelled) setPicksCompetitions([]); })
+      .finally(() => { if (!cancelled) setPicksCompetitionsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activePage, picksSport, online]);
+
+
 
   useEffect(() => {
     let cancelled = false;
@@ -1066,7 +1103,14 @@ export default function App() {
       const response = await fetch("/api/m-dialogue/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, sport: analysisSport, history: previous }) });
       const payload = await response.json() as { answer?: string; error?: string };
       if (!response.ok) throw new Error(payload.error || "M Dialogue est momentanément indisponible.");
-      setDialogueMessages(current => { const updated = [...current, { role: "assistant" as const, content: payload.answer || "Je n’ai pas pu formuler de réponse." }]; try { localStorage.setItem("myteck-sport-dialogue-v1", JSON.stringify(updated)); } catch { /* storage unavailable */ } return updated; });
+      const answer = payload.answer || "Je n’ai pas pu formuler de réponse.";
+      setDialogueMessages(current => [...current, { role: "assistant", content: "" }]);
+      for (let offset = 0; offset < answer.length; offset += 4) {
+        await new Promise(resolve => window.setTimeout(resolve, 14));
+        const partial = answer.slice(0, offset + 4);
+        setDialogueMessages(current => { const updated = [...current]; const last = updated.length - 1; if (last >= 0 && updated[last].role === "assistant") updated[last] = { ...updated[last], content: partial }; return updated; });
+      }
+      setDialogueMessages(current => { try { localStorage.setItem("myteck-sport-dialogue-v1", JSON.stringify(current)); } catch { /* storage unavailable */ } return current; });
     } catch (error) { setDialogueError(error instanceof Error ? error.message : "Impossible de joindre M Dialogue."); }
     finally { setDialogueLoading(false); }
   };

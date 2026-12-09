@@ -116,3 +116,17 @@ describe("sport-specific historical identity and training", () => {
     expect(Object.keys(trained.validationBySport).every(sport => sport === "basketball")).toBe(true);
   });
 });
+
+describe("M Football draw calibration", () => {
+  it("allows a balanced football fixture to select a draw", () => {
+    const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
+    expect(probabilities).toHaveLength(3);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+  });
+
+  it("does not force a draw when one football team has a large Elo advantage", () => {
+    const probabilities = eloOutcomeProbabilities(1800, 1200, "football");
+    expect(probabilities[0]).toBeGreaterThan(probabilities[1]);
+  });
+});

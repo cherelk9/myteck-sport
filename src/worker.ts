@@ -2526,8 +2526,12 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     const message = String(error).slice(0, 500);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
       .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
-    await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
-      .bind(message).run().catch(() => undefined);
+    const failedSport = syncSport && getSportModelProfile(syncSport) ? syncSport : "football";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind(message),
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind("last_error_" + failedSport, message),
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, 'error') ON CONFLICT(state_key) DO UPDATE SET state_value = 'error', updated_at = CURRENT_TIMESTAMP").bind("training_status_" + failedSport)
+    ]).catch(() => undefined);
     console.error("M Sports training failed", error);
   }
 }

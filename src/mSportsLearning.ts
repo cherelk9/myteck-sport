@@ -173,7 +173,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
     const profile = getSportModelProfile(fixture.sport)!;
     const probs = eloOutcomeProbabilities(homeRating + adjustment, awayRating, fixture.sport);
-    const actual = fixture.sport === "football" || fixture.sport === "rugby"
+    const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
       : fixture.homeScore > fixture.awayScore ? 0 : 1;
     if (index >= split) {

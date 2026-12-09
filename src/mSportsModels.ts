@@ -29,8 +29,8 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   },
   tennis: {
     sport: "tennis", id: "m-tennis", name: "M Tennis",
-    algorithm: "Elo chronologique adaptatif · duel individuel sans marché nul",
-    version: "1.0.0", homeAdvantage: 10, kFactor: 26, minimumTeamMatches: 3,
+    algorithm: "Elo chronologique neutre · ATP/WTA · duel individuel sans marché nul",
+    version: "1.1.0", homeAdvantage: 0, kFactor: 26, minimumTeamMatches: 3,
     drawBase: 0, drawCap: 0, drawDecay: 650
   },
   baseball: {

@@ -130,3 +130,9 @@ describe("M Football draw calibration", () => {
     expect(probabilities[0]).toBeGreaterThan(probabilities[1]);
   });
 });
+
+describe("M Tennis neutral court calibration", () => {
+  it("does not apply an artificial home advantage to either player", () => {
+    expect(eloOutcomeProbabilities(1500, 1500, "tennis")).toEqual([0.5, 0.5]);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSportModelProfile, SPORT_MODEL_REGISTRY } from "./mSportsModels";
+import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 
 describe("isolated sport model registry", () => {
   it("provides a distinct identity and calibration for every trained discipline", () => {
@@ -53,5 +53,14 @@ describe("sport-specific model inference", () => {
 
   it("refuses to silently use football when a sport has no dedicated model", () => {
     expect(buildPrediction({status:"Scheduled",home_form:"WWD",away_form:"LLW"},"unregistered")).toBeNull();
+  });
+});
+
+describe("model validation publication threshold", () => {
+  it("does not publish accuracy from tiny samples", () => {
+    expect(hasReliableValidationSample(2)).toBe(false);
+    expect(hasReliableValidationSample(5)).toBe(false);
+    expect(hasReliableValidationSample(VALIDATION_MINIMUM_SAMPLE_COUNT - 1)).toBe(false);
+    expect(hasReliableValidationSample(VALIDATION_MINIMUM_SAMPLE_COUNT)).toBe(true);
   });
 });

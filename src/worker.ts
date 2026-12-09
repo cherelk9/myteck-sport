@@ -2406,6 +2406,8 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     }
     const trained = trainEloModel(fixtures);
     const validationIsLargeEnough = trained.validationCount >= 30;
+    const sourceRows = await env.DB.prepare("SELECT source, COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ? GROUP BY source ORDER BY total DESC").bind(selectedSport).all<{source:string;total:number}>();
+    const dataSources = (sourceRows.results ?? []).map(row => row.source + " (" + row.total + ")").join(" · ") || "Résultats D1 / API non archivés";
     const previousValidationState = await env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("validation_by_sport").first<{state_value:string}>();
     let mergedValidation: Record<string, unknown> = {};
     try { mergedValidation = JSON.parse(previousValidationState?.state_value || "{}"); } catch { mergedValidation = {}; }
@@ -2439,7 +2441,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["data_sources", "OpenFootball CC0 (football) + SportScore/ESPN + résultats D1 ; données compactes filtrées par sport"],
+      ["data_sources", dataSources],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(

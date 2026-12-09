@@ -15,7 +15,7 @@ def d1(account,token,statements):
             with urllib.request.urlopen(req,timeout=90) as r: data=json.loads(r.read())
             if not data.get("success"): raise RuntimeError(str(data.get("errors",data))[:2000])
             if any(not x.get("success",False) for x in data.get("result",[])): raise RuntimeError(str(data["result"][:2])[:2000])
-            return
+            return data
         except Exception as e:
             error=e
             if n<3: time.sleep(2**n)
@@ -45,6 +45,10 @@ def make(rows):
 def main():
     account=os.environ.get("CLOUDFLARE_ACCOUNT_ID","").strip(); token=os.environ.get("CLOUDFLARE_API_TOKEN","").strip()
     if not account or not token: print("Missing Cloudflare credentials",file=sys.stderr); return 2
+    state=d1(account,token,[{"sql":"SELECT state_value FROM m_sports_model_state WHERE state_key = ?","params":["priority_import_done_tennis"]}])
+    if state["result"][0].get("results"):
+        print("Sackmann tennis import is already marked complete; skipping.")
+        return 0
     valid=[]; skipped=0
     for tour,folder,prefix in (("ATP","atp","atp_matches_"),("WTA","wta","wta_matches_")):
         for year in range(2010,2027):
@@ -71,7 +75,10 @@ def main():
             print(f"Imported {imported:,} tennis matches.")
     if rows: batch.append(make(rows))
     if batch: d1(account,token,batch); imported+=sum(len(x["params"])//9 for x in batch)
-    d1(account,token,[{"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_tennis","tennis"]}])
+    d1(account,token,[
+        {"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["priority_import_done_tennis","1"]},
+        {"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_tennis","tennis"]}
+    ])
     print(f"Imported {imported:,} of {len(valid):,} valid ATP/WTA matches (2010-2026, newest 40,000 cap); skipped {skipped:,}. M Tennis retraining requested.")
     print("Attribution: Jeff Sackmann, ATP/WTA data, CC BY-NC-SA 4.0. Non-commercial use only; share-alike obligations apply.")
     return 0

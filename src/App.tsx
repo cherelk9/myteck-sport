@@ -1322,8 +1322,8 @@ export default function App() {
         const ticketDefinitions=[
           {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Les sélections les mieux évaluées par le modèle, avec un seuil de confiance renforcé.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=65).slice(0,10)},
           {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Un compromis entre probabilité estimée et diversité des rencontres.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=55).slice(0,10)},
-          {id:"ambitious",name:"Ticket ambitieux",tag:"COTE THÉORIQUE PLUS ÉLEVÉE",description:"Des choix plus audacieux, retenus uniquement parmi les probabilités calculables.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=45)].sort((a,b)=>(a.fairOdds??0)-(b.fairOdds??0)).slice(0,10)},
-          {id:"strategy",name:"Ticket stratégique",tag:"SÉLECTION OPTIMISÉE",description:"Une sélection distincte privilégiant les meilleures notes de confiance et la qualité des données.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=52)].sort((a,b)=>{const rank=(v:string)=>v==="bonne"?3:v==="moyenne"?2:1;return rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)}).slice(0,10)}
+          {id:"ambitious",name:"Ticket ambitieux",tag:"COTE THÉORIQUE PLUS ÉLEVÉE",description:"Des choix plus audacieux, retenus uniquement parmi les probabilités calculables.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=45)].sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0)).slice(0,10)},
+          {id:"strategy",name:"Ticket stratégique",tag:"SÉLECTION OPTIMISÉE",description:"Une sélection distincte privilégiant les meilleures notes de confiance et la qualité des données.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=52)].sort((a,b)=>{const rank=(v:string)=>v==="bonne"?3:v==="modérée"?2:1;return rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)}).slice(0,10)}
         ];
         const sportName=SPORT_CATALOG.find(s=>s.slug===picksSport)?.name??picksSport;
         return <section className="ai-ticket-page section">

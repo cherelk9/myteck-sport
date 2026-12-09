@@ -42,10 +42,16 @@ def main():
     reader=csv.DictReader(io.StringIO(raw,newline=""),dialect=dialect)
     required={"date","home_team","away_team","home_goals","away_goals"}
     if not required.issubset(set(reader.fieldnames or [])): raise RuntimeError("Unexpected WFD CSV columns: "+str(reader.fieldnames))
-    rows=[]; batch=[]; imported=skipped=0
+    valid=[]; skipped=0
     for row in reader:
         item=parse(row)
         if item is None: skipped+=1; continue
+        valid.append(item)
+    # Import the newest 40,000 records in this daily run to stay within the free D1 write budget.
+    valid.sort(key=lambda item:item[5],reverse=True)
+    selected=valid[:40000]
+    rows=[]; batch=[]; imported=0
+    for item in selected:
         rows.append(item)
         if len(rows)==10: batch.append(make(rows)); rows=[]
         if len(batch)==100:
@@ -53,8 +59,8 @@ def main():
             print(f"Imported {imported:,} football matches.")
     if rows: batch.append(make(rows))
     if batch: d1(account,token,batch); imported+=sum(len(x["params"])//9 for x in batch)
-    d1(account,token,[{"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_sport","football"]}])
-    print(f"Imported {imported:,} WFD matches; skipped {skipped:,}. M Football retraining requested.")
+    d1(account,token,[{"sql":"INSERT INTO m_sports_model_state(state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP","params":["training_requested_football","football"]}])
+    print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (newest 40,000 cap); skipped {skipped:,}. M Football retraining requested.")
     print("Attribution: Matt Crawford, World Football Database, CC BY 4.0, DOI 10.5281/zenodo.24420784.")
     return 0
 if __name__=="__main__": raise SystemExit(main())

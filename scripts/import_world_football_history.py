@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Import World Football Database's CC BY 4.0 historical match results."""
-import csv, hashlib, io, json, os, sys, time, urllib.request
+import csv, hashlib, io, json, os, sys, time, urllib.request, zipfile
 from datetime import date
 DATABASE_ID="6530b19f-fa12-436e-a081-c8d7ed42d15e"
-URL="https://huggingface.co/datasets/mattcrawford/world-football-match-results/resolve/main/data/matches.csv?download=true"
+URL="https://huggingface.co/datasets/mattcrawford/world-football-match-results/resolve/main/wfd-match-results-v1.0.0.zip"
+EXPECTED_SHA256="cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8"
 SOURCE="World Football Database · Matt Crawford · CC BY 4.0 · DOI 10.5281/zenodo.24420784"
 PREFIX="INSERT INTO m_sports_training_fixtures (fixture_key,sport,competition,home_team,away_team,starts_at,home_score,away_score,source) VALUES "
 def d1(account,token,statements):
@@ -43,7 +44,13 @@ def main():
             with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=true\n")
         return 0
     req=urllib.request.Request(URL,headers={"User-Agent":"MYTECK-SPORT historical football importer","Accept":"text/csv"})
-    with urllib.request.urlopen(req,timeout=180) as response: raw=response.read().decode("utf-8-sig")
+    with urllib.request.urlopen(req,timeout=180) as response: archive_bytes=response.read()
+    digest=hashlib.sha256(archive_bytes).hexdigest()
+    if digest != EXPECTED_SHA256: raise RuntimeError("World Football Database archive SHA-256 mismatch: "+digest)
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        csv_names=[name for name in archive.namelist() if name.lower().endswith("matches.csv")]
+        if not csv_names: raise RuntimeError("No matches.csv found in World Football Database archive")
+        raw=archive.read(csv_names[0]).decode("utf-8-sig")
     try: dialect=csv.Sniffer().sniff(raw[:8192],delimiters=",;\t")
     except csv.Error: dialect=csv.excel
     reader=csv.DictReader(io.StringIO(raw,newline=""),dialect=dialect)

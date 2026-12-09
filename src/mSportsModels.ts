@@ -19,7 +19,7 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
     sport: "football", id: "m-football", name: "M Football",
     algorithm: "Elo chronologique adaptatif · calibration 1X2 renforcée du match nul",
     version: "1.1.0", homeAdvantage: 45, kFactor: 28, minimumTeamMatches: 3,
-    drawBase: 0.36, drawCap: 0.42, drawDecay: 900
+    drawBase: 0.37, drawCap: 0.42, drawDecay: 900
   },
   basketball: {
     sport: "basketball", id: "m-basketball", name: "M Basketball",

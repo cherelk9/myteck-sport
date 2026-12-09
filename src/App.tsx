@@ -1363,8 +1363,8 @@ export default function App() {
       </section>
       {activePage === "profile" && <section className="profile-page section">
         <div className="profile-hero"><div className="eyebrow">ESPACE PERSONNEL · PRIVÉ</div><h1>Mon <span>profil</span></h1><p>Les informations ci-dessous sont enregistrées localement sur cet appareil. Le profil multi-appareils sera relié à tes comptes privés lors de la configuration de l'accès sécurisé.</p></div>
-        <div className="profile-card"><div className="profile-avatar">{profile.fullName.trim() ? profile.fullName.trim().split(/\s+/).slice(0,2).map((part) => part[0]).join("").toUpperCase() : "ME"}</div><div><h2>{profile.fullName || "Mon espace MYTECK"}</h2><p>{profile.bio || "Présente-toi en quelques mots."}</p></div></div>
-        <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem(profileStorageKey,JSON.stringify(profile)); setProfileSaved(true); window.setTimeout(()=>setProfileSaved(false),2500); }}>
+        <div className="profile-card"><div className="profile-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></div><div className="profile-card-copy"><h2>{profile.fullName || "Mon espace MYTECK"}</h2><p>{profile.bio || "Présente-toi en quelques mots."}</p><small><i className={online?"is-online":"is-offline"}/>{online?"En ligne":"Hors ligne"}</small></div><button className="profile-edit-toggle" type="button" onClick={()=>setProfileEditing(value=>!value)} aria-expanded={profileEditing}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19.8 7.7a2.1 2.1 0 0 0-3-3L4 16.5zM14.8 6.7l3 3"/></svg>{profileEditing?"Fermer":"Modifier"}</button></div>
+        {profileEditing && <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem(profileStorageKey,JSON.stringify(profile)); setProfileSaved(true); setProfileEditing(false); window.setTimeout(()=>setProfileSaved(false),2500); }}>
           <label>Nom et prénom<input value={profile.fullName} onChange={e=>setProfile({...profile,fullName:e.target.value})} placeholder="Ton nom complet"/></label>
           <label>Courte présentation<textarea value={profile.bio} onChange={e=>setProfile({...profile,bio:e.target.value})} maxLength={240} placeholder="Quelques mots sur toi…"/></label>
           <label>Ville / pays<input value={profile.city} onChange={e=>setProfile({...profile,city:e.target.value})} placeholder="Ex. Yaoundé, Cameroun"/></label>
@@ -1372,7 +1372,8 @@ export default function App() {
           <label>Numéro BetPower<input type="tel" value={profile.betPowerPhone} onChange={e=>setProfile({...profile,betPowerPhone:e.target.value})} placeholder="Ton numéro BetPower"/></label>
           <label>Sport préféré<input value={profile.favoriteSports} onChange={e=>setProfile({...profile,favoriteSports:e.target.value})} placeholder="Football, basketball…"/></label>
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}
-        </form>
+        </form>}
+        {profileSaved && <span className="profile-saved profile-saved-outside">Profil enregistré sur cet appareil ✓</span>}
         <div className="profile-security-note">{authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
       </section>}
       {activePage === "news" && <section className="news-page section" id="news">

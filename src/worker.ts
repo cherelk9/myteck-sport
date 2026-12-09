@@ -2345,7 +2345,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
-    .bind(runId, startedAt, "OpenFootball CC0 + SportScore/ESPN API + historique D1").run();
+    .bind(runId, startedAt, (syncSport || "football") + " · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1").run();
   try {
     await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
       .bind(startedAt).run();
@@ -2417,22 +2417,29 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
       ["model_version", modelProfile.id + " " + modelProfile.version],
+      ["model_version_" + selectedSport, modelProfile.id + " " + modelProfile.version],
       ["algorithm", modelProfile.algorithm],
       ["sample_count", String(trained.sampleCount)],
+      ["sample_count_" + selectedSport, String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
+      ["train_count_" + selectedSport, String(trained.trainCount)],
       ["validation_count", String(trained.validationCount)],
+      ["validation_count_" + selectedSport, String(trained.validationCount)],
       ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
+      ["accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
       ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
       ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
       ["validation_by_sport", JSON.stringify(mergedValidation)],
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
+      ["brier_score_" + selectedSport, !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["team_count", String(trained.ratings.length)],
       ["trained_at", trained.trainedAt],
+      ["trained_at_" + selectedSport, trained.trainedAt],
       ["last_attempt_at", startedAt],
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["data_sources", "OpenFootball CC0 (football) + FiveThirtyEight NBA Elo CC-BY-4.0 (basketball) + SportScore/ESPN + résultats D1 ; données compactes filtrées par sport"],
+      ["data_sources", "OpenFootball CC0 (football) + SportScore/ESPN + résultats D1 ; données compactes filtrées par sport"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(

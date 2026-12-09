@@ -17,7 +17,7 @@ from datetime import date
 
 DATABASE_ID = "6530b19f-fa12-436e-a081-c8d7ed42d15e"
 URL = "https://raw.githubusercontent.com/martj42/international_results/master/results.csv"
-SOURCE = "Mart Jürisoo · International football results 1872–2026 · CC0 1.0 · github.com/martj42/international_results"
+SOURCE = "Mart Jürisoo · International football results 1872–2026 · CC0 1.0 · retrieved 2026-12-09 · github.com/martj42/international_results"
 PREFIX = (
     "INSERT INTO m_sports_training_fixtures "
     "(fixture_key,sport,competition,home_team,away_team,starts_at,home_score,away_score,source) VALUES "

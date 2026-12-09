@@ -1,0 +1,17 @@
+import sys, unittest
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).parent))
+from import_world_football_history import parse
+
+class WorldFootballImportTests(unittest.TestCase):
+    def test_valid_match_keeps_source_and_home_away(self):
+        row={"match_id":"123","date":"2024-01-02","competition_name":"World Cup","home_team":"Cameroon","away_team":"Brazil","home_goals":"2","away_goals":"1"}
+        result=parse(row)
+        self.assertEqual(result[0],"wfd:123")
+        self.assertEqual(result[1],"football")
+        self.assertEqual((result[3],result[4],result[6],result[7]),("Cameroon","Brazil","2","1"))
+        self.assertIn("CC BY 4.0",result[8])
+    def test_incomplete_rows_are_skipped(self):
+        self.assertIsNone(parse({"date":"","home_team":"A","away_team":"B","home_goals":"1","away_goals":"0"}))
+        self.assertIsNone(parse({"date":"2024-01-01","home_team":"A","away_team":"B","home_goals":"","away_goals":"0"}))
+if __name__=="__main__": unittest.main()

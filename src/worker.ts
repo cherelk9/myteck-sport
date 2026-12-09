@@ -2271,13 +2271,19 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
 async function importOpenFootballHistory(env: Env): Promise<number> {
   const currentYear = new Date().getUTCFullYear();
   const currentSeason = new Date().getUTCMonth() >= 6 ? currentYear + "-" + String(currentYear + 1).slice(-2) : (currentYear - 1) + "-" + String(currentYear).slice(-2);
-  const seasons = ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"];
-  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1"];
+  const seasons = ["2026-27", "2025-26", "2024-25", "2023-24", "2022-23", "2021-22", "2020-21", "2019-20", "2018-19", "2017-18", "2016-17", "2015-16", "2014-15"];
+  // OpenFootball is public-domain (CC0) and provides compact final scores. We deliberately
+  // avoid importing event-level tracking data: it would add storage without helping this Elo
+  // outcome model consume the information yet.
+  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1", "pt.1", "nl.1", "sco.1", "be.1", "tr.1", "uefa.cl"];
+  const maxSeasonsPerRun = 2;
+  let processedSeasons = 0;
   let imported = 0;
   for (const season of seasons) {
     const isCurrent = season === currentSeason;
-    const seasonKey = "m-sports:openfootball:imported-v2:" + season;
+    const seasonKey = "m-sports:openfootball:imported-v3:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
+    if (processedSeasons >= maxSeasonsPerRun) break;
     let successfulFiles = 0;
     for (const league of leagues) {
       try {
@@ -2292,7 +2298,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
           if (!response.ok) continue;
           const raw = await response.text();
           try { payload = JSON.parse(raw); } catch { continue; }
-          await env.CACHE.put(dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
+          await env.CACHE.put(dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 180 * 86400 });
         }
         const matches = parseOpenFootballSeason(season, league, payload);
         const statements: Array<ReturnType<typeof env.DB.prepare>> = [];
@@ -2311,7 +2317,10 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
         imported += matches.length;
       } catch (error) { console.warn("OpenFootball import failed", season, league, String(error)); }
     }
-    if (successfulFiles > 0) await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 90 * 86400 });
+    if (successfulFiles > 0) {
+      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 365 * 86400 });
+      processedSeasons += 1;
+    }
   }
   return imported;
 }
@@ -2362,7 +2371,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         )
       )
       WHERE rowNumber = 1
-      ORDER BY startsAt ASC LIMIT 20000
+      ORDER BY startsAt ASC LIMIT 30000
     `).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {
@@ -2380,7 +2389,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     ).bind(row.sport, row.team, row.rating, row.matches));
     for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
     const state = [
-      ["model_version", "M Sports Calibrated Elo v6"],
+      ["model_version", "M Sports Calibrated Elo v7"],
       ["algorithm", "Elo adaptatif prudent (K 24–28) + probabilités partagées entre entraînement et production + prior de nul modéré + validation par résultat"],
       ["sample_count", String(trained.sampleCount)],
       ["train_count", String(trained.trainCount)],
@@ -2396,7 +2405,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["data_sources", "OpenFootball CC0 + SportScore/ESPN + résultats D1 ; contexte dérivé des calendriers"],
+      ["data_sources", "OpenFootball CC0 (2014-2027, championnats européens + UEFA Champions League) + SportScore/ESPN + résultats D1 ; données compactes de scores finaux"],
       ["training_status", "trained"]
     ];
     await env.DB.batch(state.map(([key, value]) => env.DB.prepare(

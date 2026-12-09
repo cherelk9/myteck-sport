@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainEloModel, eloOutcomeProbabilities, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, eloOutcomeProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 
 describe("M Sports training data integrity", () => {
@@ -66,5 +66,29 @@ describe("opaque backend source references", () => {
     expect(internalProviderRef("source-d")).toBe("TheSportsDB");
     expect(internalProviderRef("source-e")).toBe("Cloudflare D1");
     expect(internalProviderRef("source-unknown")).toBe("");
+  });
+});
+
+
+describe("OpenFootball compact historical ingestion", () => {
+  it("keeps only completed scorelines and accepts cross-competition fixtures", () => {
+    const fixtures = parseOpenFootballSeason("2024-25", "uefa.cl", {
+      name: "UEFA Champions League 2024/25",
+      matches: [
+        { date: "2024-09-17", team1: "BSC Young Boys (SUI)", team2: "Aston Villa FC (ENG)", score: { ft: [0, 3] } },
+        { date: "2024-09-18", team1: "Bologna FC 1909 (ITA)", team2: "Shakhtar Donetsk (UKR)", score: { ft: [null, null] } },
+        { date: "invalid", team1: "Home", team2: "Away", score: { ft: [1, 0] } }
+      ]
+    });
+    expect(fixtures).toHaveLength(1);
+    expect(fixtures[0]).toMatchObject({
+      sport: "football",
+      competition: "UEFA Champions League 2024/25",
+      home: "BSC Young Boys (SUI)",
+      away: "Aston Villa FC (ENG)",
+      homeScore: 0,
+      awayScore: 3,
+      source: "OpenFootball · CC0"
+    });
   });
 });

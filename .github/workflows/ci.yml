@@ -43,7 +43,7 @@ jobs:
       - name: Validate service worker syntax
         run: node --check public/sw.js
       - name: Validate historical data importer syntax
-        run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py scripts/test_nba_import.py scripts/test_cricsheet_import.py
+        run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py scripts/import_world_football_history.py scripts/import_tennis_sackmann.py scripts/test_nba_import.py scripts/test_cricsheet_import.py scripts/test_world_football_import.py scripts/test_tennis_import.py
       - name: Test historical data importers
         run: python3 -m unittest discover -s scripts -p "test_*.py"
       - name: Production build
@@ -101,4 +101,7 @@ jobs:
             if (!model.validationReady || model.validationSampleCount < 100 || model.accuracyPct == null) throw new Error(`${sport} independent validation sample is not ready`);
             console.log(`${model.modelName}: ${model.accuracyPct}% on ${model.validationSampleCount} validation matches`);
           }
+          const tennis = data.models?.find(item => item.sport === "tennis");
+          if (!tennis || tennis.modelName !== "M Tennis" || !tennis.algorithm) throw new Error("M Tennis dedicated route is missing");
+          console.log("M Tennis dedicated route ready; historical training is queued separately.");
           NODE

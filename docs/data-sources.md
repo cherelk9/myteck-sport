@@ -26,11 +26,8 @@ Additional datasets are integrated only after their schemas and redistribution t
 - License: CC BY 4.0. Attribution stored with each row: Matt Crawford, World Football Database, DOI 10.5281/zenodo.24420784.
 - The importer intentionally does not use Football-Data.co.uk for AI training: its current fair-use policy explicitly excludes commercial/AI training projects. StatsBomb Open Data is research-oriented and requires source/logo attribution; it is not mixed into the production training archive without separate permission review.
 
-## Tennis — Jeff Sackmann ATP/WTA
-- Source: archival mirror of Jeff Sackmann's ATP and WTA match-result CSV files, 2010–2026; newest 40,000 results selected for the initial import.
-- License: CC BY-NC-SA 4.0. This is non-commercial only and share-alike. If MYTECK SPORT is monetized or used commercially, this source must be removed or separately licensed before that use.
-- The importer stores compact match outcomes and tournament/surface labels, not raw point-by-point files. Winner/loser sides are deterministically randomized so the model cannot learn a false home-player-always-wins shortcut.
-- Attribution stored with each row: Jeff Sackmann, ATP/WTA data, CC BY-NC-SA 4.0.
+## Tennis
+- Jeff Sackmann ATP/WTA data is not imported into production because its CC BY-NC-SA 4.0 license is non-commercial and share-alike. MYTECK SPORT may be monetized, so a commercial-compatible historical source is required before importing tennis results.
 
 ## Basketball — play-by-play / shot detail
 - The next feature phase can use the Apache-2.0 shufinskiy/nba_data archive for event/shot feature extraction. It is not yet imported into D1: the current 58,989-game NBA Elo archive remains the production training base until a tested compact feature pipeline is ready.

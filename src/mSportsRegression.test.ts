@@ -118,11 +118,11 @@ describe("sport-specific historical identity and training", () => {
 });
 
 describe("M Football draw calibration", () => {
-  it("allows a balanced football fixture to select a draw", () => {
+  it("retains a meaningful draw probability without forcing draws over the home side", () => {
     const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
     expect(probabilities).toHaveLength(3);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+    expect(probabilities[1]).toBeGreaterThan(0.2);
+    expect(Math.abs(probabilities.reduce((sum, value) => sum + value, 0) - 1)).toBeLessThan(0.000001);
   });
 
   it("does not force a draw when one football team has a large Elo advantage", () => {

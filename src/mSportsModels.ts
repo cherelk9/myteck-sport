@@ -23,8 +23,8 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   },
   basketball: {
     sport: "basketball", id: "m-basketball", name: "M Basketball",
-    algorithm: "Elo chronologique adaptatif · victoire/défaite sans marché nul",
-    version: "1.0.0", homeAdvantage: 65, kFactor: 24, minimumTeamMatches: 3,
+    algorithm: "Elo chronologique adaptatif · marge de victoire FiveThirtyEight · NBA",
+    version: "1.1.0", homeAdvantage: 75, kFactor: 20, minimumTeamMatches: 3,
     drawBase: 0, drawCap: 0, drawDecay: 650
   },
   tennis: {

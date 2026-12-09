@@ -1247,6 +1247,7 @@ export default {
           teamCount: teamCount?.total ?? 0,
           finishedFixtureCount: fixtureCount?.total ?? 0,
           openFootballFixtureCount: openFootballCount?.total ?? 0,
+          trainingFixtureCount: openFootballCount?.total ?? 0,
           trainedAt,
           lastAttemptAt: allSports ? null : keyFor("last_attempt_at") || latestRun?.startedAt || null,
           lastError: !allSports && keyFor("last_error") ? "Une erreur technique a été enregistrée pour ce modèle." : null,

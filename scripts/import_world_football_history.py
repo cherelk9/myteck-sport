@@ -36,7 +36,7 @@ def make(rows):
 def main():
     account=os.environ.get("CLOUDFLARE_ACCOUNT_ID","").strip(); token=os.environ.get("CLOUDFLARE_API_TOKEN","").strip()
     if not account or not token: print("Missing Cloudflare credentials",file=sys.stderr); return 2
-    state=d1(account,token,[{"sql":"SELECT state_value FROM m_sports_model_state WHERE state_key = ?","params":["priority_import_done_world_football"]}])
+    state=d1(account,token,[{"sql":"SELECT state_value FROM m_sports_model_state WHERE state_key = ?","params":["priority_import_done_world_football_tranche_2"]}])
     if state["result"][0].get("results"):
         print("World Football Database import is already marked complete; skipping.")
         output=os.environ.get("GITHUB_OUTPUT")
@@ -61,9 +61,11 @@ def main():
         item=parse(row)
         if item is None: skipped+=1; continue
         valid.append(item)
-    # Import the newest 40,000 records in this daily run to stay within the free D1 write budget.
+    # The first 40,000 newest rows were imported in tranche 1. Import the next
+    # 40,000 older rows in tranche 2; deterministic fixture keys + conflict
+    # handling keep this operation safe if upstream rows overlap.
     valid.sort(key=lambda item:item[5],reverse=True)
-    selected=valid[:40000]
+    selected=valid[40000:80000]
     rows=[]; batch=[]; imported=0
     for item in selected:
         rows.append(item)
@@ -80,7 +82,7 @@ def main():
     output=os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=false\n")
-    print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (newest 40,000 cap); skipped {skipped:,}. M Football retraining requested.")
+    print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (second 40,000 tranche (older than tranche 1)); skipped {skipped:,}. M Football retraining requested.")
     print("Attribution: Matt Crawford, World Football Database, CC BY 4.0, DOI 10.5281/zenodo.24420784.")
     return 0
 if __name__=="__main__": raise SystemExit(main())

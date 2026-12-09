@@ -254,7 +254,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -355,6 +355,11 @@ export default function App() {
   const [pickAiError, setPickAiError] = useState<Record<string,string>>({});
   const [profile, setProfile] = useState({ fullName: "", bio: "", city: "", phone: "", betPowerPhone: "", favoriteSports: "Football" });
   const [profileSaved, setProfileSaved] = useState(false);
+  const [profileEditing, setProfileEditing] = useState(false);
+  const [dialogueMessages, setDialogueMessages] = useState<ChatMessage[]>(() => { try { return JSON.parse(localStorage.getItem("myteck-sport-dialogue-v1") || "[]") as ChatMessage[]; } catch { return []; } });
+  const [dialogueInput, setDialogueInput] = useState("");
+  const [dialogueLoading, setDialogueLoading] = useState(false);
+  const [dialogueError, setDialogueError] = useState("");
   const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "anonymous" | "unconfigured">("loading");
   const [authEmail, setAuthEmail] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
@@ -1048,6 +1053,21 @@ export default function App() {
     }
   };
 
+  const sendMDialogue = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const question = dialogueInput.trim();
+    if (!question || dialogueLoading || !online) return;
+    const previous = dialogueMessages.slice(-12);
+    const next = [...dialogueMessages, { role: "user" as const, content: question }];
+    setDialogueMessages(next); try { localStorage.setItem("myteck-sport-dialogue-v1", JSON.stringify(next)); } catch { /* storage unavailable */ }
+    setDialogueInput(""); setDialogueError(""); setDialogueLoading(true);
+    try {
+      const response = await fetch("/api/m-dialogue/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, sport: analysisSport, history: previous }) });
+      const payload = await response.json() as { answer?: string; error?: string };
+      if (!response.ok) throw new Error(payload.error || "M Dialogue est momentanément indisponible.");
+      setDialogueMessages(current => { const updated = [...current, { role: "assistant" as const, content: payload.answer || "Je n’ai pas pu formuler de réponse." }]; try { localStorage.setItem("myteck-sport-dialogue-v1", JSON.stringify(updated)); } catch { /* storage unavailable */ } return updated; });
+    } catch (error) { setDialogueError(error instanceof Error ? error.message : "Impossible de joindre M Dialogue."); }
+    finally { setDialogueLoading(false); }
+  };
   const sendMChat = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = chatInput.trim();
@@ -1122,7 +1142,7 @@ export default function App() {
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
-        <div className="topbar-tools"><button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><span>{profile.fullName.trim() ? profile.fullName.trim().split(/\s+/).slice(0,2).map((part) => part[0]).join("").toUpperCase() : "ME"}</span></button><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
+        <div className="topbar-tools"><span className={"profile-presence " + (online ? "is-online" : "is-offline")} title={online ? "Connecté à Internet" : "Hors connexion"} aria-label={online ? "En ligne" : "Hors ligne"}></span><button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button><button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((value) => !value)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button><span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span></div>
       </header>
       {(() => {
         const waiting = ((activePage === "home" || activePage === "sport") && loading && Object.keys(items).length === 0)
@@ -1156,6 +1176,7 @@ export default function App() {
         <div className="sidebar-install-card"><span className="sidebar-action-icon">⇩</span><div><b>Installer MYTECK SPORT</b><small>{isInstalled ? "Application installée" : "Accès rapide sur votre écran d’accueil"}</small></div><button onClick={() => void installApp()} disabled={isInstalled}>{isInstalled ? "Installée" : "Installer"}</button></div>
         <button className="sidebar-push-action" onClick={() => void enablePushNotifications()}><span className="sidebar-action-icon">♧</span><div><b>Alertes sportives</b><small>{pushState || "Recevoir les buts, matchs et actualités"}</small></div><i>{pushState === "Alertes activées" ? "ON" : "ACTIVER"}</i></button>
         <button className={activePage === "profile" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("profile"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Mon profil</b><small>Mes informations personnelles</small></div></button>
+        <button className={activePage === "dialogue" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("dialogue"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Dialogue</b><small>Assistant conversationnel indépendant</small></div></button>
          <p className="sidebar-group-label">DÉCOUVRIR</p>
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
@@ -1331,10 +1352,19 @@ export default function App() {
         </article>)}</div>
         <p className="picks-disclaimer">Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
       </section>}
+      {activePage === "dialogue" && <section className="m-dialogue-page section">
+        <div className="m-dialogue-hero"><div className="eyebrow">ASSISTANT PERSONNEL · M DIALOGUE</div><h1>Discutons <span>naturellement.</span></h1><p>Un espace de conversation indépendant de M Hello, conçu pour comprendre tes demandes, suivre le fil de tes échanges et t’aider à formuler tes idées.</p><div className="m-dialogue-badge"><i/> Moteur de dialogue distinct · Historique conservé sur cet appareil</div></div>
+        <div className="m-dialogue-panel"><div className="m-dialogue-head"><div className="m-dialogue-avatar">M</div><div><b>M Dialogue</b><small>Interprétation et conversation</small></div><button type="button" onClick={() => { if (!window.confirm("Effacer l’historique de M Dialogue sur cet appareil ?")) return; setDialogueMessages([]); localStorage.removeItem("myteck-sport-dialogue-v1"); }}>Nouvelle discussion</button></div>
+          <div className="m-dialogue-messages">{dialogueMessages.length ? dialogueMessages.map((message,index)=><article key={index} className={"m-dialogue-message "+message.role}><b>{message.role==="user"?"Vous":"M Dialogue"}</b><p>{message.content}</p></article>) : <div className="m-dialogue-welcome"><span>✦</span><h2>Bonjour !</h2><p>Tu peux me parler normalement, me demander d’expliquer une idée, de comparer des options ou de t’aider à organiser une réflexion.</p></div>}{dialogueLoading&&<div className="m-dialogue-typing"><i/><i/><i/> M Dialogue réfléchit…</div>}</div>
+          {dialogueError&&<p className="ai-error">{dialogueError}</p>}
+          <form className="m-dialogue-form" onSubmit={event=>void sendMDialogue(event)}><input value={dialogueInput} onChange={event=>setDialogueInput(event.target.value)} maxLength={2000} placeholder="Écris librement ce que tu as en tête…" aria-label="Message à M Dialogue"/><button type="submit" disabled={!online||dialogueLoading||!dialogueInput.trim()}>{dialogueLoading?"Réflexion…":"Envoyer ↗"}</button></form>
+          <small className="m-dialogue-note">Les échanges sont conservés localement dans ce navigateur. Le moteur répond selon les modèles gratuits disponibles ; aucune disponibilité illimitée n’est garantie.</small>
+        </div>
+      </section>}
       {activePage === "profile" && <section className="profile-page section">
         <div className="profile-hero"><div className="eyebrow">ESPACE PERSONNEL · PRIVÉ</div><h1>Mon <span>profil</span></h1><p>Les informations ci-dessous sont enregistrées localement sur cet appareil. Le profil multi-appareils sera relié à tes comptes privés lors de la configuration de l'accès sécurisé.</p></div>
-        <div className="profile-card"><div className="profile-avatar">{profile.fullName.trim() ? profile.fullName.trim().split(/\s+/).slice(0,2).map((part) => part[0]).join("").toUpperCase() : "ME"}</div><div><h2>{profile.fullName || "Mon espace MYTECK"}</h2><p>{profile.bio || "Présente-toi en quelques mots."}</p></div></div>
-        <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem(profileStorageKey,JSON.stringify(profile)); setProfileSaved(true); window.setTimeout(()=>setProfileSaved(false),2500); }}>
+        <div className="profile-card"><div className="profile-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></div><div className="profile-card-copy"><h2>{profile.fullName || "Mon espace MYTECK"}</h2><p>{profile.bio || "Présente-toi en quelques mots."}</p><small><i className={online?"is-online":"is-offline"}/>{online?"En ligne":"Hors ligne"}</small></div><button className="profile-edit-toggle" type="button" onClick={()=>setProfileEditing(value=>!value)} aria-expanded={profileEditing}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19.8 7.7a2.1 2.1 0 0 0-3-3L4 16.5zM14.8 6.7l3 3"/></svg>{profileEditing?"Fermer":"Modifier"}</button></div>
+        {profileEditing && <form className="profile-form" onSubmit={(event) => { event.preventDefault(); localStorage.setItem(profileStorageKey,JSON.stringify(profile)); setProfileSaved(true); setProfileEditing(false); window.setTimeout(()=>setProfileSaved(false),2500); }}>
           <label>Nom et prénom<input value={profile.fullName} onChange={e=>setProfile({...profile,fullName:e.target.value})} placeholder="Ton nom complet"/></label>
           <label>Courte présentation<textarea value={profile.bio} onChange={e=>setProfile({...profile,bio:e.target.value})} maxLength={240} placeholder="Quelques mots sur toi…"/></label>
           <label>Ville / pays<input value={profile.city} onChange={e=>setProfile({...profile,city:e.target.value})} placeholder="Ex. Yaoundé, Cameroun"/></label>
@@ -1342,7 +1372,8 @@ export default function App() {
           <label>Numéro BetPower<input type="tel" value={profile.betPowerPhone} onChange={e=>setProfile({...profile,betPowerPhone:e.target.value})} placeholder="Ton numéro BetPower"/></label>
           <label>Sport préféré<input value={profile.favoriteSports} onChange={e=>setProfile({...profile,favoriteSports:e.target.value})} placeholder="Football, basketball…"/></label>
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}
-        </form>
+        </form>}
+        {profileSaved && <span className="profile-saved profile-saved-outside">Profil enregistré sur cet appareil ✓</span>}
         <div className="profile-security-note">{authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
       </section>}
       {activePage === "news" && <section className="news-page section" id="news">

@@ -307,6 +307,7 @@ export default {
         const consumed = results[0]?.meta?.changes ?? 0;
         const inserted = (results[1]?.meta?.changes ?? 0) + (results[2]?.meta?.changes ?? 0);
         if (consumed !== 1 || inserted !== 2) return Response.json({ error: "Le lien de configuration a déjà été utilisé." }, { status: 409, headers: JSON_HEADERS });
+        await env.CACHE.put("auth:configured-count:v1", "2", { expirationTtl: 60 }).catch(() => undefined);
         return Response.json({ configured: true, accountsCreated: 2, message: "Les deux comptes privés sont prêts. Connecte-toi avec l'une des adresses configurées." }, { status: 201, headers: JSON_HEADERS });
       } catch (error) {
         console.error("Private account setup failed at stage", setupStage, error);
@@ -2705,15 +2706,16 @@ export class SportsScheduler extends DurableObject<Env> {
       } else if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
-      else if (minute === 6) {
-        // Train one sport every hour instead of every three hours. With eight
-        // sports, each discipline is refreshed every eight hours; 24-hour
-        // history caches prevent a matching increase in upstream API traffic.
-        const sport = trainingSports[now.getUTCHours() % trainingSports.length];
-        const learningKey = "m-sports:training:" + now.toISOString().slice(0, 13) + ":" + sport;
+      else if (minute === 6 && now.getUTCHours() % 3 === 0) {
+        // Train one sport every three hours. The eight dedicated profiles are
+        // each refreshed once per day, cutting repeated full-history D1 scans
+        // by about 3x while retaining a daily learning cycle.
+        const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
+        const dayKey = now.toISOString().slice(0, 10);
+        const learningKey = "m-sports:training:daily:" + dayKey + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {
           await runMSportsTraining(this.env, sport);
-          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 20 * 3600 });
+          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 36 * 3600 });
         }
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }

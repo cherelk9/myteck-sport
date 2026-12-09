@@ -349,7 +349,8 @@ describe("M Sports native Elo prediction path", () => {
       home_elo_rating: 1660, away_elo_rating: 1480,
       home_elo_matches: 18, away_elo_matches: 15
     }, "football");
-    expect(result?.engine).toBe("M Sports Elo");
+    expect(result?.engine).toBe("M Football · Elo dédié");
+    expect(result?.modelId).toBe("m-football");
     expect(result?.sampleSize).toBe(15);
     expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);
   });

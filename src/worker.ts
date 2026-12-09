@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { getSportModelProfile } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
@@ -392,27 +393,33 @@ export default {
         const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
         const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
         if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
-        const localSport = SPORTS[sport] ? sport : "football";
+        const localSport = SPORTS[sport] ? sport : "";
+        const modelProfile = getSportModelProfile(localSport);
+        if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour cette discipline. Sélectionne un sport pris en charge." }, { status: 400, headers: JSON_HEADERS });
         const localRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
         const questionKey = teamIdentity(question);
         const namedTeams = (localRows.results ?? []).map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
           .filter(row => row.key.length >= 4 && row.position >= 0).sort((a,b)=>a.position-b.position);
-        const localIntent = /\b(top|meilleur|meilleure|fort|forte|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|analyse|comparer|comparaison|contre|vs|match)\b/i.test(question);
-        if (localIntent && (namedTeams.length > 0 || /top|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision/i.test(question))) {
+        const localIntent = /\b(top|meilleur|meilleure|fort|forte|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques|analyse|comparer|comparaison|contre|vs|match)\b/i.test(question);
+        if (localIntent && (namedTeams.length > 0 || /top|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques/i.test(question))) {
           let answer = "";
           if (namedTeams.length >= 2 && /pronostic|analyse|comparer|comparaison|contre|vs|match/i.test(question)) {
             const home = namedTeams[0], away = namedTeams[1];
             const prediction = buildPrediction({status:"Scheduled",home_team:home.team_name,away_team:away.team_name,home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches},localSport);
             answer = prediction
-              ? "**M Sports local Elo · " + localSport + "**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
+              ? "**" + modelProfile.name + " · Elo dédié**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
               : "J'ai retrouvé les deux équipes dans le modèle, mais leur historique est encore trop limité pour publier des probabilités responsables.";
           } else if (namedTeams.length) {
-            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par notre modèle M Sports à partir des résultats terminés enregistrés.";
+            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par "+modelProfile.name+" à partir des résultats terminés enregistrés.";
           } else {
             const top = (localRows.results ?? []).slice(0,10);
-            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('model_version','sample_count','accuracy_pct','baseline_accuracy_pct','balanced_accuracy_pct','brier_score','trained_at')").all<{state_key:string;state_value:string}>();
+            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')").all<{state_key:string;state_value:string}>();
             const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
-            answer = "**M Sports · état du modèle local**\n\nVersion : "+(state.model_version||"en initialisation")+"\nRencontres apprises : "+(state.sample_count||"0")+"\nPrécision de validation : "+(state.accuracy_pct?state.accuracy_pct+" %":"non mesurée")+"\nRéférence simple : "+(state.baseline_accuracy_pct?state.baseline_accuracy_pct+" %":"non mesurée")+"\nPrécision équilibrée : "+(state.balanced_accuracy_pct?state.balanced_accuracy_pct+" %":"non mesurée")+"\nBrier Score : "+(state.brier_score||"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon leurs notes Elo :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+            let validationBySport: Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}> = {};
+            try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+            const validation = validationBySport[localSport];
+            const trainingCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
+            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+(trainingCount?.total ?? 0)+"\nRencontres de validation indépendante : "+(validation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non mesurée")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }
@@ -422,8 +429,8 @@ export default {
           content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
         })).filter((message) => message.content) : [];
         const completion = await runMSportAI(env, [
-          { role: "system", content: "Tu es M SPORT, assistant sportif interactif. Réponds en français. Un autre modèle peut reprendre la conversation : conserve exactement le même rôle, le ton et les consignes. L'historique fourni est ta mémoire de travail ; résume mentalement les faits utiles avant de répondre, sans annoncer un changement de modèle. N'invente jamais un score en direct, une blessure, une statistique, une composition, une source ou une actualité. Distingue faits connus, hypothèses et informations à vérifier. Si une question exige des données récentes absentes du contexte, dis-le clairement et recommande la rubrique Informations ou Scores. Aucun conseil de pari, aucune certitude de résultat." },
-          { role: "user", content: "Discipline sélectionnée : " + sport + ". Rapport disponible : " + (context || "aucun") },
+          { role: "system", content: "Tu es l’assistant explicatif de " + modelProfile.name + " dans MYTECK SPORT. Réponds en français. Le moteur statistique de référence est exclusivement " + modelProfile.name + " (" + modelProfile.algorithm + "). Tu peux expliquer ses données et ses résultats fournis dans le rapport, mais tu ne dois jamais inventer, recalculer ou remplacer ses probabilités et pronostics par une estimation générative. Si le rapport ne contient pas les données nécessaires, dis-le et renvoie vers la page du sport. N’invente jamais score, blessure, statistique, composition ou actualité. Distingue faits et hypothèses. Aucun conseil de pari, aucune certitude de résultat." },
+          { role: "user", content: "Discipline sélectionnée : " + sport + ". Modèle obligatoire : " + modelProfile.name + ". Rapport disponible : " + (context || "aucun") },
           ...history,
           { role: "user", content: question }
         ], 350, 0.25);
@@ -458,7 +465,9 @@ export default {
         if (!matchData.homeTeam || !matchData.awayTeam) {
           return Response.json({ error: "Les deux équipes sont nécessaires pour lancer une analyse." }, { status: 400, headers: JSON_HEADERS });
         }
-        const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport || "football").all<{team_name:string;rating:number;matches:number}>();
+        const modelProfile = getSportModelProfile(matchData.sport);
+        if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
+        const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
         const findRating = (name:string) => (ratings.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
         const homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
         const prediction = buildPrediction({
@@ -466,14 +475,14 @@ export default {
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
-        }, matchData.sport || "football");
+        }, matchData.sport);
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});
         const answer = live
-          ? "### Analyse M SPORTS · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
+          ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
-            ? "### Analyse M SPORTS · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
-            : "### Analyse M SPORTS · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
+            ? "### Analyse " + modelProfile.name + " · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
+            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
@@ -754,7 +763,7 @@ export default {
       const league=leagueRaw.toLowerCase();
       const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
       if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:picks:v3:"+sport+":"+encodeURIComponent(leagueRaw);
+      const cacheKey="m-sports:picks:v4:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
@@ -769,7 +778,7 @@ export default {
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];
-          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,leanOnly:false,provider:"M Sports local"}];
+          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];
         });
         const predictedIds=new Set(picks.map(p=>p.id));
         const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,20).map(f=>({
@@ -1098,10 +1107,10 @@ export default {
 
     if (url.pathname === "/api/intelligence/ratings" && request.method === "GET") {
       try {
-        const sport=(url.searchParams.get("sport")||"").toLowerCase(),key="m-sports:ratings:v2:"+(SPORTS[sport]?sport:"all"),cached=await env.CACHE.get(key);
+        const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v3:"+(sport||"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const rows=SPORTS[sport]?await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all():await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
-        const body=JSON.stringify({model:"M Sports",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
+        const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
@@ -1110,7 +1119,7 @@ export default {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase();
       const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
       if(sport!=="all"&&!supported.has(sport))return Response.json({error:"Cette discipline n'est pas encore entraînée pour les pronostics M Sports."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:insights:v1:"+sport;
+      const cacheKey="m-sports:insights:v2:"+sport;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const [finished,upcoming,ratings,stateRows]=await Promise.all([
@@ -1126,11 +1135,14 @@ export default {
         let homeWins=0,draws=0,awayWins=0,scoreSum=0;
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
-        const modelPredictions=future.flatMap(row=>{const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);const prediction=buildPrediction({home_team:row.home,away_team:row.away,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},row.sport);if(!prediction)return[];return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation}];}).slice(0,12);
+        const modelPredictions=future.flatMap(row=>{const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);const prediction=buildPrediction({home_team:row.home,away_team:row.away,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},row.sport);if(!prediction)return[];return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];}).slice(0,12);
         const state=Object.fromEntries((stateRows.results??[]).map(row=>[row.key,row.value]));
         let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const selectedValidation=sport==="all"?null:validationBySport[sport]||null;
-        const body=JSON.stringify({sport,model:"M Sports",generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
+        const modelProfile=sport==="all"?null:getSportModelProfile(sport);
+        const modelName=modelProfile?.name??"M Sports · Vue multisport";
+        const algorithm=modelProfile?.algorithm??"Comparaison de modèles indépendants : chaque discipline conserve ses propres notes, prédictions et métriques.";
+        const body=JSON.stringify({sport,model:"M Sports",modelName,modelId:modelProfile?.id??"m-sports-multisport",modelVersion:modelProfile?.version??"multi",algorithm,generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
         await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }

@@ -1,5 +1,6 @@
 import { teamIdentity } from "./analysis";
 import { contextualRatingAdjustment, seasonProgress } from "./mSportsContext";
+import { getSportModelProfile } from "./mSportsModels";
 
 export type LearningFixture = {
   id: string;
@@ -27,9 +28,6 @@ export type EloTrainingResult = {
   featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
 };
 const START_RATING = 1500;
-const K_FACTOR = 28;
-const MIN_K_FACTOR = 24;
-const HOME_ADVANTAGE = 55;
 
 export function parseOpenFootballSeason(season: string, league: string, payload: unknown): OpenFootballTrainingFixture[] {
   if (!payload || typeof payload !== "object") return [];
@@ -66,21 +64,20 @@ function outcome(homeScore: number, awayScore: number): number {
   return homeScore > awayScore ? 1 : homeScore < awayScore ? 0 : 0.5;
 }
 export function eloOutcomeProbabilities(homeRating: number, awayRating: number, sport: string): number[] {
-  // Keep this function shared by training and production predictions.
-  // HOME_ADVANTAGE is applied here exactly once, never by the caller.
-  const difference = homeRating + (sport === "football" ? HOME_ADVANTAGE : 0) - awayRating;
+  const profile = getSportModelProfile(sport);
+  if (!profile) return [];
+  // The same sport-owned profile is used by training and production inference.
+  const difference = homeRating + profile.homeAdvantage - awayRating;
   const home = expectedScore(difference);
-  if (sport !== "football" && sport !== "rugby") return [home, 1 - home];
-  const drawBase = sport === "football" ? 0.28 : 0.15;
-  const drawCap = sport === "football" ? 0.38 : 0.25;
-  const draw = Math.min(drawCap, drawBase * Math.exp(-Math.abs(difference) / 650));
+  if (profile.drawBase <= 0) return [home, 1 - home];
+  const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
   return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
 }
 export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const seenFixtures = new Set<string>();
   const ordered = fixtures.filter((f) => {
     const at = Date.parse(f.startsAt);
-    if (!f.sport || !f.home?.trim() || !f.away?.trim() || !Number.isFinite(at) ||
+    if (!getSportModelProfile(f.sport) || !f.home?.trim() || !f.away?.trim() || !Number.isFinite(at) ||
       !Number.isFinite(f.homeScore) || !Number.isFinite(f.awayScore) ||
       f.homeScore < 0 || f.awayScore < 0 || teamIdentity(f.home) === teamIdentity(f.away) ||
       (!["football", "rugby"].includes(f.sport) && f.homeScore === f.awayScore)) return false;
@@ -128,8 +125,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   let scored = 0;
   let brierTotal = 0;
   let brierMatches = 0;
-  const classCount = (sport: string) => sport === "football" || sport === "rugby" ? 3 : 2;
-  const actualClass = (fixture: LearningFixture) => fixture.sport === "football" || fixture.sport === "rugby"
+  const classCount = (sport: string) => (getSportModelProfile(sport)?.drawBase ?? 0) > 0 ? 3 : 2;
+  const actualClass = (fixture: LearningFixture) => (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
     ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
     : fixture.homeScore > fixture.awayScore ? 0 : 1;
   const baselineCounts = new Map<string, number[]>();
@@ -174,8 +171,9 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     });
     names.set(homeKey, names.get(homeKey) ?? fixture.home);
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
+    const profile = getSportModelProfile(fixture.sport)!;
     const probs = eloOutcomeProbabilities(homeRating + adjustment, awayRating, fixture.sport);
-    const actual = fixture.sport === "football" || fixture.sport === "rugby"
+    const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
       : fixture.homeScore > fixture.awayScore ? 0 : 1;
     if (index >= split) {
@@ -199,9 +197,9 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       sportValidation.set(fixture.sport, metrics);
     }
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
-    const expectedHome = expectedScore(homeRating + adjustment + (fixture.sport === "football" ? HOME_ADVANTAGE : 0) - awayRating);
+    const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
-    const adaptiveK = Math.max(MIN_K_FACTOR, K_FACTOR - Math.min(20, experience) * 0.2);
+    const adaptiveK = Math.max(profile.kFactor * 0.82, profile.kFactor - Math.min(20, experience) * 0.2);
     const delta = adaptiveK * (actualHome - expectedHome);
     ratings.set(homeKey, homeRating + delta);
     ratings.set(awayKey, awayRating - delta);
@@ -228,7 +226,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const recalls = metrics.classCounts.map((count, index) => count ? metrics.classCorrect[index] / count : null).filter((value): value is number => value !== null);
     const balanced = recalls.length ? recalls.reduce((sum, value) => sum + value, 0) / recalls.length * 100 : 0;
     balancedScores.push({ score: balanced, count: metrics.count });
-    const classNames = sport === "football" || sport === "rugby" ? ["homeWin", "draw", "awayWin"] : ["homeWin", "awayWin"];
+    const classNames = (getSportModelProfile(sport)?.drawBase ?? 0) > 0 ? ["homeWin", "draw", "awayWin"] : ["homeWin", "awayWin"];
     const classRecallPct = Object.fromEntries(metrics.classCounts.map((count, index) => [
       classNames[index],
       count ? Math.round(metrics.classCorrect[index] / count * 10000) / 100 : null

@@ -41,8 +41,8 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   },
   cricket: {
     sport: "cricket", id: "m-cricket", name: "M Cricket",
-    algorithm: "Elo chronologique adaptatif · victoire/défaite",
-    version: "1.0.0", homeAdvantage: 30, kFactor: 20, minimumTeamMatches: 3,
+    algorithm: "Elo chronologique neutre · résultats T20/ODI/ODM · victoire/défaite",
+    version: "1.1.0", homeAdvantage: 0, kFactor: 20, minimumTeamMatches: 3,
     drawBase: 0, drawCap: 0, drawDecay: 650
   },
   hockey: {

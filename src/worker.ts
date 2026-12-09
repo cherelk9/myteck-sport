@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
-import { getSportModelProfile, hasReliableValidationSample, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
+import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
@@ -335,6 +335,34 @@ export default {
         });
       } catch {
         return Response.json({ error: "Déconnexion momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
+    if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
+      try {
+        const rows = await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>();
+        const state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, row.state_value]));
+        let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
+        try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+        const models = Object.entries(SPORT_MODEL_REGISTRY).map(([sport, profile]) => {
+          const validation = validationBySport[sport];
+          const validationSampleCount = Number(validation?.sampleCount ?? 0);
+          const validationReady = hasReliableValidationSample(validationSampleCount);
+          return {
+            sport, modelName: profile.name, modelId: profile.id, version: profile.version,
+            algorithm: profile.algorithm, trainedAt: state["trained_at_" + sport] || null,
+            validationSampleCount, validationReady,
+            accuracyPct: validationReady ? validation?.accuracyPct ?? null : null,
+            brierScore: validationReady ? validation?.brierScore ?? null : null,
+            dataSources: state["data_sources_" + sport] || ""
+          };
+        });
+        return Response.json({status:"ok",models,generatedAt:new Date().toISOString()}, {
+          headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=60"}
+        });
+      } catch (error) {
+        console.error("Public model health unavailable", error);
+        return Response.json({status:"degraded",error:"Model health temporarily unavailable"}, {status:503,headers:JSON_HEADERS});
       }
     }
 

@@ -91,13 +91,14 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const base = "https://myteck-sport.cherel-ongouda.workers.dev";
+          const response = await fetch(`${base}/api/intelligence/model-health`, { cache: "no-store" });
+          if (!response.ok) throw new Error(`model health returned HTTP ${response.status}`);
+          const data = await response.json();
           for (const [sport, expectedName] of [["football", "M Football"], ["basketball", "M Basketball"]]) {
-            const response = await fetch(`${base}/api/intelligence/insights?sport=${sport}`, { cache: "no-store" });
-            if (!response.ok) throw new Error(`${sport} insights returned HTTP ${response.status}`);
-            const data = await response.json();
-            if (data.modelName !== expectedName) throw new Error(`${sport} routed to ${data.modelName}, expected ${expectedName}`);
-            if (!data.algorithm || !data.dataSources) throw new Error(`${sport} model metadata or source attribution is missing`);
-            if (!data.validation || data.validation.sampleCount < 100) throw new Error(`${sport} independent validation sample is not ready`);
-            console.log(`${data.modelName}: ${data.validation.accuracyPct}% on ${data.validation.sampleCount} validation matches`);
+            const model = data.models?.find(item => item.sport === sport);
+            if (!model || model.modelName !== expectedName) throw new Error(`${sport} is not routed to ${expectedName}`);
+            if (!model.algorithm || !model.dataSources) throw new Error(`${sport} model metadata or source attribution is missing`);
+            if (!model.validationReady || model.validationSampleCount < 100 || model.accuracyPct == null) throw new Error(`${sport} independent validation sample is not ready`);
+            console.log(`${model.modelName}: ${model.accuracyPct}% on ${model.validationSampleCount} validation matches`);
           }
           NODE

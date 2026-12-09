@@ -374,7 +374,8 @@ export default function App() {
   const [dialogueInput, setDialogueInput] = useState("");
   const [dialogueLoading, setDialogueLoading] = useState(false);
   const [dialogueError, setDialogueError] = useState("");
-  const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "anonymous" | "unconfigured">("loading");
+  const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "anonymous" | "unconfigured" | "unavailable">("loading");
+  const [authRetry, setAuthRetry] = useState(0);
   const [authEmail, setAuthEmail] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -725,12 +726,12 @@ export default function App() {
         if (payload.authenticated) { setAuthEmail(payload.email || ""); setAuthStatus("authenticated"); }
         else setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
       })
-      .catch(() => { if (!cancelled) setAuthStatus("unconfigured"); });
+      .catch(() => { if (!cancelled) setAuthStatus("unavailable"); });
     return () => { cancelled = true; };
-  }, []);
+  }, [authRetry]);
 
   useEffect(() => {
-    if (authStatus === "loading" || authStatus === "anonymous") return;
+    if (authStatus === "loading" || authStatus === "anonymous" || authStatus === "unavailable") return;
     try {
       const saved = localStorage.getItem(profileStorageKey);
       if (saved) setProfile((current) => ({ ...current, ...JSON.parse(saved) }));
@@ -1251,6 +1252,8 @@ export default function App() {
   };
 
   if (authStatus === "loading") return <main className="auth-shell"><div className="auth-loading"><span className="football-loader" aria-hidden="true">⚽</span><strong>MYTECK SPORT</strong><span>Préparation de ton espace…</span></div></main>;
+  if (authStatus === "unavailable") return <main className="auth-shell"><section className="auth-card login-card"><div className="login-hero"><div className="login-brand-mark"><img src="/icons/myteck-sport-emblem.svg?v=7" alt="" /></div><span className="login-kicker">VÉRIFICATION SÉCURISÉE</span><h1>MYTECK<br/><span>SPORT</span></h1><p>Ton espace privé et ses comptes autorisés ne sont pas remis en cause.</p><span className="login-hero-ball">⚽</span></div><div className="login-form-area"><div className="login-form-heading"><div className="eyebrow">SERVICE TEMPORAIREMENT INDISPONIBLE</div><h2>Vérification en pause</h2><p>Nous ne parvenons pas à vérifier ta session auprès de la base sécurisée. Cela ne signifie pas que tes comptes ont été supprimés ou que la configuration doit être recommencée.</p></div><button type="button" onClick={()=>{setAuthStatus("loading");setAuthRetry(value=>value+1);}}>Réessayer la vérification</button><div className="login-private-note"><span>●</span> Accès privé conservé · Aucun compte recréé</div></div></section></main>;
+
   if (authStatus === "unconfigured" && setupToken) return <main className="auth-shell"><section className="auth-card"><img src="/icons/myteck-sport-emblem.svg?v=7" alt="MYTECK SPORT" /><div className="eyebrow">PREMIÈRE CONFIGURATION · LIEN UNIQUE</div><h1>Créer les deux <span>comptes privés</span></h1><p>Définis les deux adresses autorisées et un mot de passe commun. Le mot de passe sera haché avant stockage ; il ne sera pas enregistré en clair.</p><form onSubmit={(event)=>void submitPrivateSetup(event)}><label>Compte 1<input type="email" value={setupEmailOne} readOnly autoComplete="username"/></label><label>Compte 2<input type="email" value={setupEmailTwo} readOnly autoComplete="username"/></label><label>Nouveau mot de passe<input type="password" value={setupPassword} onChange={e=>setSetupPassword(e.target.value)} required minLength={8} maxLength={256} autoComplete="new-password"/></label><label>Confirmer le mot de passe<input type="password" value={setupPasswordConfirm} onChange={e=>setSetupPasswordConfirm(e.target.value)} required minLength={8} maxLength={256} autoComplete="new-password"/></label><button type="submit" disabled={setupLoading}>{setupLoading?"Création sécurisée…":"Créer les deux comptes"}</button>{setupError&&<small className="auth-error">{setupError}</small>}</form><small className="auth-foot">Ce lien ne peut être utilisé qu'une seule fois et expire automatiquement.</small></section></main>;
 
   if (authStatus === "unconfigured" && !setupToken) return <main className="auth-shell"><section className="auth-card login-card setup-pending-card"><div className="login-hero"><div className="login-brand-mark"><img src="/icons/myteck-sport-emblem.svg?v=7" alt="" /></div><span className="login-kicker">ESPACE SPORTIF PERSONNEL</span><h1>MYTECK<br/><span>SPORT</span></h1><p>Ton espace privé est prêt. Il reste à activer les deux comptes autorisés.</p><span className="login-hero-ball">⚽</span></div><div className="login-form-area"><div className="login-form-heading"><div className="eyebrow">CONFIGURATION SÉCURISÉE</div><h2>Dernière étape</h2><p>La création des comptes doit être finalisée avec le lien de configuration à usage unique. L'accès aux données reste fermé jusque-là.</p></div><section className="setup-access-panel" aria-label="Comptes autorisés"><div className="setup-access-heading"><div><span className="setup-access-kicker">ACCÈS RESTREINT</span><h3>Comptes habilités</h3></div><span className="setup-access-count">02 <small>comptes</small></span></div><p className="setup-access-description">Seules ces deux adresses peuvent accéder à MYTECK SPORT.</p><div className="setup-account-list"><div className="setup-account-row"><span className="setup-account-number">01</span><div className="setup-account-details"><span className="setup-account-label">Compte principal</span><b>ongouda.lionel.cherel@gmail.com</b></div><span className="setup-account-check" aria-label="Autorisé">✓</span></div><div className="setup-account-divider"/><div className="setup-account-row"><span className="setup-account-number">02</span><div className="setup-account-details"><span className="setup-account-label">Second compte</span><b>cherel.elembe@facsciences-uy1.cm</b></div><span className="setup-account-check" aria-label="Autorisé">✓</span></div></div><div className="setup-access-foot"><span>●</span> Aucun autre compte ne sera accepté.</div></section><div className="login-private-note"><span>●</span> Aucun autre compte ne peut accéder à l'application.</div></div></section></main>;

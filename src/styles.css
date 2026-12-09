@@ -918,3 +918,12 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .notification-empty-state b{font:750 14px Manrope,sans-serif}
 .notification-empty-state p{max-width:260px;margin:0;color:var(--muted);font-size:10px;line-height:1.6}
 @media(max-width:480px){.notification-center{top:70px;right:12px;width:calc(100vw - 24px);max-height:78dvh}.notification-toolbar{gap:6px}.notification-toolbar .notification-tool{font-size:9px;padding:0 8px}.notification-toolbar .notification-tool.danger{margin-left:0}}
+
+.training-action-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:14px 0 18px;padding:16px 18px;border:1px solid #dce9e1;border-radius:16px;background:#f5faf7}
+.training-action-bar>div{display:grid;gap:5px;min-width:0}
+.training-action-bar b{font:750 13px Manrope,sans-serif;color:var(--ink)}
+.training-action-bar small{color:var(--muted);font-size:10px;line-height:1.55}
+.training-action-bar span{color:var(--accent);font-size:10px;font-weight:700}
+.training-action-bar button{flex:0 0 auto;min-height:40px;padding:0 14px;border:0;border-radius:11px;background:var(--accent);color:#fff;font-size:10px;font-weight:800}
+.training-action-bar button:disabled{opacity:.55;cursor:wait}
+@media(max-width:560px){.training-action-bar{align-items:stretch;flex-direction:column}.training-action-bar button{width:100%}}

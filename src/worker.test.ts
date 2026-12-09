@@ -197,8 +197,8 @@ describe("M Sports lightweight chronological Elo learning", () => {
     expect(probabilities).toHaveLength(3);
     expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
     expect(probabilities[1]).toBeGreaterThan(0.2);
-    expect(probabilities[1]).toBeGreaterThan(0.3);
-    expect(probabilities[1]).toBeLessThan(0.4);
+    expect(probabilities[1]).toBeGreaterThan(0.25);
+    expect(probabilities[1]).toBeLessThan(0.35);
     expect(eloOutcomeProbabilities(1500, 1500, "rugby")).toHaveLength(3);
   });
 

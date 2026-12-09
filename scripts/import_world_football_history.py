@@ -40,7 +40,7 @@ def main():
         print("World Football Database import is already marked complete; skipping.")
         output=os.environ.get("GITHUB_OUTPUT")
         if output:
-            with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=true\\n")
+            with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=true\n")
         return 0
     req=urllib.request.Request(URL,headers={"User-Agent":"MYTECK-SPORT historical football importer","Accept":"text/csv"})
     with urllib.request.urlopen(req,timeout=180) as response: raw=response.read().decode("utf-8-sig")
@@ -72,7 +72,7 @@ def main():
     ])
     output=os.environ.get("GITHUB_OUTPUT")
     if output:
-        with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=false\\n")
+        with open(output,"a",encoding="utf-8") as handle: handle.write("already_imported=false\n")
     print(f"Imported {imported:,} of {len(valid):,} valid WFD matches (newest 40,000 cap); skipped {skipped:,}. M Football retraining requested.")
     print("Attribution: Matt Crawford, World Football Database, CC BY 4.0, DOI 10.5281/zenodo.24420784.")
     return 0

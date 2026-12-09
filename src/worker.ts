@@ -2356,39 +2356,46 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     });
     const to = now.toISOString().slice(0, 10);
     const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-    if (refreshHistory) for (const sport of (syncSport && trainingSports.includes(syncSport) ? [syncSport] : trainingSports.slice(0, 4))) {
-      const days = sport === "football" ? 14 : 7;
+    // Each scheduled run trains exactly one discipline. A bootstrap without an
+    // explicit sport starts with football; the hourly scheduler cycles the rest.
+    const selectedSport = syncSport && trainingSports.includes(syncSport) ? syncSport : "football";
+    const modelProfile = getSportModelProfile(selectedSport);
+    if (!modelProfile) throw new Error("No dedicated model profile for " + selectedSport);
+    if (refreshHistory) {
+      const days = selectedSport === "football" ? 14 : 7;
       const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
       try {
-        let matches = await fetchSportScoreHistory(env, sport, from, to);
-        let source = "SportScore-" + sport;
-        if (!matches.length && ESPN_FEEDS[sport]) {
-          matches = await fetchEspnMatches(sport, from + "-" + to);
-          source = "ESPN-" + sport;
+        let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
+        let source = "SportScore-" + selectedSport;
+        if (!matches.length && ESPN_FEEDS[selectedSport]) {
+          matches = await fetchEspnMatches(selectedSport, from + "-" + to);
+          source = "ESPN-" + selectedSport;
         }
-        if (matches.length) await persistProviderFixtures(env, sport, source, matches);
-      } catch (error) { console.warn("M Sports history ingestion failed", sport, error); }
+        if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
+      } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
     }
+    const historyLimit = selectedSport === "basketball" || selectedSport === "baseball" ? 60000 : 30000;
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (
         SELECT id, sport, home, away, homeScore, awayScore, startsAt,
-               ROW_NUMBER() OVER (PARTITION BY sport, lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
+               ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
         FROM (
           SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
                  home_score AS homeScore, away_score AS awayScore, starts_at AS startsAt, 0 AS sourceRank
-          FROM m_sports_training_fixtures
+          FROM m_sports_training_fixtures WHERE sport = ?
           UNION ALL
           SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
                  f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt, 1 AS sourceRank
           FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-          WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+          WHERE f.sport_id = ? AND lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed')
+            AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
             AND date(f.starts_at) >= date('now', '-3 years')
         )
       )
       WHERE rowNumber = 1
-      ORDER BY startsAt ASC LIMIT 30000
-    `).all<LearningFixture>();
+      ORDER BY startsAt ASC LIMIT ${historyLimit}
+    `).bind(selectedSport, selectedSport).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {
       await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, status = 'insufficient_data', error_message = ? WHERE id = ?")

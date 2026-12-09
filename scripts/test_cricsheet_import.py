@@ -25,10 +25,10 @@ class CricsheetCompactMatchTests(unittest.TestCase):
         self.assertEqual((row[3], row[4]), ("Alpha", "Zulu"))
         self.assertEqual((row[6], row[7]), ("0", "1"))
 
-    def test_tie_is_kept_but_no_result_is_skipped(self):
+    def test_unresolved_ties_and_no_results_are_skipped(self):
         tied = {"info": {"match_type": "ODI", "teams": ["A", "B"], "dates": ["2020-01-01"], "outcome": {"result": "tie"}}}
         no_result = {"info": {"match_type": "ODI", "teams": ["A", "B"], "dates": ["2020-01-01"], "outcome": {"result": "no result"}}}
-        self.assertEqual(compact_match("tie.json", tied)[6:8], ("1", "1"))
+        self.assertIsNone(compact_match("tie.json", tied))
         self.assertIsNone(compact_match("abandoned.json", no_result))
 
     def test_excludes_test_matches_and_unknown_winners(self):

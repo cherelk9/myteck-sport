@@ -167,13 +167,33 @@ async function authenticatedEmail(request: Request, env: Env): Promise<string | 
   const token = sessionCookie(request);
   if (!token) return null;
   const tokenHash = await sha256Base64Url(token);
-  const session = await env.DB.prepare("SELECT s.email FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
-    .bind(tokenHash, Date.now()).first<{ email: string }>();
-  return session?.email ?? null;
+  const cacheKey = "auth:session:v1:" + tokenHash;
+  const cached = await env.CACHE.get(cacheKey);
+  if (cached) {
+    try {
+      const value = JSON.parse(cached) as { email?: string; expiresAt?: number };
+      if (value.email && typeof value.expiresAt === "number" && value.expiresAt > Date.now()) return value.email;
+    } catch { /* discard malformed cache entry */ }
+    await env.CACHE.delete(cacheKey).catch(() => undefined);
+  }
+  const session = await env.DB.prepare("SELECT s.email, s.expires_at AS expiresAt FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
+    .bind(tokenHash, Date.now()).first<{ email: string; expiresAt: number }>();
+  if (!session?.email) return null;
+  const ttl = Math.max(1, Math.min(20, Math.floor((session.expiresAt - Date.now()) / 1000)));
+  await env.CACHE.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
+  return session.email;
 }
 async function configuredAccountCount(env: Env): Promise<number> {
+  const cacheKey = "auth:configured-count:v1";
+  const cached = await env.CACHE.get(cacheKey);
+  if (cached !== null) {
+    const count = Number(cached);
+    if (Number.isInteger(count) && count >= 0) return count;
+  }
   const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
-  return result?.count ?? 0;
+  const count = result?.count ?? 0;
+  await env.CACHE.put(cacheKey, String(count), { expirationTtl: 60 }).catch(() => undefined);
+  return count;
 }
 
 const JSON_HEADERS = {
@@ -211,6 +231,9 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
+      const healthCacheKey = "api:health:v2";
+      const cachedHealth = await env.CACHE.get(healthCacheKey);
+      if (cachedHealth) return new Response(cachedHealth, { headers: JSON_HEADERS });
       try {
         const [sports, fixtures, competitions, teams] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>(),
@@ -218,7 +241,7 @@ export default {
           env.DB.prepare("SELECT COUNT(*) AS count FROM competitions").first<{ count: number }>(),
           env.DB.prepare("SELECT COUNT(*) AS count FROM teams").first<{ count: number }>()
         ]);
-        return Response.json({
+        const healthBody = {
           status: "ok",
           app: "MYTECK SPORT",
           services: {
@@ -232,7 +255,10 @@ export default {
           sportsCatalog: sports?.count ?? 0,
           data: { fixtures: fixtures?.count ?? 0, competitions: competitions?.count ?? 0, teams: teams?.count ?? 0 },
           offline: "IndexedDB with per-record 48h retention"
-        }, { headers: JSON_HEADERS });
+        };
+        const body = JSON.stringify(healthBody);
+        await env.CACHE.put(healthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
       }
@@ -329,7 +355,11 @@ export default {
     if (url.pathname === "/api/auth/logout" && request.method === "POST") {
       try {
         const token = sessionCookie(request);
-        if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(await sha256Base64Url(token)).run();
+        if (token) {
+          const tokenHash = await sha256Base64Url(token);
+          await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(tokenHash).run();
+          await env.CACHE.delete("auth:session:v1:" + tokenHash).catch(() => undefined);
+        }
         return new Response(JSON.stringify({ authenticated: false }), {
           headers: { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" }
         });
@@ -339,6 +369,9 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
+      const modelHealthCacheKey = "api:model-health:v2";
+      const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
+      if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
         const rows = await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>();
         const state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, row.state_value]));
@@ -357,9 +390,9 @@ export default {
             dataSources: state["data_sources_" + sport] || ""
           };
         });
-        return Response.json({status:"ok",models,generatedAt:new Date().toISOString()}, {
-          headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=60"}
-        });
+        const body = JSON.stringify({status:"ok",models,generatedAt:new Date().toISOString()});
+        await env.CACHE.put(modelHealthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+        return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=300"} });
       } catch (error) {
         console.error("Public model health unavailable", error);
         return Response.json({status:"degraded",error:"Model health temporarily unavailable"}, {status:503,headers:JSON_HEADERS});
@@ -381,9 +414,14 @@ export default {
     }
 
     if (url.pathname === "/api/sports") {
+      const sportsCacheKey = "api:sports-catalog:v1";
+      const cachedSports = await env.CACHE.get(sportsCacheKey);
+      if (cachedSports) return new Response(cachedSports, { headers: JSON_HEADERS });
       try {
         const result = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all();
-        return Response.json({ sports: result.results ?? [] }, { headers: JSON_HEADERS });
+        const body = JSON.stringify({ sports: result.results ?? [] });
+        await env.CACHE.put(sportsCacheKey, body, { expirationTtl: 86400 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Le catalogue sportif est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
       }

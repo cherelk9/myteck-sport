@@ -1188,3 +1188,55 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
  .notification-item .notification-open b{font-size:12px}
  .notification-item .notification-open span:not(.notification-item-heading){font-size:12px}
 }
+
+
+/* Pronostic IA carousel: show exactly one complete ticket per swipe. */
+.ai-ticket-rail{
+ width:100%;
+ max-width:100%;
+ min-width:0;
+ overflow:hidden;
+ padding:0;
+}
+.ai-ticket-track{
+ display:flex;
+ flex-wrap:nowrap;
+ align-items:stretch;
+ gap:16px;
+ width:100%;
+ max-width:100%;
+ min-width:0;
+ box-sizing:border-box;
+ padding:6px 14px 18px;
+ overflow-x:auto;
+ overflow-y:hidden;
+ scroll-snap-type:x mandatory;
+ scroll-padding-inline:14px;
+ scroll-behavior:smooth;
+ scrollbar-width:thin;
+ -webkit-overflow-scrolling:touch;
+ overscroll-behavior-x:contain;
+}
+.ai-ticket-track>.ai-ticket-card{
+ box-sizing:border-box;
+ flex:0 0 100%;
+ width:100%;
+ min-width:0;
+ max-width:none;
+ margin:0;
+ scroll-snap-align:start;
+ scroll-snap-stop:always;
+ overflow-wrap:anywhere;
+}
+@media(max-width:560px){
+ .ai-ticket-track{
+  gap:14px;
+  padding:6px 12px 16px;
+  scroll-padding-inline:12px;
+ }
+ .ai-ticket-track>.ai-ticket-card{
+  flex:0 0 100%;
+  width:100%;
+  max-width:none;
+ }
+}

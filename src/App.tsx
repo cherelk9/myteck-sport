@@ -257,7 +257,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -355,6 +355,7 @@ export default function App() {
   const [aiError, setAiError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [picksSport, setPicksSport] = useState("football");
+  const [aiTicketPeriod, setAiTicketPeriod] = useState<"today"|"3days"|"week">("today");
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
@@ -700,7 +701,7 @@ export default function App() {
   }, [activePage, newsSearchTerm, online]);
 
   useEffect(() => {
-    if (activePage !== "picks" && activePage !== "selections" || !online) return;
+    if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia" || !online) return;
     let cancelled = false;
     setPicksCompetitionsLoading(true);
     fetch("/api/picks/competitions?sport=" + encodeURIComponent(picksSport), { cache: "no-store" })
@@ -737,7 +738,7 @@ export default function App() {
   }, [authEmail, authStatus]);
 
   useEffect(() => {
-    if (activePage !== "picks" && activePage !== "selections") return;
+    if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
     const restoreCachedPicks = (): string | null => {
       try {
@@ -1248,6 +1249,7 @@ export default function App() {
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
         <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
+        <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div></button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
         <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Sports · Laboratoire</b><small>Performances, apprentissage et qualité des données</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>
@@ -1311,6 +1313,29 @@ export default function App() {
         <div className="intelligence-picks">{picks.map((pick,index)=>{const band=probabilityBand(pick.modelProbabilityPct);return <article className="intelligence-pick" key={pick.game+"-"+pick.market+"-"+index}><div className="intelligence-pick-top"><span>{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire non communiqué"}</span><span className={"signal-pill "+band}><i className={"signal-dot "+band}/>{probabilityLabel(pick.modelProbabilityPct)}</span></div><h3>{pick.game}</h3><div className="intelligence-market"><span>{pick.market}</span><b>{pick.selection}</b></div><div className="intelligence-values"><div><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité publiée</small></div><div><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable M Predictions</small></div><div><b>{pick.confidence||"—"}</b><small>Confiance source</small></div></div><p>{pick.verdict}</p><small className="intelligence-source">Estimation statistique indicative · Aucune cote de bookmaker n’est fournie.</small></article>})}</div>
         <p className="data-note">Les cotes équitables sont des estimations théoriques, pas des prix de bookmakers. Le flux gratuit actuel ne fournit pas de cotes bookmaker authentifiées ; elles ne sont donc pas simulées.</p>
       </section>}
+      {activePage === "pronostic-ia" && (() => {
+        const now = Date.now();
+        const days = aiTicketPeriod === "today" ? 1 : aiTicketPeriod === "3days" ? 3 : 7;
+        const end = now + days * 86400000;
+        const periodPicks = picks.filter(pick => { const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN; return Number.isFinite(stamp)&&stamp>=now&&stamp<end&&pick.modelProbabilityPct!==null&&pick.modelProbabilityPct>0; });
+        const sorted=[...periodPicks].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
+        const ticketDefinitions=[
+          {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Les sélections les mieux évaluées par le modèle, avec un seuil de confiance renforcé.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=65).slice(0,10)},
+          {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Un compromis entre probabilité estimée et diversité des rencontres.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=55).slice(0,10)},
+          {id:"ambitious",name:"Ticket ambitieux",tag:"COTE THÉORIQUE PLUS ÉLEVÉE",description:"Des choix plus audacieux, retenus uniquement parmi les probabilités calculables.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=45)].sort((a,b)=>(a.fairOdds??0)-(b.fairOdds??0)).slice(0,10)},
+          {id:"strategy",name:"Ticket stratégique",tag:"SÉLECTION OPTIMISÉE",description:"Une sélection distincte privilégiant les meilleures notes de confiance et la qualité des données.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=52)].sort((a,b)=>{const rank=(v:string)=>v==="bonne"?3:v==="moyenne"?2:1;return rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)}).slice(0,10)}
+        ];
+        const sportName=SPORT_CATALOG.find(s=>s.slug===picksSport)?.name??picksSport;
+        return <section className="ai-ticket-page section">
+          <div className="ai-ticket-hero"><div><div className="eyebrow">MYTECK SPORT · SÉLECTION AUTOMATIQUE</div><h1>Pronostic <span>IA</span></h1><p>M Sports analyse les rencontres disponibles et compose quatre tickets selon différents profils de risque. Chaque choix est issu des probabilités réellement calculées par le modèle.</p></div><div className="ai-ticket-hero-mark">M<span>✦</span></div></div>
+          <div className="ai-ticket-controls"><div><span className="ai-ticket-control-label">CHOISIR UN SPORT</span><div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}><i>{s.icon}</i>{s.name}</button>)}</div></div><div><span className="ai-ticket-control-label">PÉRIODE DES RENCONTRES</span><div className="ai-ticket-periods"><button className={aiTicketPeriod==="today"?"active":""} onClick={()=>setAiTicketPeriod("today")}>Aujourd’hui</button><button className={aiTicketPeriod==="3days"?"active":""} onClick={()=>setAiTicketPeriod("3days")}>3 jours</button><button className={aiTicketPeriod==="week"?"active":""} onClick={()=>setAiTicketPeriod("week")}>7 jours</button></div></div></div>
+          <div className="ai-ticket-overview"><div><small>SPORT SÉLECTIONNÉ</small><b>{sportName}</b></div><div><small>RENCONTRES ANALYSÉES</small><b>{periodPicks.length}</b></div><div><small>TICKETS PROPOSÉS</small><b>{ticketDefinitions.filter(t=>t.items.length>0).length} / 4</b></div><div><small>HORIZON</small><b>{aiTicketPeriod==="today"?"Aujourd’hui":aiTicketPeriod==="3days"?"3 jours":"7 jours"}</b></div></div>
+          {picksLoading&&<div className="empty-state">M Sports analyse les rencontres et construit les tickets…</div>}{picksError&&<div className="empty-state">{picksError}</div>}
+          {!picksLoading&&!picksError&&periodPicks.length===0&&<div className="ai-ticket-empty"><span>◷</span><h2>Aucune sélection fiable pour cette période</h2><p>Il n’y a pas encore assez de rencontres à venir avec des données historiques exploitables pour {sportName}. Essaie une période plus longue ou un autre sport. Aucun match ni aucune cote ne seront inventés pour compléter les tickets.</p></div>}
+          {!picksLoading&&!picksError&&ticketDefinitions.map(ticket=>{const combinedOdds=ticket.items.reduce((total,pick)=>total*(pick.fairOdds&&pick.fairOdds>0?pick.fairOdds:1),1);const combinedProbability=ticket.items.reduce((total,pick)=>total*((pick.modelProbabilityPct??0)/100),1)*100;return <article className={"ai-ticket-card ai-ticket-"+ticket.id} key={ticket.id}><header><div><span className="ai-ticket-tag">{ticket.tag}</span><h2>{ticket.name}</h2><p>{ticket.description}</p></div><div className="ai-ticket-count"><b>{ticket.items.length}</b><small>/ 10 matchs</small></div></header>{ticket.items.length===0?<div className="ai-ticket-no-picks">Aucune sélection ne satisfait actuellement les critères de ce ticket. Le seuil ne sera pas abaissé artificiellement.</div>:<><div className="ai-ticket-match-list">{ticket.items.map((pick,index)=><div className="ai-ticket-match" key={pick.game+"|"+pick.gameTimeUtc}><div className="ai-ticket-match-index">{String(index+1).padStart(2,"0")}</div><div className="ai-ticket-match-main"><b>{pick.game}</b><small>{pick.competition||"Compétition non précisée"} · {pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire non communiqué"}</small><div><span>{pick.market}</span><strong>{pick.selection}</strong></div><p>{pick.verdict}</p></div><div className="ai-ticket-match-metrics"><b>{pick.modelProbabilityPct?.toFixed(1)}%</b><small>Probabilité M Sports</small><b>{pick.fairOdds?.toFixed(2)??"—"}</b><small>Cote équitable</small></div></div>)}</div><footer className="ai-ticket-totals"><div><small>COMBINÉ THÉORIQUE</small><b>{combinedOdds.toFixed(2)}</b></div><div><small>PROBABILITÉ COMBINÉE SIMPLIFIÉE</small><b>{combinedProbability.toFixed(3)}%</b></div><span>{ticket.items.length} sélection(s) · résultats indicatifs</span></footer></>}</article>})}
+          <div className="ai-ticket-disclaimer"><b>À savoir sur les cotes</b><p>Les flux actuellement connectés ne fournissent pas de cotes bookmaker vérifiées pour toutes ces disciplines. Les valeurs affichées sont donc des cotes équitables théoriques calculées à partir des probabilités de M Sports, et non des prix de bookmakers. Le combiné suppose une indépendance simplifiée entre événements : sa probabilité réelle peut être différente. Ces pronostics ne garantissent aucun gain.</p></div>
+        </section>;
+      })()}
       {activePage === "bilan" && (() => {
         const now = Date.now();
         const filtered = aiCenterHistory.filter(pick => {

@@ -43,7 +43,7 @@ jobs:
       - name: Validate service worker syntax
         run: node --check public/sw.js
       - name: Validate historical data importer syntax
-        run: python3 -m py_compile scripts/import_nba_history.py
+        run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py
       - name: Production build
         run: npm run build
 

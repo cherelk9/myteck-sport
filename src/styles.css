@@ -1122,3 +1122,69 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
   .ai-ticket-overview>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
   .ai-ticket-card{padding:15px 0}
 }
+
+
+/* Responsive Pronostic IA: keep the page inside the viewport and swipe between flat tickets. */
+.ai-ticket-page,
+.ai-ticket-page *{box-sizing:border-box}
+.ai-ticket-page{width:100%;max-width:1120px;min-width:0;overflow-x:clip}
+.ai-ticket-hero,.ai-ticket-controls,.ai-ticket-overview,.ai-ticket-disclaimer{min-width:0;max-width:100%}
+.ai-ticket-hero>div:first-child{min-width:0}
+.ai-ticket-rail{display:block;width:100%;max-width:100%;min-width:0;overflow:hidden}
+.ai-ticket-track{display:flex;align-items:stretch;gap:22px;width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;padding:4px 2px 18px;scroll-snap-type:x mandatory;scrollbar-width:thin;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.ai-ticket-track>.ai-ticket-card{flex:0 0 min(88%,520px);width:min(88%,520px);max-width:100%;min-width:0;margin:0;scroll-snap-align:start;overflow-wrap:anywhere}
+.ai-ticket-track .ai-ticket-card>header{min-width:0}
+.ai-ticket-track .ai-ticket-card>header>div:first-child{min-width:0}
+.ai-ticket-track .ai-ticket-match{min-width:0}
+.ai-ticket-track .ai-ticket-match-main,.ai-ticket-track .ai-ticket-match-metrics{min-width:0}
+.ai-ticket-track .ai-ticket-totals{min-width:0}
+@media(max-width:560px){
+ .ai-ticket-page{padding-right:0;padding-left:0}
+ .ai-ticket-hero,.ai-ticket-controls,.ai-ticket-overview,.ai-ticket-empty,.ai-ticket-disclaimer{margin-right:10px;margin-left:10px}
+ .ai-ticket-track{gap:16px;padding-right:10px;padding-left:10px}
+ .ai-ticket-track>.ai-ticket-card{flex-basis:calc(100% - 22px);width:calc(100% - 22px);padding:15px 0}
+ .ai-ticket-track .ai-ticket-match{grid-template-columns:22px minmax(0,1fr) 74px;gap:6px}
+ .ai-ticket-track .ai-ticket-match-main>small{font-size:9px}
+ .ai-ticket-track .ai-ticket-match-metrics>b{font-size:13px}
+ .ai-ticket-track .ai-ticket-match-metrics>small{font-size:8px}
+}
+
+/* Notification center: a true vertical list with independent, readable rows. */
+.notification-center{
+ display:flex;flex-direction:column;gap:0;
+ width:min(470px,calc(100vw - 24px));
+ max-height:min(82dvh,760px);
+ overflow:hidden;
+ box-sizing:border-box;
+}
+.notification-center-head,.notification-toolbar{flex:0 0 auto;min-width:0}
+.notification-toolbar{display:flex;flex-wrap:wrap;align-items:center}
+.notification-list{
+ display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;
+ align-content:start;align-items:stretch;gap:14px;
+ flex:1 1 auto;min-height:0;width:100%;min-width:0;
+ overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+}
+.notification-item{
+ position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) 36px;
+ align-items:start;gap:12px;
+ width:100%;min-width:0;min-height:94px;height:auto;flex:none;
+ padding:14px;border:1px solid #dfe7e1;border-radius:12px;
+ background:#fff;box-shadow:0 2px 8px rgba(24,45,33,.045);
+}
+.notification-item.unread{background:#f2f8f4;border-color:#b9d8c5}
+.notification-kind{margin-top:2px}
+.notification-item .notification-open{display:grid;align-content:start;justify-items:start;gap:7px;width:100%;min-width:0;white-space:normal}
+.notification-item-heading{display:flex;align-items:flex-start;flex-wrap:wrap;gap:6px;width:100%;min-width:0}
+.notification-item .notification-open b{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.notification-item .notification-open span:not(.notification-item-heading){display:block;width:100%;font-size:12px;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+.notification-item .notification-open small{font-size:10px;line-height:1.4}
+.notification-item .notification-delete{align-self:start;justify-self:end;width:34px;height:34px;flex:0 0 34px}
+@media(max-width:480px){
+ .notification-center{top:66px;right:10px;width:calc(100vw - 20px);max-height:82dvh;padding:12px}
+ .notification-list{gap:12px;padding:12px 2px}
+ .notification-item{grid-template-columns:36px minmax(0,1fr) 32px;gap:9px;min-height:100px;padding:12px}
+ .notification-kind{width:36px;height:36px;flex-basis:36px}
+ .notification-item .notification-open b{font-size:12px}
+ .notification-item .notification-open span:not(.notification-item-heading){font-size:12px}
+}

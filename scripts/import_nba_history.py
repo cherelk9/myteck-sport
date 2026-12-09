@@ -163,6 +163,13 @@ def main() -> int:
         f"NBA history import complete: {imported:,} games uploaded; "
         f"{skipped:,} rows skipped; {uploaded_requests} D1 requests."
     )
+    # Ask the Durable Object scheduler to train M Basketball on the new archive
+    # at its next alarm, rather than waiting for the normal eight-sport rotation.
+    d1_request(account_id, token, [{
+        "sql": "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP",
+        "params": ["training_requested_sport", "basketball"],
+    }])
+    print("Requested immediate M Basketball retraining through the scheduler.")
     print("Attribution: FiveThirtyEight NBA Elo dataset, CC BY 4.0; source data credited to Basketball-Reference.")
     return 0
 

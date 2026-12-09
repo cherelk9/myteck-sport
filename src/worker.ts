@@ -2403,12 +2403,14 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
       } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
     }
-    const historyLimit = selectedSport === "basketball" || selectedSport === "baseball" ? 60000 : 30000;
+    const historyLimit = ["football", "basketball", "tennis", "baseball"].includes(selectedSport) ? 60000 : 30000;
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (
-        SELECT id, sport, home, away, homeScore, awayScore, startsAt,
-               ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
+        SELECT id, sport, home, away, homeScore, awayScore, startsAt
+        FROM (
+          SELECT id, sport, home, away, homeScore, awayScore, startsAt,
+                 ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
         FROM (
           SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
                  home_score AS homeScore, away_score AS awayScore, starts_at AS startsAt, 0 AS sourceRank
@@ -2423,7 +2425,9 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         )
       )
       WHERE rowNumber = 1
-      ORDER BY startsAt ASC LIMIT ${historyLimit}
+      ORDER BY startsAt DESC LIMIT ${historyLimit}
+      )
+      ORDER BY startsAt ASC
     `).bind(selectedSport, selectedSport).all<LearningFixture>();
     const fixtures = history.results ?? [];
     if (fixtures.length < 20) {
@@ -2614,11 +2618,11 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const minute = now.getUTCMinutes();
       const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-      const requestedTraining = await this.env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("training_requested_sport").first<{state_value:string}>();
+      const requestedTraining = await this.env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key IN ('training_requested_football','training_requested_tennis','training_requested_basketball','training_requested_cricket','training_requested_sport') ORDER BY CASE state_key WHEN 'training_requested_football' THEN 0 WHEN 'training_requested_tennis' THEN 1 WHEN 'training_requested_basketball' THEN 2 WHEN 'training_requested_cricket' THEN 3 ELSE 4 END LIMIT 1").first<{state_key:string;state_value:string}>();
       if (requestedTraining?.state_value && trainingSports.includes(requestedTraining.state_value)) {
         const requestedSport = requestedTraining.state_value;
         await runMSportsTraining(this.env, requestedSport);
-        await this.env.DB.prepare("DELETE FROM m_sports_model_state WHERE state_key = ?").bind("training_requested_sport").run();
+        await this.env.DB.prepare("DELETE FROM m_sports_model_state WHERE state_key = ?").bind(requestedTraining.state_key).run();
       } else if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);

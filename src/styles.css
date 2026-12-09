@@ -771,3 +771,74 @@ footer{display:flex;justify-content:space-between;gap:10px;padding:18px 0 0;bord
 .bilan-history-foot{padding-top:10px;flex-wrap:wrap}.bilan-transparency{margin:18px 0 0;padding:14px 16px;border-radius:13px;background:#f5f7fa;color:#637084}.bilan-transparency b{font:800 11px Manrope;color:var(--ink)}.bilan-transparency p{margin:6px 0 0;font-size:10px;line-height:1.7}
 @media(max-width:760px){.bilan-hero{align-items:flex-start;flex-direction:column}.bilan-model-banner{grid-template-columns:44px minmax(0,1fr)}.bilan-model-mark{width:42px;height:42px}.bilan-model-updated{grid-column:2;text-align:left;max-width:none}.bilan-kpi-grid,.bilan-model-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.bilan-controls{grid-template-columns:1fr 1fr}.bilan-controls input{grid-column:1/-1}}
 @media(max-width:430px){.bilan-kpi-grid article,.bilan-model-stats article{padding:11px}.bilan-kpi-grid b{font-size:23px}.bilan-history-main{align-items:flex-start;flex-direction:column}.bilan-pick-choice{text-align:left;max-width:100%}.bilan-history-foot{align-items:flex-start;flex-direction:column}}
+
+/* M Predictions: refined dashboard */
+.intelligence-page .daily-analysis-hero{padding:24px;border:1px solid #e2ebe5;border-radius:22px;background:linear-gradient(120deg,#f0f8f3,#fff 68%);box-shadow:0 14px 34px rgba(25,60,43,.045)}
+.intelligence-page .daily-analysis-hero h1{font-size:clamp(34px,5vw,52px);letter-spacing:-.06em}
+.intelligence-page .picks-sport-chips{padding:16px 0 10px;gap:9px}
+.intelligence-page .daily-sport-chip{border:1px solid #e6ebef;background:#fff;padding:11px 15px;box-shadow:0 3px 10px rgba(25,40,55,.025)}
+.intelligence-page .daily-sport-chip.active{border-color:#b8d8c5;background:#e9f5ee;box-shadow:0 4px 14px rgba(23,107,82,.08)}
+.intelligence-page .picks-controls{display:flex;justify-content:flex-start;align-items:end;padding:14px 16px;margin:8px 0 14px;border:1px solid var(--line);border-radius:15px;background:#fff}
+.intelligence-page .picks-controls label{width:min(100%,360px)}
+.intelligence-page .picks-controls select{min-height:44px;border-radius:11px}
+.intelligence-page .intelligence-legend{padding:12px 14px;border-radius:12px;background:#fff;border:1px solid var(--line)}
+.intelligence-page .intelligence-summary{padding:17px 18px;margin:16px 0;border:1px solid #dce9e1;border-radius:14px;background:#f7fbf8}
+.intelligence-page .intelligence-summary b{font-size:17px}
+.intelligence-page .intelligence-picks{gap:14px}
+.intelligence-page .intelligence-pick{padding:18px;border:1px solid #e5ebef;border-radius:17px;background:#fff;box-shadow:0 7px 22px rgba(24,38,52,.035);transition:transform .18s ease,box-shadow .18s ease}
+.intelligence-page .intelligence-pick:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(24,38,52,.07)}
+.intelligence-page .intelligence-pick h3{font-size:18px;letter-spacing:-.025em}
+.intelligence-page .intelligence-market{padding:13px 0;border-top:1px solid #edf0f3;border-bottom:1px solid #edf0f3}
+.intelligence-page .intelligence-values{gap:10px;padding:15px 0}
+.intelligence-page .intelligence-values>div{padding:10px;border-radius:11px;background:#f7f9fa}
+.intelligence-page .intelligence-values b{font-size:20px}
+.intelligence-page .intelligence-pick>p{font-size:11px;line-height:1.7}
+.intelligence-page .data-note{margin-top:18px;padding:14px 16px;border-radius:13px;background:#f1f4f6;line-height:1.65}
+/* Profile presence and editable personal card */
+.profile-presence{width:9px;height:9px;display:inline-block;flex:0 0 9px;border-radius:50%;box-shadow:0 0 0 3px #e8f3ed}
+.profile-presence.is-online,.profile-card-copy small i.is-online{background:#20a66a}
+.profile-presence.is-offline,.profile-card-copy small i.is-offline{background:#d94e59;box-shadow:0 0 0 3px #fae9eb}
+.profile-button{width:40px;height:40px;border-radius:50%;background:#fff;border:1px solid #dce8e1}
+.profile-button svg,.profile-avatar svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.profile-avatar{border-radius:50%;width:64px;height:64px;flex-basis:64px}
+.profile-card{gap:16px;padding:22px 0}
+.profile-card-copy{min-width:0;flex:1}
+.profile-card-copy small{display:flex;align-items:center;gap:7px;margin-top:9px;color:var(--muted);font-size:10px;font-weight:700}
+.profile-card-copy small i{width:7px;height:7px;border-radius:50%}
+.profile-edit-toggle{display:inline-flex;align-items:center;gap:8px;padding:10px 13px;border:1px solid #d9e8df;border-radius:11px;background:#f6fbf8;color:var(--accent);font-size:11px;font-weight:800}
+.profile-edit-toggle svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.profile-saved-outside{display:inline-block;margin:0 0 14px}
+/* Independent M Dialogue workspace */
+.m-dialogue-page{max-width:980px;margin:0 auto;padding-top:12px}
+.m-dialogue-hero{padding:26px 0 20px;border-bottom:1px solid var(--line)}
+.m-dialogue-hero h1{margin:10px 0;font:850 clamp(34px,5vw,52px)/1.04 Manrope,sans-serif;letter-spacing:-.06em}
+.m-dialogue-hero h1 span{color:var(--accent)}
+.m-dialogue-hero p{max-width:650px;color:var(--muted);font-size:13px;line-height:1.7}
+.m-dialogue-badge{display:inline-flex;align-items:center;gap:8px;margin-top:8px;padding:8px 11px;border-radius:99px;background:#eaf5ee;color:#27764f;font-size:9px;font-weight:800}
+.m-dialogue-badge i{width:7px;height:7px;border-radius:50%;background:#20a66a}
+.m-dialogue-panel{margin-top:18px;border:1px solid #e2e9e5;border-radius:20px;background:#fff;box-shadow:0 12px 34px rgba(20,40,30,.055);overflow:hidden}
+.m-dialogue-head{display:flex;align-items:center;gap:12px;padding:15px 17px;border-bottom:1px solid var(--line)}
+.m-dialogue-avatar{width:40px;height:40px;display:grid;place-items:center;border-radius:13px;background:#173d30;color:#fff;font:850 20px Manrope}
+.m-dialogue-head>div:nth-child(2){display:grid;gap:3px;flex:1}
+.m-dialogue-head b{font-size:12px}.m-dialogue-head small{color:var(--muted);font-size:9px}
+.m-dialogue-head button{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#647084;font-size:9px;font-weight:750}
+.m-dialogue-messages{min-height:300px;max-height:55vh;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:18px}
+.m-dialogue-welcome{margin:auto;max-width:440px;text-align:center;padding:28px 12px}
+.m-dialogue-welcome>span{font-size:25px;color:var(--accent)}
+.m-dialogue-welcome h2{margin:8px 0;font:800 23px Manrope}
+.m-dialogue-welcome p{color:var(--muted);font-size:11px;line-height:1.7}
+.m-dialogue-message{max-width:min(84%,680px);padding:12px 14px;border-radius:15px;background:#f4f7f5;align-self:flex-start}
+.m-dialogue-message.user{align-self:flex-end;background:#eaf4ee}
+.m-dialogue-message b{font-size:9px;color:var(--accent)}
+.m-dialogue-message p{margin:6px 0 0;white-space:pre-wrap;color:#334155;font-size:12px;line-height:1.7}
+.m-dialogue-typing{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:10px}
+.m-dialogue-typing i{width:5px;height:5px;border-radius:50%;background:#5c9c7a;animation:dialoguePulse 1s infinite alternate}
+.m-dialogue-typing i:nth-child(2){animation-delay:.2s}.m-dialogue-typing i:nth-child(3){animation-delay:.4s}
+@keyframes dialoguePulse{to{opacity:.25;transform:translateY(-3px)}}
+.m-dialogue-form{display:flex;gap:9px;padding:14px 16px;border-top:1px solid var(--line)}
+.m-dialogue-form input{flex:1;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:#fafbfc;font-size:11px;outline:none}
+.m-dialogue-form input:focus{border-color:#9bbdad;box-shadow:0 0 0 3px #176b5212}
+.m-dialogue-form button{padding:0 17px;border:0;border-radius:11px;background:var(--accent);color:#fff;font-size:10px;font-weight:800}
+.m-dialogue-form button:disabled{opacity:.5}
+.m-dialogue-note{display:block;padding:0 17px 15px;color:#8993a0;font-size:9px;line-height:1.6}
+@media(max-width:600px){.intelligence-page .daily-analysis-hero{padding:20px 17px;border-radius:17px}.intelligence-page .intelligence-pick{padding:14px}.intelligence-page .intelligence-values b{font-size:16px}.profile-edit-toggle{padding:9px}.m-dialogue-messages{min-height:260px;padding:13px}.m-dialogue-form{padding:11px}.m-dialogue-form button{padding:0 12px}.m-dialogue-message{max-width:94%}}

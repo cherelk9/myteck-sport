@@ -41,7 +41,7 @@ def d1(account: str, token: str, statements: list[dict]) -> None:
                 payload = json.loads(response.read())
             if not payload.get("success") or any(not item.get("success", False) for item in payload.get("result", [])):
                 raise RuntimeError(str(payload.get("errors", payload.get("result", payload)))[:2000])
-            return
+            return payload
         except Exception as error:
             last_error = error
             if attempt < 3:

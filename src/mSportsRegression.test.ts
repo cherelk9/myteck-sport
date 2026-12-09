@@ -146,7 +146,7 @@ describe("M Basketball margin-of-victory Elo", () => {
     expect(mismatched).toBeLessThan(blowout);
   });
 
-  it("does not apply a margin multiplier to other sports", () => {
-    expect(marginOfVictoryMultiplier(2, 1, 100)).toBeLessThan(1);
+  it("returns a neutral multiplier when the score margin is zero", () => {
+    expect(marginOfVictoryMultiplier(100, 100, 0)).toBe(1);
   });
 });

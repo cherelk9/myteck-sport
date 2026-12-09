@@ -2379,7 +2379,9 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     const history = await env.DB.prepare(`
       SELECT id, sport, home, away, homeScore, awayScore, startsAt
       FROM (
-        SELECT id, sport, home, away, homeScore, awayScore, startsAt,
+        SELECT id, sport, home, away, homeScore, awayScore, startsAt
+        FROM (
+          SELECT id, sport, home, away, homeScore, awayScore, startsAt,
                ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
         FROM (
           SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,

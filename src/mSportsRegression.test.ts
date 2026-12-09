@@ -116,3 +116,9 @@ describe("sport-specific historical identity and training", () => {
     expect(Object.keys(trained.validationBySport).every(sport => sport === "basketball")).toBe(true);
   });
 });
+
+describe("M Tennis neutral court calibration", () => {
+  it("does not apply an artificial home advantage to either player", () => {
+    expect(eloOutcomeProbabilities(1500, 1500, "tennis")).toEqual([50, 50].map(value => value / 100));
+  });
+});

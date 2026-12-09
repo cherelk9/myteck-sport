@@ -700,7 +700,7 @@ export default function App() {
   }, [activePage, newsSearchTerm, online]);
 
   useEffect(() => {
-    if (activePage !== "picks" || !online) return;
+    if (activePage !== "picks" && activePage !== "selections" || !online) return;
     let cancelled = false;
     setPicksCompetitionsLoading(true);
     fetch("/api/picks/competitions?sport=" + encodeURIComponent(picksSport), { cache: "no-store" })
@@ -1247,7 +1247,7 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
-        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("epl"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
+        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
         <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Sports · Laboratoire</b><small>Performances, apprentissage et qualité des données</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>

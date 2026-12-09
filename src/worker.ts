@@ -2537,13 +2537,26 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const nativeBootstrapKey = "m-sports:training:native-v7";
       const expandedHistoryBootstrapKey = "m-sports:training:openfootball-v3-bootstrap";
-      // A one-time post-deploy bootstrap starts the expanded CC0 import immediately,
-      // even when an older model bootstrap key already exists. Two seasons are ingested
-      // per run, then the normal hourly learner continues the remaining history.
+      const dedicatedModelsBootstrapKey = "m-sports:training:dedicated-models-v1-bootstrap";
+      const dedicatedModelsRetryKey = "m-sports:training:dedicated-models-v1-retry";
+      // One-time historical bootstrap for older deployments.
       if (!(await this.env.CACHE.get(nativeBootstrapKey)) || !(await this.env.CACHE.get(expandedHistoryBootstrapKey))) {
         await runMSportsTraining(this.env, undefined, false);
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         await this.env.CACHE.put(expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+      }
+      // The dedicated sport profiles change Elo calibration. Rebuild the ratings
+      // once from the complete local archive so production never mixes old and new
+      // rating scales. Retry after a cooldown if the training archive is temporarily
+      // unavailable; never erase the previous ratings on an unsuccessful run.
+      if (!(await this.env.CACHE.get(dedicatedModelsBootstrapKey)) && !(await this.env.CACHE.get(dedicatedModelsRetryKey))) {
+        await runMSportsTraining(this.env, undefined, false);
+        const latestTraining = await this.env.DB.prepare("SELECT status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<{status:string}>();
+        if (latestTraining?.status === "completed") {
+          await this.env.CACHE.put(dedicatedModelsBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        } else {
+          await this.env.CACHE.put(dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });
+        }
       }
       const minute = now.getUTCMinutes();
       if (minute % 5 === 0) await syncLiveEvents(this.env);

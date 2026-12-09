@@ -14,7 +14,7 @@ const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis",
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
 type Saved = { payload: MatchResponse; savedAt: number };
-type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis"; createdAt: number; read: boolean };
+type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis" | "prediction"; createdAt: number; read: boolean };
 type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
 type ChatMessage = { role: "user" | "assistant"; content: string };
 type ModelCompetitionInsight = {name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number;averageScorePerMatch:number};
@@ -623,7 +623,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const sport = params.get("sport");
-      if (page === "picks") { setActivePage("picks"); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
+      if (page === "picks") { setActivePage("picks"); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
@@ -759,28 +759,86 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    setPicksLoading(true); setPicksError("");
-    fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
-      .then(async (response) => {
+    let firstLoad = true;
+    let requestInFlight = false;
+    const loadPicks = async () => {
+      if (cancelled || requestInFlight) return;
+      requestInFlight = true;
+      if (firstLoad) { setPicksLoading(true); setPicksError(""); }
+      try {
+        const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
         const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
-        return payload;
-      })
-      .then((payload) => {
         if (cancelled) return;
-        const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
-        setPicks(next.picks); setPicksWatchlist(next.watchlist);
+        const nextPicks = payload.picks ?? [];
+        const nextWatchlist = payload.watchlist ?? [];
+        const next = { picks: nextPicks, watchlist: nextWatchlist, savedAt: new Date().toISOString() };
+        setPicks(nextPicks);
+        setPicksWatchlist(nextWatchlist);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
-      })
-      .catch((error: unknown) => {
+
+        // Establish a quiet baseline on first use, then notify only for genuinely new model picks.
+        if (activePage === "pronostic-ia") {
+          const knownKey = "myteck-sport:known-ai-picks:v1:" + picksSport;
+          const currentIds = nextPicks.map(pick => [picksSport, pick.game, pick.gameTimeUtc || "", pick.market, pick.selection].join("|"));
+          let known: string[] | null = null;
+          try {
+            const rawKnown = localStorage.getItem(knownKey);
+            known = rawKnown === null ? null : JSON.parse(rawKnown) as string[];
+            if (known !== null && !Array.isArray(known)) known = null;
+          } catch { known = null; }
+          if (known === null) {
+            try { localStorage.setItem(knownKey, JSON.stringify(currentIds)); } catch { /* local storage may be unavailable */ }
+          } else {
+            const knownSet = new Set(known);
+            const freshPicks = nextPicks.filter(pick => !knownSet.has([picksSport, pick.game, pick.gameTimeUtc || "", pick.market, pick.selection].join("|")));
+            if (freshPicks.length) {
+              const sportName = SPORT_CATALOG.find(sport => sport.slug === picksSport)?.name || picksSport;
+              const freshNotifications: SportNotification[] = freshPicks.map(pick => {
+                const identity = [picksSport, pick.game, pick.gameTimeUtc || "", pick.market, pick.selection].join("|");
+                return {
+                  id: "ai-pick-" + encodeURIComponent(identity),
+                  title: "Nouveau pronostic " + sportName,
+                  message: "Un nouveau pronostic " + sportName + " est disponible ici.",
+                  href: "/?page=pronostic-ia&sport=" + encodeURIComponent(picksSport),
+                  kind: "prediction",
+                  createdAt: Date.now(),
+                  read: false
+                };
+              });
+              let savedNotifications: SportNotification[] = [];
+              try { savedNotifications = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]; } catch { savedNotifications = []; }
+              const byId = new Set(savedNotifications.map(item => item.id));
+              const merged = [...freshNotifications.filter(item => !byId.has(item.id)), ...savedNotifications].slice(0, 60);
+              try { localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged)); } catch { /* keep in-memory notifications */ }
+              setNotifications(merged);
+              if (freshNotifications.length) {
+                const newest = freshNotifications[0];
+                setToast(newest);
+                if (localStorage.getItem("myteck-sport-sound-enabled") === "true") playSportNotificationSound();
+                window.setTimeout(() => setToast(current => current?.id === newest.id ? null : current), 6500);
+              }
+            }
+            try { localStorage.setItem(knownKey, JSON.stringify([...new Set([...known, ...currentIds])].slice(-1000))); } catch { /* local storage may be unavailable */ }
+          }
+        }
+      } catch (error) {
         if (cancelled) return;
-        const savedAt = restoreCachedPicks();
-        setPicksError(savedAt
-          ? (error instanceof Error ? error.message : "Pronostics indisponibles.") + " Dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées."
-          : error instanceof Error ? error.message : "Pronostics indisponibles.");
-      })
-      .finally(() => { if (!cancelled) setPicksLoading(false); });
-    return () => { cancelled = true; };
+        if (firstLoad) {
+          const savedAt = restoreCachedPicks();
+          setPicksError(savedAt
+            ? (error instanceof Error ? error.message : "Pronostics indisponibles.") + " Dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées."
+            : error instanceof Error ? error.message : "Pronostics indisponibles.");
+        }
+      } finally {
+        firstLoad = false;
+        requestInFlight = false;
+        if (!cancelled) setPicksLoading(false);
+      }
+    };
+    void loadPicks();
+    const timer = activePage === "pronostic-ia" ? window.setInterval(() => void loadPicks(), 60_000) : null;
+    return () => { cancelled = true; if (timer !== null) window.clearInterval(timer); };
   }, [activePage, picksSport, picksLeague, online]);
 
   useEffect(() => {
@@ -877,7 +935,7 @@ export default function App() {
         if (cancelled || !Array.isArray(payload.notifications)) return;
         const serverItems: SportNotification[] = payload.notifications.map((item) => ({
           id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
-          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" ? item.kind : "fixture",
+          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" || item.kind === "prediction" ? item.kind : "fixture",
           createdAt: Date.parse(item.createdAt) || Date.now(), read: false
         }));
         let localItems: SportNotification[] = [];
@@ -1236,7 +1294,7 @@ export default function App() {
         </div>
         <div className="notification-list">
           {notifications.length ? notifications.map(item=><article key={item.id} className={item.read?"notification-item":"notification-item unread"}>
-            <span className={"notification-kind "+item.kind}>{item.kind==="goal"?"⚽":item.kind==="live"?"●":item.kind==="news"?"▤":item.kind==="analysis"?"✦":"▣"}</span>
+            <span className={"notification-kind "+item.kind}>{item.kind==="goal"?"⚽":item.kind==="live"?"●":item.kind==="news"?"▤":item.kind==="analysis"?"✦":item.kind==="prediction"?"✧":"▣"}</span>
             <button className="notification-open" onClick={()=>{const updated=notifications.map(entry=>entry.id===item.id?{...entry,read:true}:entry);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));setNotificationsOpen(false);window.location.href=item.href;}}>
               <span className="notification-item-heading"><b>{item.title}</b>{!item.read&&<i>Nouveau</i>}</span><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"})}</small>
             </button>
@@ -1245,9 +1303,9 @@ export default function App() {
         </div>
       </section>}
       {toast && <aside className={"live-notification-toast sport-toast " + toast.kind} role="status" aria-live="polite">
-        <span className="live-notification-icon">{toast.kind === "goal" ? "⚽" : toast.kind === "news" ? "📰" : toast.kind === "analysis" ? "✳" : toast.kind === "live" ? "🔴" : "🏟️"}</span>
+        <span className="live-notification-icon">{toast.kind === "goal" ? "⚽" : toast.kind === "news" ? "📰" : toast.kind === "analysis" ? "✳" : toast.kind === "prediction" ? "✧" : toast.kind === "live" ? "🔴" : "🏟️"}</span>
         <span className="live-notification-copy"><b>{toast.title}</b><small>{toast.message}</small></span>
-        <a className="live-notification-action" href={toast.href} onClick={() => setToast(null)}>Ouvrir ↗</a>
+        <a className="live-notification-action" href={toast.href} onClick={event => { if (toast.kind === "prediction") { event.preventDefault(); const target = new URL(toast.href, window.location.origin); const sport = target.searchParams.get("sport"); if (sport && SPORT_CATALOG.some(item => item.slug === sport)) setPicksSport(sport); setActivePage("pronostic-ia"); window.history.pushState({}, "", toast.href); window.scrollTo({ top: 0, behavior: "smooth" }); } setToast(null); }}>Ouvrir ↗</a>
         <button className="live-notification-close" aria-label="Fermer la notification" onClick={() => setToast(null)}>×</button>
       </aside>}
       <aside className={sidebarOpen ? "sports-sidebar is-open" : "sports-sidebar"} aria-label="Navigation sportive">
@@ -1264,7 +1322,7 @@ export default function App() {
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
         <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
-        <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div></button>
+        <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
         <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Sports · Laboratoire</b><small>Performances, apprentissage et qualité des données</small></div></button>
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>

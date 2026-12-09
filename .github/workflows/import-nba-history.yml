@@ -2,6 +2,11 @@ name: Import NBA historical training data
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/import_nba_history.py"
+      - ".github/workflows/import-nba-history.yml"
 
 permissions:
   contents: read

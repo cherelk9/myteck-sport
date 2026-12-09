@@ -85,8 +85,8 @@ def compact_match(filename: str, match: dict) -> tuple[str, ...] | None:
     outcome = info.get("outcome") or {}
     winner = outcome.get("winner") or outcome.get("eliminator") or outcome.get("bowl_out")
     result = str(outcome.get("result") or "").lower()
-    if not winner and result not in {"tie", "draw"}:
-        return None
+    # Only train on a decided result. A tied match without an eliminator/bowl-out
+    # winner is excluded because this model currently predicts two outcomes.
     if winner and winner not in teams:
         return None
     dates = info.get("dates") or []
@@ -104,8 +104,7 @@ def compact_match(filename: str, match: dict) -> tuple[str, ...] | None:
     if winner:
         home_score, away_score = (1, 0) if winner == home else (0, 1)
     else:
-        # A tied match without a super-over/bowl-out winner is a genuine tie.
-        home_score, away_score = 1, 1
+        return None
 
     event = info.get("event") or {}
     event_name = event.get("name") if isinstance(event, dict) else None

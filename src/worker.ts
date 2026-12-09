@@ -774,7 +774,7 @@ export default {
 
     if (url.pathname === "/api/picks/competitions" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const supported = new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      const supported = new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Le modèle n'a pas encore de couverture de pronostics suffisante pour cette discipline." }, { headers: JSON_HEADERS });
       try {
         const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
@@ -790,7 +790,7 @@ export default {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase();
       const leagueRaw=url.searchParams.get("league")||"all";
       const league=leagueRaw.toLowerCase();
-      const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
       const cacheKey="m-sports:picks:v4:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
@@ -814,7 +814,7 @@ export default {
           id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,
           reason:"Rencontre suivie par M Sports. L'historique vérifié est encore insuffisant pour publier une probabilité fiable."
         }));
-        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local"));
+        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion));
         for(let offset=0;offset<inserts.length;offset+=80)await env.DB.batch(inserts.slice(offset,offset+80));
         const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks,watchlist,coverage:{fixtures:candidates.length,predicted:picks.length,awaitingHistory:watchlist.length}});
         await env.CACHE.put(cacheKey,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
@@ -1146,7 +1146,7 @@ export default {
 
     if (url.pathname === "/api/intelligence/insights" && request.method === "GET") {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase();
-      const supported=new Set(["football","basketball","baseball","hockey","cricket","tennis","rugby"]);
+      const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if(sport!=="all"&&!supported.has(sport))return Response.json({error:"Cette discipline n'est pas encore entraînée pour les pronostics M Sports."},{status:400,headers:JSON_HEADERS});
       const cacheKey="m-sports:insights:v2:"+sport;
       try{
@@ -1181,6 +1181,13 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
+      const requestedSport = (url.searchParams.get("sport") || "").toLowerCase();
+      if (requestedSport && requestedSport !== "all" && !getSportModelProfile(requestedSport)) {
+        return Response.json({ error: "Aucun modèle spécialisé pour ce sport." }, { status: 400, headers: JSON_HEADERS });
+      }
+      const allSports = requestedSport === "all";
+      const selectedSport = requestedSport && !allSports ? requestedSport : "";
+      const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
       try {
         const loadTrainingCoverage = async () => {
           const cacheKey = "m-sports:data-coverage:v2";
@@ -1193,42 +1200,65 @@ export default {
           await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 3600 }).catch(() => undefined);
           return rows;
         };
+        const runSelect = "SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ";
         const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, trainingDataBySport] = await Promise.all([
           env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
-          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first(),
-          env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10").all(),
-          env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
-          env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
-          env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
+          selectedSport
+            ? env.DB.prepare(runSelect + "WHERE source LIKE ? ORDER BY started_at DESC LIMIT 1").bind(selectedSport + " ·%").first()
+            : allSports ? Promise.resolve(null) : env.DB.prepare(runSelect + "ORDER BY started_at DESC LIMIT 1").first(),
+          selectedSport
+            ? env.DB.prepare(runSelect + "WHERE source LIKE ? ORDER BY started_at DESC LIMIT 10").bind(selectedSport + " ·%").all()
+            : allSports ? Promise.resolve({ results: [] }) : env.DB.prepare(runSelect + "ORDER BY started_at DESC LIMIT 10").all(),
+          selectedSport
+            ? env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport).first<{total:number}>()
+            : env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_team_ratings").first<{total:number}>(),
+          selectedSport
+            ? env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE sport_id = ? AND lower(status) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND home_score IS NOT NULL AND away_score IS NOT NULL").bind(selectedSport).first<{total:number}>()
+            : env.DB.prepare("SELECT COUNT(*) AS total FROM fixtures WHERE lower(status) = 'finished' AND home_score IS NOT NULL AND away_score IS NOT NULL").first<{total:number}>(),
+          selectedSport
+            ? env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(selectedSport).first<{total:number}>()
+            : env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
           loadTrainingCoverage()
         ]);
         const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
+        const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
+        const validationBySport = (() => { try { return JSON.parse(state.validation_by_sport || "{}"); } catch { return {}; } })();
+        const sampleCount = allSports ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
+        const trainCount = allSports ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
+        const validationCount = allSports ? null : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
+        const accuracyValue = allSports ? null : keyFor("accuracy_pct");
+        const brierValue = allSports ? null : keyFor("brier_score");
+        const trainedAt = allSports ? null : keyFor("trained_at") || latestRun?.completedAt || null;
         return Response.json({
-          model: "M Sports",
-          algorithm: state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique et validation par discipline",
-          status: state.training_status || latestRun?.status || "collecting",
-          sampleCount: Number(state.sample_count || latestRun?.sampleCount || 0),
-          trainCount: Number(state.train_count || latestRun?.trainCount || 0),
-          validationCount: Number(state.validation_count || latestRun?.validationCount || 0),
-          accuracyPct: state.accuracy_pct ? Number(state.accuracy_pct) : latestRun?.accuracyPct ?? null,
-          baselineAccuracyPct: state.baseline_accuracy_pct ? Number(state.baseline_accuracy_pct) : null,
-          balancedAccuracyPct: state.balanced_accuracy_pct ? Number(state.balanced_accuracy_pct) : null,
-          validationBySport: (() => { try { return JSON.parse(state.validation_by_sport || "{}"); } catch { return {}; } })(),
-          brierScore: state.brier_score ? Number(state.brier_score) : latestRun?.brierScore ?? null,
+          sport: allSports ? "all" : selectedSport || "football",
+          model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
+          modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
+          modelVersion: profile?.version || (allSports ? "multi" : "1.1.2"),
+          algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique"),
+          status: allSports ? "multisport" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
+          sampleCount,
+          trainCount,
+          validationCount,
+          accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
+          baselineAccuracyPct: allSports || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
+          balancedAccuracyPct: allSports || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
+          validationBySport,
+          brierScore: brierValue ? Number(brierValue) : allSports ? null : latestRun?.brierScore ?? null,
           teamCount: teamCount?.total ?? 0,
           finishedFixtureCount: fixtureCount?.total ?? 0,
           openFootballFixtureCount: openFootballCount?.total ?? 0,
-          trainedAt: state.trained_at || latestRun?.completedAt || null,
-          lastAttemptAt: state.last_attempt_at || latestRun?.startedAt || null,
-          lastError: state.last_error ? "Une erreur technique a été enregistrée." : null,
+          trainingFixtureCount: openFootballCount?.total ?? 0,
+          trainedAt,
+          lastAttemptAt: allSports ? null : keyFor("last_attempt_at") || latestRun?.startedAt || null,
+          lastError: !allSports && keyFor("last_error") ? "Une erreur technique a été enregistrée pour ce modèle." : null,
           latestRun: latestRun || null,
           recentRuns: recentRuns.results ?? [],
-          trainingDataBySport: trainingDataBySport,
-          contextualSamples: Number(state.contextual_samples || 0),
-          featureCoverage: (() => { try { return JSON.parse(state.feature_coverage || "{}"); } catch { return {}; } })(),
+          trainingDataBySport,
+          contextualSamples: allSports ? null : Number(keyFor("contextual_samples") || 0),
+          featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
           activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
-          note: "Validation chronologique préquentielle, comparée à une référence majoritaire et détaillée par sport ; aucune garantie sur les prochains matchs."
+          note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
@@ -1316,7 +1346,7 @@ export default {
                   AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
               )
           `).bind(now).run();
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
         }
@@ -2463,7 +2493,9 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
       ["accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
       ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
+      ["baseline_accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
       ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
+      ["balanced_accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
       ["validation_by_sport", JSON.stringify(mergedValidation)],
       ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
       ["brier_score_" + selectedSport, !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
@@ -2473,7 +2505,12 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["last_attempt_at", startedAt],
       ["last_error", ""],
       ["contextual_samples", String(trained.contextualSamples)],
+      ["contextual_samples_" + selectedSport, String(trained.contextualSamples)],
       ["feature_coverage", JSON.stringify(trained.featureCoverage)],
+      ["feature_coverage_" + selectedSport, JSON.stringify(trained.featureCoverage)],
+      ["training_status_" + selectedSport, "trained"],
+      ["last_attempt_at_" + selectedSport, startedAt],
+      ["last_error_" + selectedSport, ""],
       ["data_sources", dataSources],
       ["data_sources_" + selectedSport, dataSources],
       ["training_status", "trained"]
@@ -2489,8 +2526,12 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     const message = String(error).slice(0, 500);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
       .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
-    await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
-      .bind(message).run().catch(() => undefined);
+    const failedSport = syncSport && getSportModelProfile(syncSport) ? syncSport : "football";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind(message),
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind("last_error_" + failedSport, message),
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, 'error') ON CONFLICT(state_key) DO UPDATE SET state_value = 'error', updated_at = CURRENT_TIMESTAMP").bind("training_status_" + failedSport)
+    ]).catch(() => undefined);
     console.error("M Sports training failed", error);
   }
 }

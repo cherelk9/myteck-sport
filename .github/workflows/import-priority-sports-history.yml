@@ -2,6 +2,12 @@ name: Import priority football history
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/import_world_football_history.py'
+      - 'scripts/import_international_football_history.py'
+      - '.github/workflows/import-priority-sports-history.yml'
   schedule:
     - cron: "30 1 * * *"
 

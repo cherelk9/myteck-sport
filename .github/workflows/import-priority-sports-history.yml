@@ -29,8 +29,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
 
+      - name: Import CC0 men's international results (1872–2026)
+        id: international
+        run: python scripts/import_international_football_history.py
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
       - name: Start scheduler and verify M Football retrained
-        if: steps.import.outputs.already_imported != 'true'
+        if: steps.import.outputs.already_imported != 'true' || steps.international.outputs.already_imported != 'true'
         run: |
           curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused -X POST https://myteck-sport.cherel-ongouda.workers.dev/api/scheduler/start
           ready=0

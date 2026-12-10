@@ -79,16 +79,18 @@ jobs:
       # in this commit. This safely catches up production after a prior quota
       # or network failure prevented an earlier migration from being applied.
       - name: Apply pending D1 migrations
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
           command: d1 migrations apply myteck-sport --remote
       - name: Deploy
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
           command: deploy
       - name: Start Durable Object scheduler
         run: curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused -X POST https://myteck-sport.cherel-ongouda.workers.dev/api/scheduler/start

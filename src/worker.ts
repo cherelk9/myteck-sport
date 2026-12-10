@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
+import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -21,6 +22,8 @@ interface Env {
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+  // Optional model archive. When absent, training and predictions stay entirely on D1.
+  NEON_DATABASE_URL?: string;
 }
 
 
@@ -626,8 +629,22 @@ export default {
         const modelProfile = getSportModelProfile(matchData.sport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
         const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-        const findRating = (name:string) => (ratings.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
-        const homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        let ratingRows = ratings.results ?? [];
+        const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
+        let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        // Consult Neon only for missing D1 ratings. It is a best-effort fallback:
+        // no Neon URL, downtime, or free-tier suspension leaves the D1 path unchanged.
+        if (env.NEON_DATABASE_URL && (!homeRating || !awayRating)) {
+          try {
+            const missingTeams = [!homeRating ? matchData.homeTeam : "", !awayRating ? matchData.awayTeam : ""].filter(Boolean);
+            const backupRatings = await loadTeamRatingsFromNeon(env.NEON_DATABASE_URL, matchData.sport, missingTeams);
+            ratingRows = [...ratingRows, ...backupRatings];
+            homeRating = findRating(matchData.homeTeam);
+            awayRating = findRating(matchData.awayTeam);
+          } catch (neonError) {
+            console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
+          }
+        }
         const prediction = buildPrediction({
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
@@ -2707,6 +2724,28 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
     await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
       .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
+    // Neon is an optional, non-blocking archive. D1 remains the sole runtime source
+    // for predictions; a Neon outage or free-tier limit must never fail training.
+    if (env.NEON_DATABASE_URL) {
+      try {
+        await mirrorModelSnapshotToNeon(env.NEON_DATABASE_URL, {
+          sport: selectedSport,
+          run: {
+            id: runId, startedAt, completedAt: trained.trainedAt,
+            source: (syncSport || "football") + " · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
+            sampleCount: trained.sampleCount, trainCount: trained.trainCount,
+            validationCount: trained.validationCount,
+            accuracyPct: validationIsLargeEnough ? trained.accuracyPct : null,
+            brierScore: validationIsLargeEnough ? trained.brierScore : null,
+            status: "completed"
+          },
+          ratings: trained.ratings,
+          state: state.map(([key, value]) => ({ key, value }))
+        });
+      } catch (neonError) {
+        console.warn("Optional Neon model archive unavailable; D1 model remains active", String(neonError));
+      }
+    }
   } catch (error) {
     const message = String(error).slice(0, 500);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")

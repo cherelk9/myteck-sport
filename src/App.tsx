@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
-import { archivePredictions, buildSportsPdf, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
+import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
@@ -1370,17 +1370,19 @@ export default function App() {
         const archives=await listArchivedPredictions();
         const selected=archives.filter(item=>!selectedSport||item.sport===selectedSport);
         if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostics pour charger et enregistrer les tickets.");
-        const bySport=new Map<string,TicketSnapshot[]>();
-        selected.forEach(item=>{
-          const tickets=item.tickets?.length?item.tickets:createTicketSnapshots(item.picks,item.period??"today");
-          const existing=bySport.get(item.sport)??[];
-          const ticketKeys=new Set(existing.map(ticket=>ticket.id));
-          tickets.forEach(ticket=>{if(!ticketKeys.has(ticket.id)){existing.push(ticket);ticketKeys.add(ticket.id);}});
-          bySport.set(item.sport,existing);
-        });
-        groups=[...bySport.entries()].map(([sport,tickets])=>({sport:sportName(sport),tickets}));
-        if(!groups.length)throw new Error("Aucun ticket IA réel à exporter.");
+        const picksBySport=new Map<string,TicketSnapshot["items"]>();
+        for(const archive of selected){
+          const current=picksBySport.get(archive.sport)??[];
+          const archivedPicks=Array.isArray(archive.picks)?archive.picks:[];
+          const ticketPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):[];
+          current.push(...(archivedPicks.length?archivedPicks:ticketPicks));
+          picksBySport.set(archive.sport,current);
+        }
+        groups=[...picksBySport.entries()].map(([sport,picks])=>({sport:sportName(sport),tickets:createCompleteTicketSnapshots(picks)}));
+        const completeCount=groups.reduce((sum,group)=>sum+(group.tickets.find(ticket=>ticket.id==="all")?.items.length??0),0);
+        if(!completeCount)throw new Error("L’archive contient des tickets, mais aucun pronostic exploitable. Recharge les pronostics IA et réessaie.");
       }else if(downloadKind==="statistics"){
+
         const snapshots=await listModelSnapshots("statistics");
         let selected=snapshots.filter(row=>!selectedSport||row.sport===selectedSport);
         if(online&&selectedSport){

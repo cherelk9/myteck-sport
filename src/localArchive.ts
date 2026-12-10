@@ -48,6 +48,24 @@ export function createTicketSnapshots(picks:TicketPick[],period:"today"|"3days"|
   {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Confiance et qualité des données",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=52)].sort((a,b)=>{const rank=(v:string)=>v==="bonne"?3:v==="modérée"?2:1;return rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)}).slice(0,10)}
  ];
 }
+export function createCompleteTicketSnapshots(picks:TicketPick[]):TicketSnapshot[]{
+ const byKey=new Map<string,TicketPick>();
+ for(const pick of picks){
+  if(!pick||!String(pick.game??"").trim())continue;
+  const key=[pick.game,pick.gameTimeUtc??"",pick.market,pick.selection].map(value=>String(value??"").trim().toLocaleLowerCase()).join("::");
+  if(!byKey.has(key))byKey.set(key,pick);
+ }
+ const all=[...byKey.values()];
+ const scored=all.filter(p=>p.modelProbabilityPct!==null&&Number.isFinite(Number(p.modelProbabilityPct)));
+ const rank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
+ return [
+  {id:"all",name:"Tous les pronostics générés",tag:"LISTE COMPLÈTE",description:"Tous les pronostics IA archivés, sans plafond de quantité",items:[...all].sort((a,b)=>(b.modelProbabilityPct??-1)-(a.modelProbabilityPct??-1))},
+  {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Tous les pronostics répondant au seuil de probabilité ≥ 65 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=65).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
+  {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 55 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=55).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
+  {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 45 %, classés par cote juste",items:scored.filter(p=>Number(p.modelProbabilityPct)>=45).sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0))},
+  {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 52 %, classés par confiance",items:scored.filter(p=>Number(p.modelProbabilityPct)>=52).sort((a,b)=>rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))}
+ ];
+}
 export async function archivePredictions(sport:string,league:string,picks:TicketPick[],watchlist:unknown[]=[],period:"today"|"3days"|"week"="today"):Promise<void>{
  const db=await openArchive();
  const record:PredictionArchive={id:sport+"::"+league+"::"+period,sport,league,savedAt:new Date().toISOString(),period,picks,tickets:createTicketSnapshots(picks,period)};
@@ -116,16 +134,28 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     if(!ticket.items.length){ensure(10);pdf.setFont("helvetica","italic");pdf.setFontSize(7.5);pdf.setTextColor(...muted);pdf.text("Aucune sélection disponible pour ce ticket.",m+4,y);y+=9;continue;}
     for(let index=0;index<ticket.items.length;index++){
      const pick=ticket.items[index];
-     const gameLines=pdf.splitTextToSize((index+1)+". "+pick.game,W-2*m-74);
+     const gameLines=pdf.splitTextToSize((index+1)+". "+pick.game,W-2*m-8);
      const detailText=[pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"",[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  ");
-     const detailLines=pdf.splitTextToSize(detailText,W-2*m-74);
-     const rowH=Math.max(13,gameLines.length*3.8+detailLines.length*3.1+5);
+     const detailLines=pdf.splitTextToSize(detailText,W-2*m-8);
+     const metricParts=[
+      pick.modelProbabilityPct==null?"":"Probabilité IA : "+Number(pick.modelProbabilityPct).toFixed(2)+" %",
+      pick.fairOdds==null?"":"Cote juste : x"+Number(pick.fairOdds).toFixed(2),
+      pick.bookmakerOdds==null?"":"Cote bookmaker : x"+Number(pick.bookmakerOdds).toFixed(2),
+      pick.bookmakerName||"",
+      pick.valueEdgePct==null?"":"Value edge : "+Number(pick.valueEdgePct).toFixed(2)+" %",
+      pick.expectedValuePct==null?"":"Valeur espérée : "+Number(pick.expectedValuePct).toFixed(2)+" %",
+      pick.confidence?"Confiance : "+pick.confidence:"",
+      pick.verdict?"Verdict : "+pick.verdict:"",
+      pick.oddsProvider?"Source des cotes : "+pick.oddsProvider:""
+     ].filter(Boolean);
+     const metricLines=pdf.splitTextToSize(metricParts.join("  ·  "),W-2*m-8);
+     const rowH=Math.max(15,gameLines.length*3.7+detailLines.length*3.2+metricLines.length*3.2+6);
      if(y+rowH>bottom){addPage();drawTicketTitle(true);}
      pdf.setFillColor(255,255,255);pdf.roundedRect(m,y,W-2*m,rowH-1,1.5,1.5,"F");
-     pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(gameLines,m+3,y+4);
-     pdf.setFont("helvetica","normal");pdf.setFontSize(6.4);pdf.setTextColor(...muted);if(detailLines.length)pdf.text(detailLines,m+3,y+4+gameLines.length*3.8);
-     const odds=[pick.modelProbabilityPct==null?"":pick.modelProbabilityPct.toFixed(1)+" %",pick.fairOdds==null?"":"Cote juste x"+pick.fairOdds.toFixed(2)].filter(Boolean).join("  ·  ");
-     pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...accent);if(odds)pdf.text(odds,W-m-3,y+5,{align:"right"});
+     let textY=y+4;
+     pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(gameLines,m+3,textY);textY+=gameLines.length*3.7;
+     pdf.setFont("helvetica","normal");pdf.setFontSize(6.3);pdf.setTextColor(...muted);if(detailLines.length)pdf.text(detailLines,m+3,textY);textY+=detailLines.length*3.2;
+     pdf.setFont("helvetica","bold");pdf.setFontSize(6.2);pdf.setTextColor(...accent);if(metricLines.length)pdf.text(metricLines,m+3,textY);
      pdf.setDrawColor(...line);pdf.setLineWidth(.2);pdf.line(m+3,y+rowH-1,W-m-3,y+rowH-1);
      y+=rowH;completed++;if(totalPicks)onProgress(Math.min(88,Math.round(10+completed/totalPicks*76)));
     }

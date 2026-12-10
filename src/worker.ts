@@ -2677,11 +2677,22 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     let mergedValidation: Record<string, unknown> = {};
     try { mergedValidation = JSON.parse(previousValidationState?.state_value || "{}"); } catch { mergedValidation = {}; }
     Object.assign(mergedValidation, trained.validationBySport);
-    await env.DB.prepare("DELETE FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport).run();
-    const ratingStatements = trained.ratings.map(row => env.DB.prepare(
-      "INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)"
-    ).bind(row.sport, row.team, row.rating, row.matches));
-    for (let index = 0; index < ratingStatements.length; index += 80) await env.DB.batch(ratingStatements.slice(index, index + 80));
+    if (!trained.ratings.length) throw new Error("Le modèle entraîné ne contient aucune note à publier.");
+    // Write the candidate model to an isolated staging area first. Active ratings
+    // remain untouched until every candidate row has been stored and verified.
+    const stagedAt = new Date().toISOString();
+    const stageStatements = trained.ratings.map(row => env.DB.prepare(
+      "INSERT INTO m_sports_team_ratings_staging (run_id, sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(runId, row.sport, row.team, row.rating, row.matches, stagedAt));
+    for (let index = 0; index < stageStatements.length; index += 80) {
+      await env.DB.batch(stageStatements.slice(index, index + 80));
+    }
+    const stagedCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM m_sports_team_ratings_staging WHERE run_id = ? AND sport = ?"
+    ).bind(runId, selectedSport).first<{ total: number }>();
+    if (Number(stagedCount?.total ?? 0) !== trained.ratings.length) {
+      throw new Error("La vérification des notes temporaires a échoué; le modèle actif est conservé.");
+    }
     const state = [
       ["model_version", modelProfile.id + " " + modelProfile.version],
       ["model_version_" + selectedSport, modelProfile.id + " " + modelProfile.version],
@@ -2717,13 +2728,24 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       ["data_sources_" + selectedSport, dataSources],
       ["training_status", "trained"]
     ];
-    await env.DB.batch(state.map(([key, value]) => env.DB.prepare(
-      "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
-    ).bind(key, value)));
+    // D1 batch is transactional: the old active ratings, model metadata and
+    // completed run are switched together. If any statement fails, D1 rolls back
+    // the whole publication and the previous model remains queryable.
+    const publishStatements = [
+      env.DB.prepare("DELETE FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport),
+      env.DB.prepare(`INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at)
+        SELECT sport, team_name, rating, matches, updated_at
+        FROM m_sports_team_ratings_staging WHERE run_id = ? AND sport = ?`).bind(runId, selectedSport),
+      ...state.map(([key, value]) => env.DB.prepare(
+        "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
+      ).bind(key, value)),
+      env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
+        .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId),
+      env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId)
+    ];
+    await env.DB.batch(publishStatements);
     await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
     await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
-    await env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
-      .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId).run();
     // Neon is an optional, non-blocking archive. D1 remains the sole runtime source
     // for predictions; a Neon outage or free-tier limit must never fail training.
     if (env.NEON_DATABASE_URL) {
@@ -2748,13 +2770,14 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     }
   } catch (error) {
     const message = String(error).slice(0, 500);
+    // A failed candidate may leave partial staging rows, but never active ratings.
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId).run().catch(() => undefined);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
       .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
     const failedSport = syncSport && getSportModelProfile(syncSport) ? syncSport : "football";
     await env.DB.batch([
       env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind(message),
-      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind("last_error_" + failedSport, message),
-      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, 'error') ON CONFLICT(state_key) DO UPDATE SET state_value = 'error', updated_at = CURRENT_TIMESTAMP").bind("training_status_" + failedSport)
+      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind("last_error_" + failedSport, message)
     ]).catch(() => undefined);
     console.error("M Sports training failed", error);
   }

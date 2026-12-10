@@ -2770,6 +2770,8 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
     }
   } catch (error) {
     const message = String(error).slice(0, 500);
+    // A failed candidate may leave partial staging rows, but never active ratings.
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId).run().catch(() => undefined);
     await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
       .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
     const failedSport = syncSport && getSportModelProfile(syncSport) ? syncSport : "football";

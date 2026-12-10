@@ -774,7 +774,7 @@ export default function App() {
     if (!online) {
       setPicksLoading(false);
       const savedAt = restoreCachedPicks();
-      void readArchivedPredictions(picksSport,picksLeague).then(archive=>{ if(archive){setPicks(archive.picks as typeof picks);setPicksWatchlist(archive.watchlist as typeof picksWatchlist);setPicksError("Mode hors ligne · pronostics enregistrés le "+new Date(archive.savedAt).toLocaleString("fr-FR")+".");} }).catch(()=>undefined);
+      void readArchivedPredictions(picksSport,picksLeague).then(archive=>{ if(archive){setPicks(archive.picks as typeof picks);setPicksWatchlist([]);setPicksError("Mode hors ligne · pronostics enregistrés le "+new Date(archive.savedAt).toLocaleString("fr-FR")+".");} }).catch(()=>undefined);
       setPicksError(savedAt
         ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."
         : "Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil.");

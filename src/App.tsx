@@ -1339,13 +1339,37 @@ export default function App() {
     setDownloadProgress(3); setDownloadMessage("Préparation du document…");
     try {
       const sportName=(sport:string)=>SPORT_CATALOG.find(item=>item.slug===sport)?.name??sport;
+      const selectedSport=downloadSport==="all"?null:downloadSport;
       let groups:Array<{sport:string;tickets:TicketSnapshot[]}>|undefined;
       let sections:Array<{title:string;lines:string[]}>|undefined;
-      let sportLabel=downloadSport==="all"?"Tous les sports":sportName(downloadSport);
+      const sportLabel=selectedSport?sportName(selectedSport):"Tous les sports";
+      const getHistorySection=(sport:string,payload:{matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})=>{
+        const matches=Array.isArray(payload.matches)?payload.matches:[];
+        const teams=new Map<string,{name:string;played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>();
+        for(const match of matches){
+          for(const side of [{name:match.home,scored:Number(match.homeScore),conceded:Number(match.awayScore)},{name:match.away,scored:Number(match.awayScore),conceded:Number(match.homeScore)}]){
+            const key=teamIdentity(side.name)||side.name.toLowerCase();
+            const row=teams.get(key)??{name:side.name,played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};
+            row.played++;row.scored+=Number.isFinite(side.scored)?side.scored:0;row.conceded+=Number.isFinite(side.conceded)?side.conceded:0;
+            if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;
+            teams.set(key,row);
+          }
+        }
+        return {title:sportName(sport),lines:[
+          "Source : "+(payload.provider||"Historique sportif chargé"),
+          "Période couverte : "+(payload.from||"non précisée")+" → "+(payload.to||"non précisée"),
+          "Durée couverte : "+(payload.coverageDays??"non précisée")+" jour(s)",
+          "Rencontres terminées analysées : "+matches.length,
+          "Équipes évaluées : "+teams.size,
+          ...[...teams.values()].sort((a,b)=>b.played-a.played).map(row=>"Équipe : "+row.name+" · "+row.played+" matchs · "+row.won+" V · "+row.drawn+" N · "+row.lost+" D · "+row.scored+" marqués · "+row.conceded+" encaissés · moyenne "+(row.played?(row.scored/row.played).toFixed(2):"0")+" par match"),
+          "Détail des rencontres :",
+          ...matches.map(match=>match.date+" · "+match.competition+" · "+match.home+" "+match.homeScore+"–"+match.awayScore+" "+match.away)
+        ]};
+      };
       if(downloadKind==="predictions"){
         const archives=await listArchivedPredictions();
-        const selected=archives.filter(item=>downloadSport==="all"||item.sport===downloadSport);
-        if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Les documents ne contiendront que des tickets réellement générés et enregistrés.");
+        const selected=archives.filter(item=>!selectedSport||item.sport===selectedSport);
+        if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostics pour charger et enregistrer les tickets.");
         const bySport=new Map<string,TicketSnapshot[]>();
         selected.forEach(item=>{
           const tickets=item.tickets?.length?item.tickets:createTicketSnapshots(item.picks,item.period??"today");
@@ -1358,55 +1382,78 @@ export default function App() {
         if(!groups.length)throw new Error("Aucun ticket IA réel à exporter.");
       }else if(downloadKind==="statistics"){
         const snapshots=await listModelSnapshots("statistics");
-        const selected=snapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
-        if(!selected.length){
-          if(downloadSport!==historySport||!historyMatches.length)throw new Error("Aucune statistique réelle n’est disponible localement pour cette sélection. Ouvre d’abord la page Statistiques pour charger l’historique de la discipline choisie.");
-          const teams=new Map<string,{played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>();
-          for(const match of historyMatches){
-            for(const side of [{name:match.home,scored:match.homeScore,conceded:match.awayScore},{name:match.away,scored:match.awayScore,conceded:match.homeScore}]){
-              const key=teamIdentity(side.name)||side.name.toLowerCase();
-              const row=teams.get(key)??{played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};
-              row.played++;row.scored+=side.scored;row.conceded+=side.conceded;
-              if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;
-              teams.set(key,row);
+        let selected=snapshots.filter(row=>!selectedSport||row.sport===selectedSport);
+        if(online&&selectedSport){
+          try{
+            const response=await fetch("/api/intelligence/insights?sport="+encodeURIComponent(selectedSport),{cache:"no-store"});
+            const payload=await response.json() as MModelInsights&{error?:string};
+            if(response.ok&&payload.summary&&Array.isArray(payload.topTeams)&&Array.isArray(payload.competitions)&&Array.isArray(payload.predictions)){
+              selected=[{id:"live-statistics",sport:selectedSport,kind:"statistics",savedAt:new Date().toISOString(),payload}];
+              void saveModelSnapshot("statistics",selectedSport,payload).catch(error=>console.warn("Statistics archive unavailable",error));
             }
+          }catch{/* use saved model/history data below */}
+        }
+        if(selected.length){
+          sections=selected.map(row=>{
+            const data=row.payload as MModelInsights;
+            if(!data?.summary)return null;
+            return {title:sportName(row.sport),lines:[
+              "Modèle : "+(data.modelName||"M Sports")+" · "+(data.modelVersion||"version disponible"),
+              "Algorithme : "+(data.algorithm||"non précisé"),
+              "Généré le : "+(data.generatedAt?new Date(data.generatedAt).toLocaleString("fr-FR"):"date non précisée"),
+              "Période analysée : "+(data.periodDays??"—")+" jours",
+              "Matchs terminés : "+(data.summary.finishedMatches??0),
+              "Matchs à venir : "+(data.summary.upcomingMatches??0),
+              "Équipes évaluées : "+(data.summary.teamsRated??0),
+              "Compétitions couvertes : "+(data.summary.competitions??0),
+              ...(data.summary.averageScorePerMatch==null?[]:["Moyenne de buts/points : "+data.summary.averageScorePerMatch]),
+              ...(data.validation?["Précision de validation : "+data.validation.accuracyPct+"%","Échantillon de validation : "+data.validation.sampleCount,"Score Brier : "+data.validation.brierScore]:[]),
+              ...data.topTeams.map(team=>"Équipe : "+team.name+" · note "+team.rating+" · "+team.matches+" matchs"),
+              ...data.competitions.map(comp=>"Compétition : "+comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch),
+              ...data.predictions.map(pred=>"Pronostic du modèle : "+pred.game+" · "+pred.favorite+" · domicile "+pred.homePct+"%"+(pred.drawPct==null?"":" · nul "+pred.drawPct+"%")+" · extérieur "+pred.awayPct+"% · "+pred.explanation)
+            ]};
+          }).filter((section):section is {title:string;lines:string[]}=>Boolean(section&&section.lines.length));
+        }
+        if(!sections?.length){
+          const history=await listModelSnapshots("history");
+          let historyRows=history.filter(row=>!selectedSport||row.sport===selectedSport);
+          if(online&&selectedSport&&!historyRows.length){
+            try{
+              const response=await fetch("/api/stats/history?sport="+encodeURIComponent(selectedSport)+"&days=90",{cache:"no-store"});
+              const payload=await response.json() as {matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number;error?:string};
+              if(response.ok&&payload.matches?.length){
+                historyRows=[{id:"live-history",sport:selectedSport,kind:"history",savedAt:new Date().toISOString(),payload}];
+                void saveModelSnapshot("history",selectedSport,payload).catch(error=>console.warn("Historical statistics archive unavailable",error));
+              }
+            }catch{/* no remote fallback */}
           }
-          const matchCount=historyMatches.length;
-          sections=[{title:sportName(historySport),lines:[
-            "Source : historique réellement chargé dans Statistiques sportives",
-            "Période couverte : "+(historyCoverage.from||"non précisée")+" → "+(historyCoverage.to||"non précisée"),
-            "Rencontres terminées analysées : "+matchCount,
-            "Équipes évaluées : "+teams.size,
-            ...[...teams.entries()].map(([key,row])=>{const team=historyMatches.find(match=>teamIdentity(match.home)===key||teamIdentity(match.away)===key);return "Équipe : "+(team?(teamIdentity(team.home)===key?team.home:team.away):key)+" · "+row.played+" matchs · "+row.won+" V · "+row.drawn+" N · "+row.lost+" D · "+row.scored+" buts/points marqués · "+row.conceded+" encaissés";}),
-            ...historyMatches.slice(0,100).map(match=>match.date+" · "+match.competition+" · "+match.home+" "+match.homeScore+"–"+match.awayScore+" "+match.away)
-          ]}];
-        }else sections=selected.map(row=>{
-          const data=row.payload as typeof mModelInsights;
-          if(!data)return {title:sportName(row.sport),lines:[]};
-          const lines=[
-            "Modèle : "+data.modelName+" · "+data.modelVersion,
-            "Algorithme : "+data.algorithm,
-            "Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),
-            "Période analysée : "+data.periodDays+" jours",
-            "Matchs terminés : "+data.summary.finishedMatches,
-            "Matchs à venir : "+data.summary.upcomingMatches,
-            "Équipes évaluées : "+data.summary.teamsRated,
-            "Compétitions couvertes : "+data.summary.competitions,
-            ...(data.summary.averageScorePerMatch==null?[]:["Moyenne de buts/points : "+data.summary.averageScorePerMatch]),
-            ...(data.validation?["Précision de validation : "+data.validation.accuracyPct+"%","Échantillon de validation : "+data.validation.sampleCount,"Score Brier : "+data.validation.brierScore]:[]),
-            ...data.topTeams.map(team=>"Équipe : "+team.name+" · note "+team.rating+" · "+team.matches+" matchs"),
-            ...data.competitions.map(comp=>"Compétition : "+comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch),
-            ...data.predictions.map(pred=>"Pronostic du modèle : "+pred.game+" · "+pred.favorite+" · domicile "+pred.homePct+"%"+(pred.drawPct==null?"":" · nul "+pred.drawPct+"%")+" · extérieur "+pred.awayPct+"% · "+pred.explanation)
-          ];
-          return {title:sportName(row.sport),lines};
-        }).filter(section=>section.lines.length);
+          if(!historyRows.length&&historyMatches.length&&(!selectedSport||selectedSport===historySport)){
+            historyRows=[{id:"current-history",sport:historySport,kind:"history",savedAt:new Date().toISOString(),payload:{matches:historyMatches,provider:historyProvider,from:historyCoverage.from,to:historyCoverage.to,coverageDays:historyCoverage.coverageDays}}];
+          }
+          sections=historyRows.map(row=>getHistorySection(row.sport,row.payload as {matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})).filter(section=>section.lines.length>5);
+        }
+        if(!sections?.length)throw new Error("Aucune statistique n’est encore enregistrée pour ce sport. Ouvre d’abord M Statistics ou la page Statistiques, puis réessaie.");
       }else if(downloadKind==="bilan"){
         const historySnapshots=await listModelSnapshots("bilan");
-        const selectedHistory=historySnapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
-        const rows=selectedHistory.flatMap(row=>Array.isArray(row.payload)?row.payload as typeof aiCenterHistory:[]);
-        if(!rows.length)throw new Error("Aucun bilan de pronostics réellement enregistré pour ce sport.");
-        const grouped=new Map<string,typeof rows>();
-        rows.forEach(row=>grouped.set(row.sport,[...(grouped.get(row.sport)??[]),row]));
+        let rows=historySnapshots.filter(row=>!selectedSport||row.sport===selectedSport).flatMap(row=>Array.isArray(row.payload)?row.payload as typeof aiCenterHistory:[]);
+        if(!rows.length&&aiCenterHistory.length&&(!selectedSport||aiCenterHistory.some(row=>row.sport===selectedSport))){
+          rows=aiCenterHistory.filter(row=>!selectedSport||row.sport===selectedSport);
+        }
+        const fetchSport=selectedSport??aiCenterSport;
+        if(!rows.length&&online){
+          try{
+            const response=await fetch("/api/ai-predictions?view=history&sport="+encodeURIComponent(fetchSport),{cache:"no-store"});
+            const payload=await response.json() as {history?:typeof aiCenterHistory;error?:string};
+            if(response.ok&&Array.isArray(payload.history)){
+              rows=payload.history;
+              void saveModelSnapshot("bilan",fetchSport,rows).catch(error=>console.warn("Prediction history archive unavailable",error));
+            }
+          }catch{/* use local archive only */}
+        }
+        const uniqueRows=[...new Map(rows.map(row=>[row.id||[row.sport,row.game,row.gameTimeUtc,row.market,row.selection].join("::"),row])).values()];
+        if(!uniqueRows.length)throw new Error("Aucun bilan de pronostics n’est encore disponible pour cette discipline. Ouvre la page Bilans et actualise l’historique, puis relance l’export.");
+        const grouped=new Map<string,typeof uniqueRows>();
+        uniqueRows.forEach(row=>grouped.set(row.sport||fetchSport,[...(grouped.get(row.sport||fetchSport)??[]),row]));
         sections=[...grouped.entries()].map(([sport,items])=>{
           const settled=items.filter(item=>item.predictionResult==="won"||item.predictionResult==="lost");
           const wins=settled.filter(item=>item.predictionResult==="won").length;
@@ -1415,22 +1462,23 @@ export default function App() {
             "Résultats confirmés : "+settled.length,
             "Réussis : "+wins,
             "Échoués : "+(settled.length-wins),
-            ...(settled.length?["Taux de réussite confirmé : "+(wins/settled.length*100).toFixed(1)+"%"]:[]),
-            ...items.map(item=>[item.game,item.league,item.market,item.selection,"Probabilité M Sports : "+(item.modelProbabilityPct==null?"non renseignée":item.modelProbabilityPct+"%"),"Résultat : "+(item.predictionResult??"en attente"),"Score : "+(item.actualHomeScore==null?"non disponible":item.actualHomeScore+" - "+item.actualAwayScore)].join(" · "))
+            "En attente : "+(items.length-settled.length),
+            ...(settled.length?["Taux de réussite confirmé : "+(wins/settled.length*100).toFixed(1)+"%"]:["Taux de réussite : en attente de résultats confirmés"]),
+            ...items.map(item=>[item.game,item.league,item.market,item.selection,"Probabilité M Sports : "+(item.modelProbabilityPct==null?"non renseignée":item.modelProbabilityPct+"%"),"Confiance : "+(item.confidence||"non renseignée"),"Résultat : "+(item.predictionResult??"en attente"),"Score : "+(item.actualHomeScore==null?"non disponible":item.actualHomeScore+" - "+item.actualAwayScore)].join(" · "))
           ]};
         });
       }else{
         const snapshots=await listModelSnapshots("analysis");
-        const selected=snapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
+        const selected=snapshots.filter(row=>!selectedSport||row.sport===selectedSport);
         if(!selected.length)throw new Error("Aucune analyse M Sports n’a encore été archivée localement.");
         sections=selected.map(row=>{
           const data=row.payload as {date:string;sport:string;provider:string;matchCount:number;analysis:string;generatedAt:string};
-          return {title:sportName(row.sport),lines:["Date : "+data.date,"Source : "+data.provider,"Rencontres analysées : "+data.matchCount,"Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),...data.analysis.split(/\n+/).filter(Boolean)]};
+          return {title:sportName(row.sport),lines:["Date : "+data.date,"Source : "+data.provider,"Rencontres analysées : "+data.matchCount,"Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),...String(data.analysis||"").split(/\n+/).filter(Boolean)]};
         });
       }
       const title=downloadKind==="predictions"?"Pronostics IA":downloadKind==="statistics"?"Statistiques du modèle":downloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports";
       if(!groups&&(!sections||!sections.some(section=>section.lines.length)))throw new Error("Aucune donnée réelle disponible pour ce document.");
-      const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · données issues des modèles et de leur historique.",sport:sportLabel,period:"Archive locale · génération "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
+      const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · résultats, indicateurs et historiques réellement disponibles.",sport:sportLabel,period:"Données archivées et actualisées · "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
       const filename=title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"")+"_"+(downloadSport==="all"?"Tous_Sports":downloadSport)+"_"+new Date().toISOString().slice(0,10)+".pdf";
       const document:LocalDocument={id:crypto.randomUUID(),name:filename,kind:downloadKind,sport:downloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
       await saveLocalDocument(document);await refreshLocalArchive();setDownloadMessage("Document prêt. Enregistrement ou partage du PDF…");await deliverPdf(blob,filename);setDownloadMessage("PDF prêt et conservé dans Mes documents sur cet appareil.");

@@ -2359,6 +2359,9 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
   for (let index = 0; index < statements.length; index += 80) {
     await env.DB.batch(statements.slice(index, index + 80));
   }
+  // Provider fixture writes can change competition membership/counts.
+  // Invalidate only this sport's directory; unrelated sports stay cached.
+  await env.CACHE.delete("m-sports:competition-directory:v1:" + sport).catch(() => undefined);
 }
 
 async function syncScheduledFixtures(env: Env) {

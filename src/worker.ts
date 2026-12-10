@@ -268,7 +268,7 @@ async function authenticatedEmail(request: Request, env: Env): Promise<string | 
     .bind(tokenHash, Date.now()).first<{ email: string; expiresAt: number }>();
   if (!session?.email) return null;
   // Session verification is cached briefly at the edge. Logout still invalidates this key immediately.
-  const ttl = Math.max(1, Math.min(120, Math.floor((session.expiresAt - Date.now()) / 1000)));
+  const ttl = Math.max(1, Math.min(900, Math.floor((session.expiresAt - Date.now()) / 1000)));
   await env.CACHE.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
   return session.email;
 }
@@ -1362,7 +1362,7 @@ export default {
         const algorithm=modelProfile?.algorithm??"Comparaison de modèles indépendants : chaque discipline conserve ses propres notes, prédictions et métriques.";
         const dataSources=sport==="all"?"Sources de chaque modèle affichées séparément.":state["data_sources_"+sport]||"Sources historiques en cours de consolidation.";
         const body=JSON.stringify({sport,model:"M Sports",modelName,modelId:modelProfile?.id??"m-sports-multisport",modelVersion:modelProfile?.version??"multi",algorithm,dataSources,generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationSampleCount,validationMinimumSampleCount,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
-        await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+        await env.CACHE.put(cacheKey,body,{expirationTtl:3600}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
@@ -1374,6 +1374,9 @@ export default {
       const allSports = requestedSport === "all";
       const selectedSport = requestedSport && !allSports ? requestedSport : "";
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
+      const statusCacheKey = "m-sports:status:v1:" + (requestedSport || "football");
+      const cachedStatus = await env.CACHE.get(statusCacheKey);
+      if (cachedStatus) return new Response(cachedStatus, { headers: JSON_HEADERS });
       try {
         const loadTrainingCoverage = async () => {
           const cacheKey = "m-sports:data-coverage:v2";
@@ -1383,7 +1386,7 @@ export default {
           }
           const result = await env.DB.prepare("WITH history AS (SELECT sport, home_team, away_team, starts_at FROM m_sports_training_fixtures UNION ALL SELECT f.sport_id AS sport, h.name AS home_team, a.name AS away_team, f.starts_at FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND date(f.starts_at) >= date('now','-3 years')), counts AS (SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || date(starts_at)) AS sampleCount, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM history GROUP BY sport), team_rows AS (SELECT sport, lower(home_team) AS team FROM history UNION SELECT sport, lower(away_team) AS team FROM history), team_counts AS (SELECT sport, COUNT(*) AS teams FROM team_rows GROUP BY sport) SELECT counts.sport, counts.sampleCount, COALESCE(team_counts.teams, 0) AS teams, counts.firstMatchAt, counts.lastMatchAt FROM counts LEFT JOIN team_counts ON team_counts.sport = counts.sport ORDER BY counts.sampleCount DESC").all();
           const rows = result.results ?? [];
-          await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 3600 }).catch(() => undefined);
+          await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 21600 }).catch(() => undefined);
           return rows;
         };
         const runSelect = "SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ";
@@ -1415,7 +1418,7 @@ export default {
         const accuracyValue = allSports ? null : keyFor("accuracy_pct");
         const brierValue = allSports ? null : keyFor("brier_score");
         const trainedAt = allSports ? null : keyFor("trained_at") || latestRun?.completedAt || null;
-        return Response.json({
+        const statusBody = {
           sport: allSports ? "all" : selectedSport || "football",
           model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
           modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
@@ -1446,7 +1449,10 @@ export default {
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
           bookmakerOdds: { provider: env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
-        }, { headers: JSON_HEADERS });
+        };
+        const statusBodyJson = JSON.stringify(statusBody);
+        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: 1800 }).catch(() => undefined);
+        return new Response(statusBodyJson, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
         return Response.json({ error: "État du modèle indisponible." }, { status: 503, headers: JSON_HEADERS });

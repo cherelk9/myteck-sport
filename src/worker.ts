@@ -922,10 +922,18 @@ export default {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const supported = new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Le modèle n'a pas encore de couverture de pronostics suffisante pour cette discipline." }, { headers: JSON_HEADERS });
+      // The competition directory changes only when fixture/provider data changes.
+      // Reuse the shared edge cache across page refreshes instead of re-running
+      // the aggregate JOIN against D1 on every visit.
+      const cacheKey = "m-sports:competition-directory:v1:" + sport;
       try {
+        const cached = await env.CACHE.get(cacheKey);
+        if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
         const competitions = (rows.results ?? []).map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: row.fixture_count }));
-        return Response.json({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." }, { headers: JSON_HEADERS });
+        const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Competition directory unavailable", sport, error);
         return Response.json({ error: "La liste des compétitions est momentanément indisponible.", competitions: [] }, { status: 503, headers: JSON_HEADERS });

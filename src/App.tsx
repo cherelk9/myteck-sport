@@ -1247,7 +1247,9 @@ export default function App() {
           return {title:sportName(row.sport),lines};
         }).filter(section=>section.lines.length);
       }else if(downloadKind==="bilan"){
-        const rows=aiCenterHistory.filter(item=>downloadSport==="all"||item.sport===downloadSport);
+        const historySnapshots=await listModelSnapshots("bilan");
+        const selectedHistory=historySnapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
+        const rows=selectedHistory.flatMap(row=>Array.isArray(row.payload)?row.payload as typeof aiCenterHistory:[]);
         if(!rows.length)throw new Error("Aucun bilan de pronostics réellement enregistré pour ce sport.");
         const grouped=new Map<string,typeof rows>();
         rows.forEach(row=>grouped.set(row.sport,[...(grouped.get(row.sport)??[]),row]));

@@ -951,7 +951,7 @@ export default {
                 const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
                 if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football provider error");
                 cachedOdds = JSON.stringify({ rows: Array.isArray(payload.response) ? payload.response : [], fetchedAt: new Date().toISOString() });
-                await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+                await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 21600 }).catch(() => undefined);
               }
               const parsed = JSON.parse(cachedOdds) as { rows?: Array<Record<string, unknown>>; fetchedAt?: string };
               apiSportsRows.push({ rows: Array.isArray(parsed.rows) ? parsed.rows : [], fetchedAt: parsed.fetchedAt || new Date().toISOString() });

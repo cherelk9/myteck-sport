@@ -17,7 +17,7 @@ export type PredictionArchive = {
   id:string;sport:string;league:string;savedAt:string;period:"today"|"3days"|"week";
   picks:TicketPick[];tickets:TicketSnapshot[];
 };
-export type ModelSnapshot = {id:string;sport:string;kind:"statistics"|"bilan"|"analysis";savedAt:string;payload:unknown};
+export type ModelSnapshot = {id:string;sport:string;kind:"statistics"|"bilan"|"analysis"|"history"|"predictions"|"overview"|"ratings"|"model-status";savedAt:string;payload:unknown};
 export type LocalDocument = {id:string;name:string;kind:"predictions"|"statistics"|"bilan"|"analysis";sport:string;createdAt:string;blob:Blob;size:number};
 function openArchive():Promise<IDBDatabase>{
   if(!("indexedDB" in window))return Promise.reject(new Error("Le stockage local n’est pas disponible sur cet appareil."));
@@ -62,8 +62,14 @@ export async function listArchivedPredictions():Promise<PredictionArchive[]>{
  return result.sort((a,b)=>b.savedAt.localeCompare(a.savedAt));
 }
 export async function saveModelSnapshot(kind:ModelSnapshot["kind"],sport:string,payload:unknown):Promise<void>{
- const db=await openArchive();const row:ModelSnapshot={id:kind+"::"+sport,sport,kind,savedAt:new Date().toISOString(),payload};
- await new Promise<void>((resolve,reject)=>{const tx=db.transaction(SNAPSHOTS,"readwrite");tx.objectStore(SNAPSHOTS).put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});db.close();
+ const db=await openArchive();
+ const savedAt=new Date().toISOString();
+ const record=payload&&typeof payload==="object"?payload as Record<string,unknown>:{};
+ const sourceStamp=String(record.generatedAt??record.date??record.to??record.from??savedAt);
+ const stamp=sourceStamp.replace(/[^a-zA-Z0-9_-]/g,"-").slice(0,48)||savedAt;
+ const row:ModelSnapshot={id:kind+"::"+sport+"::"+stamp,sport,kind,savedAt,payload};
+ await new Promise<void>((resolve,reject)=>{const tx=db.transaction(SNAPSHOTS,"readwrite");tx.objectStore(SNAPSHOTS).put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
+ db.close();
 }
 export async function listModelSnapshots(kind?:ModelSnapshot["kind"]):Promise<ModelSnapshot[]>{
  const db=await openArchive();const rows=await requestResult<ModelSnapshot[]>(db,SNAPSHOTS,"readonly",s=>s.getAll());db.close();

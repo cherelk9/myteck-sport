@@ -65,7 +65,7 @@ export async function saveModelSnapshot(kind:ModelSnapshot["kind"],sport:string,
  const db=await openArchive();
  const savedAt=new Date().toISOString();
  const record=payload&&typeof payload==="object"?payload as Record<string,unknown>:{};
- const sourceStamp=String(record.generatedAt??record.date??record.to??record.from??savedAt);
+ const sourceStamp=String(record.generatedAt??record.date??record.to??record.from??savedAt.slice(0,10));
  const stamp=sourceStamp.replace(/[^a-zA-Z0-9_-]/g,"-").slice(0,48)||savedAt;
  const row:ModelSnapshot={id:kind+"::"+sport+"::"+stamp,sport,kind,savedAt,payload};
  await new Promise<void>((resolve,reject)=>{const tx=db.transaction(SNAPSHOTS,"readwrite");tx.objectStore(SNAPSHOTS).put(row);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});

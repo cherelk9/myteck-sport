@@ -72,3 +72,21 @@ export async function mirrorModelSnapshotToNeon(
   ];
   await sql.transaction(statements);
 }
+
+
+/**
+ * Reads only missing team ratings when D1 has no usable rating for a requested team.
+ * This is a rare, optional fallback; normal prediction requests never need Neon.
+ */
+export async function loadTeamRatingsFromNeon(
+  databaseUrl: string,
+  sport: string,
+  teamNames: string[]
+): Promise<Array<{ team_name: string; rating: number; matches: number }>> {
+  if (!databaseUrl || !teamNames.length) return [];
+  const sql = neon(databaseUrl);
+  return await sql`SELECT team_name, rating, matches
+    FROM m_sports_team_ratings
+    WHERE sport = ${sport} AND team_name = ANY(${teamNames})
+    ORDER BY matches DESC LIMIT 20` as Array<{ team_name: string; rating: number; matches: number }>;
+}

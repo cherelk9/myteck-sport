@@ -766,7 +766,7 @@ export default function App() {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
         const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
-        if (Array.isArray(cached.picks)) setPicks(cached.picks);
+        if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? []).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
         return cached.savedAt ?? null;
       } catch { return null; }

@@ -1348,3 +1348,26 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .download-dialog select{width:100%;min-height:44px;padding:8px 11px;border:1px solid var(--line,#dce3eb);border-radius:10px;background:var(--surface,#fff);color:inherit}
 .download-dialog-library{display:block;margin:14px auto 0;border:0;background:none;color:var(--muted,#64748b);text-decoration:underline;cursor:pointer;font-size:.85rem}
 @media(max-width:520px){.download-dialog{padding:22px 18px;border-radius:17px}.download-dialog-types{grid-template-columns:1fr 1fr}.download-icon-button{width:36px;height:36px;min-width:36px}}
+
+/* Compact, calm export sheet: one choice per field, no grid of competing buttons. */
+.download-dialog-backdrop{align-items:flex-end;padding:12px;background:rgba(15,23,42,.38);backdrop-filter:blur(3px)}
+.download-dialog{width:min(100%,410px);max-height:min(78dvh,620px);padding:20px;border-radius:18px 18px 14px 14px;box-shadow:0 16px 48px rgba(15,23,42,.16);animation:download-sheet-in .18s ease-out}
+.download-dialog-kicker{font-size:9px;font-weight:850;letter-spacing:.12em;color:var(--accent)}
+.download-dialog h2{margin:6px 38px 4px 0;font-size:19px;letter-spacing:-.025em}
+.download-dialog p{margin:0 0 15px;font-size:12px;line-height:1.45}
+.download-dialog label{gap:6px;margin:10px 0 12px;font-size:11px;font-weight:750;color:var(--muted)}
+.download-dialog select{min-height:43px;border-radius:10px;padding:0 12px;font-size:13px}
+.download-dialog-close{right:12px;top:12px;width:32px;height:32px;border-radius:50%;background:var(--surface-soft,#f4f6f8);font-size:21px}
+.download-dialog-primary{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:45px;margin-top:14px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-size:12px;font-weight:800}
+.download-dialog-primary:disabled{opacity:.55}
+.download-dialog-primary span{font-size:17px}
+.download-dialog-library{margin:11px auto 0;font-size:11px;text-decoration:none}
+.download-dialog .local-export-progress{margin:12px 0 0}
+.download-dialog .local-export-message{margin:9px 0 0;font-size:11px}
+.local-export-selects{display:grid;grid-template-columns:1fr;gap:9px;margin:12px 0 14px}
+.local-export-selects label{display:grid;gap:6px;margin:0;color:var(--muted);font-size:11px;font-weight:750}
+.local-export-selects select{width:100%;min-height:43px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff);color:var(--ink);font-size:13px}
+.local-export-card h2{margin-bottom:10px;font-size:16px}
+.local-export-card>small{font-size:10px}
+@keyframes download-sheet-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(min-width:700px){.download-dialog-backdrop{align-items:center}.download-dialog{border-radius:16px}}

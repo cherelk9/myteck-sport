@@ -543,62 +543,165 @@ export default function App() {
   }, [competitionIndex, online]);
 
   useEffect(() => {
-    if (!online || !["home","sport","picks","upcoming"].includes(activePage)) return;
+    if (!["home","sport","picks","upcoming"].includes(activePage)) return;
     let cancelled = false;
+    const applyRatings = (rows: Array<{sport:string;team:string;rating:number;matches:number}>) => {
+      const next:Record<string,{rating:number;matches:number}>={};
+      for(const row of rows) next[row.sport+"|"+teamIdentity(row.team)]={rating:row.rating,matches:row.matches};
+      setModelRatings(next);
+    };
+    const restore = async () => {
+      const rows = await listModelSnapshots("ratings").catch(() => []);
+      const cached = rows.find(row => row.sport === "all");
+      if (!cancelled && cached && Array.isArray(cached.payload)) applyRatings(cached.payload as Array<{sport:string;team:string;rating:number;matches:number}>);
+    };
+    if (!online) { void restore(); return () => { cancelled = true; }; }
     fetch("/api/intelligence/ratings", { cache: "no-store" }).then(async response => response.ok ? await response.json() as {ratings?:Array<{sport:string;team:string;rating:number;matches:number}>} : null)
-      .then(payload => { if(cancelled||!Array.isArray(payload?.ratings)) return; const next:Record<string,{rating:number;matches:number}>={}; for(const row of payload.ratings) next[row.sport+"|"+teamIdentity(row.team)]={rating:row.rating,matches:row.matches}; setModelRatings(next); })
-      .catch(()=>undefined);
+      .then(payload => { if(cancelled||!Array.isArray(payload?.ratings)) return; applyRatings(payload.ratings); void saveModelSnapshot("ratings","all",payload.ratings).catch(error=>console.warn("Model ratings archive unavailable",error)); })
+      .catch(()=>{ if(!cancelled) void restore(); });
     return()=>{cancelled=true;};
   }, [activePage, online]);
 
   useEffect(() => {
     if (activePage !== "stats") return;
     let cancelled = false;
-    setHistoryLoading(true); setHistoryError("");
-    fetch("/api/stats/history?sport=" + encodeURIComponent(historySport) + "&days=90", {cache:"no-store"})
-      .then(async response => { const payload = await response.json() as {matches?:typeof historyMatches;provider?:string;from?:string;to?:string;requestedDays?:number;coverageDays?:number;error?:string}; if (!response.ok) throw new Error(payload.error || "Historique indisponible."); return payload; })
-      .then(payload => { if (!cancelled) { setHistoryMatches(payload.matches ?? []); setHistoryProvider(payload.provider ?? ""); setHistoryCoverage({from:payload.from??"",to:payload.to??"",requestedDays:payload.requestedDays??90,coverageDays:payload.coverageDays??0}); } })
-      .catch(error => { if (!cancelled) { setHistoryMatches([]); setHistoryError(error instanceof Error ? error.message : "Historique indisponible."); } })
-      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    const restoreLocal = async (notice: string) => {
+      const rows = await listModelSnapshots("history").catch(() => []);
+      const cached = rows.find(row => row.sport === historySport);
+      if (!cached || cancelled) return false;
+      const payload = cached.payload as {matches?:typeof historyMatches;provider?:string;from?:string;to?:string;requestedDays?:number;coverageDays?:number};
+      setHistoryMatches(payload.matches ?? []); setHistoryProvider(payload.provider ?? "Archive locale");
+      setHistoryCoverage({from:payload.from??"",to:payload.to??"",requestedDays:payload.requestedDays??90,coverageDays:payload.coverageDays??0});
+      setHistoryError(notice + " · copie locale du " + new Date(cached.savedAt).toLocaleString("fr-FR") + ".");
+      return true;
+    };
+    const load = async () => {
+      setHistoryLoading(true); setHistoryError("");
+      if (!online) {
+        const restored = await restoreLocal("Mode hors ligne");
+        if (!restored && !cancelled) setHistoryError("Aucun historique de cette discipline n’a encore été enregistré sur cet appareil.");
+        if (!cancelled) setHistoryLoading(false);
+        return;
+      }
+      try {
+        const response = await fetch("/api/stats/history?sport=" + encodeURIComponent(historySport) + "&days=90", {cache:"no-store"});
+        const payload = await response.json() as {matches?:typeof historyMatches;provider?:string;from?:string;to?:string;requestedDays?:number;coverageDays?:number;error?:string};
+        if (!response.ok) throw new Error(payload.error || "Historique indisponible.");
+        if (cancelled) return;
+        setHistoryMatches(payload.matches ?? []); setHistoryProvider(payload.provider ?? "");
+        setHistoryCoverage({from:payload.from??"",to:payload.to??"",requestedDays:payload.requestedDays??90,coverageDays:payload.coverageDays??0});
+        void saveModelSnapshot("history",historySport,payload).catch(error=>console.warn("Historical statistics archive unavailable",error));
+      } catch (error) {
+        const restored = await restoreLocal("D1 ou la source distante indisponible");
+        if (!restored && !cancelled) { setHistoryMatches([]); setHistoryError(error instanceof Error ? error.message : "Historique indisponible."); }
+      } finally { if (!cancelled) setHistoryLoading(false); }
+    };
+    void load();
     return () => { cancelled = true; };
   }, [activePage, historySport, online]);
 
   useEffect(() => {
-    if (activePage !== "ai-center" || aiCenterTab !== "stats" || !online) return;
+    if (activePage !== "ai-center" || aiCenterTab !== "stats") return;
     let cancelled = false;
-    setMModelInsightsLoading(true);
-    setMModelInsightsError("");
-    fetch("/api/intelligence/insights?sport=" + encodeURIComponent(aiCenterSport), { cache: "no-store" })
-      .then(async response => { const payload = await response.json() as MModelInsights & {error?:string}; if (!response.ok) throw new Error(payload.error || "Statistiques du modèle indisponibles."); return payload; })
-      .then(payload => { if (!cancelled) { setMModelInsights(payload); void saveModelSnapshot("statistics",aiCenterSport,payload).catch(error=>console.warn("Statistics archive unavailable",error)); } })
-      .catch(error => { if (!cancelled) setMModelInsightsError(error instanceof Error ? error.message : "Statistiques du modèle indisponibles."); })
-      .finally(() => { if (!cancelled) setMModelInsightsLoading(false); });
+    const restoreLocal = async (notice: string) => {
+      const rows = await listModelSnapshots("statistics").catch(() => []);
+      const cached = rows.find(row => row.sport === aiCenterSport);
+      if (!cached || cancelled) return false;
+      setMModelInsights(cached.payload as MModelInsights);
+      setMModelInsightsError(notice + " · données locales du " + new Date(cached.savedAt).toLocaleString("fr-FR") + ".");
+      return true;
+    };
+    const load = async () => {
+      setMModelInsightsLoading(true); setMModelInsightsError("");
+      if (!online) {
+        const restored = await restoreLocal("Mode hors ligne");
+        if (!restored && !cancelled) setMModelInsightsError("Aucune statistique IA enregistrée localement pour cette discipline.");
+        if (!cancelled) setMModelInsightsLoading(false);
+        return;
+      }
+      try {
+        const response = await fetch("/api/intelligence/insights?sport=" + encodeURIComponent(aiCenterSport), { cache: "no-store" });
+        const payload = await response.json() as MModelInsights & {error?:string};
+        if (!response.ok) throw new Error(payload.error || "Statistiques du modèle indisponibles.");
+        if (cancelled) return;
+        setMModelInsights(payload);
+        void saveModelSnapshot("statistics",aiCenterSport,payload).catch(error=>console.warn("Statistics archive unavailable",error));
+      } catch (error) {
+        const restored = await restoreLocal("D1 ou le service IA indisponible");
+        if (!restored && !cancelled) setMModelInsightsError(error instanceof Error ? error.message : "Statistiques du modèle indisponibles.");
+      } finally { if (!cancelled) setMModelInsightsLoading(false); }
+    };
+    void load();
     return () => { cancelled = true; };
   }, [activePage, aiCenterTab, aiCenterSport, online]);
 
   useEffect(() => {
     if (activePage !== "ai-center" && activePage !== "bilan") return;
     let cancelled = false;
-    setAiCenterLoading(true); setAiCenterError("");
     const view = activePage === "bilan" ? "history" : aiCenterTab === "picks" ? "picks" : "stats";
-    fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"})
-      .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles."); return payload; })
-      .then(payload => { if (cancelled) return; if (view === "history") { setAiCenterHistory(payload.history ?? []); void saveModelSnapshot("bilan",aiCenterSport,payload.history ?? []).catch(error=>console.warn("Prediction history archive unavailable",error)); } else if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
-      .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données sportives indisponibles."); })
-      .finally(() => { if (!cancelled) setAiCenterLoading(false); });
+    const snapshotKind = view === "history" ? "bilan" : view === "picks" ? "predictions" : "overview";
+    const restoreLocal = async (notice: string) => {
+      const rows = await listModelSnapshots(snapshotKind).catch(() => []);
+      const cached = rows.find(row => row.sport === aiCenterSport);
+      if (!cached || cancelled) return false;
+      if (view === "history") setAiCenterHistory(Array.isArray(cached.payload) ? cached.payload as typeof aiCenterHistory : []);
+      else if (view === "stats") setAiCenterStats(cached.payload as typeof aiCenterStats);
+      else setAiCenterPicks(Array.isArray(cached.payload) ? cached.payload as typeof aiCenterPicks : []);
+      setAiCenterError(notice + " · copie locale du " + new Date(cached.savedAt).toLocaleString("fr-FR") + ".");
+      return true;
+    };
+    const load = async () => {
+      setAiCenterLoading(true); setAiCenterError("");
+      if (!online) {
+        const restored = await restoreLocal("Mode hors ligne");
+        if (!restored && !cancelled) setAiCenterError("Aucun résultat de ce modèle n’est encore enregistré sur cet appareil.");
+        if (!cancelled) setAiCenterLoading(false);
+        return;
+      }
+      try {
+        const response = await fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"});
+        const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string};
+        if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles.");
+        if (cancelled) return;
+        if (view === "history") {
+          const rows = payload.history ?? []; setAiCenterHistory(rows);
+          void saveModelSnapshot("bilan",aiCenterSport,rows).catch(error=>console.warn("Prediction history archive unavailable",error));
+        } else if (view === "stats") {
+          const overview = {total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""};
+          setAiCenterStats(overview);
+          void saveModelSnapshot("overview",aiCenterSport,overview).catch(error=>console.warn("Model overview archive unavailable",error));
+        } else {
+          const rows = payload.predictions ?? []; setAiCenterPicks(rows);
+          void saveModelSnapshot("predictions",aiCenterSport,rows).catch(error=>console.warn("Model predictions archive unavailable",error));
+        }
+      } catch (error) {
+        const restored = await restoreLocal("D1 ou le service IA indisponible");
+        if (!restored && !cancelled) setAiCenterError(error instanceof Error ? error.message : "Données sportives indisponibles.");
+      } finally { if (!cancelled) setAiCenterLoading(false); }
+    };
+    void load();
     return () => { cancelled = true; };
   }, [activePage, aiCenterTab, aiCenterSport, online]);
 
   useEffect(() => {
     if (activePage !== "bilan" && activePage !== "laboratory") return;
     let cancelled = false;
+    const restore = async () => {
+      const rows = await listModelSnapshots("model-status").catch(() => []);
+      const cached = rows.find(row => row.sport === (activePage === "bilan" ? aiCenterSport : "all"));
+      if (!cancelled && cached) setMSportsStatus(cached.payload as NonNullable<typeof mSportsStatus>);
+    };
+    if (!online) { void restore(); return () => { cancelled = true; }; }
     fetch("/api/intelligence/status" + (activePage === "bilan" ? "?sport=" + encodeURIComponent(aiCenterSport) : ""), { cache: "no-store" })
       .then(async response => {
         const payload = await response.json() as NonNullable<typeof mSportsStatus> & {error?:string};
         if (!response.ok) throw new Error(payload.error || "État du moteur indisponible.");
-        if (!cancelled) setMSportsStatus(payload);
+        if (!cancelled) {
+          setMSportsStatus(payload);
+          void saveModelSnapshot("model-status",activePage === "bilan" ? aiCenterSport : "all",payload).catch(error=>console.warn("Model status archive unavailable",error));
+        }
       })
-      .catch(() => { if (!cancelled) setMSportsStatus(null); });
+      .catch(() => { if (!cancelled) void restore(); });
     return () => { cancelled = true; };
   }, [activePage, aiCenterSport, online]);
 
@@ -610,17 +713,35 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    setDailyAnalysisLoading(true);
-    setDailyAnalysisError("");
-    fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0), { cache: "no-store" })
-      .then(async (response) => {
+    const restoreLocal = async (notice: string) => {
+      const rows = await listModelSnapshots("analysis").catch(() => []);
+      const cached = rows.find(row => row.sport === analysisSport);
+      if (!cached || cancelled) return false;
+      setDailyAnalysis(cached.payload as NonNullable<typeof dailyAnalysis>);
+      setDailyAnalysisError(notice + " · analyse locale du " + new Date(cached.savedAt).toLocaleString("fr-FR") + ".");
+      return true;
+    };
+    const load = async () => {
+      setDailyAnalysisLoading(true); setDailyAnalysisError("");
+      if (!online) {
+        const restored = await restoreLocal("Mode hors ligne");
+        if (!restored && !cancelled) setDailyAnalysisError("Aucune analyse M Sports n’a encore été enregistrée localement pour cette discipline.");
+        if (!cancelled) setDailyAnalysisLoading(false);
+        return;
+      }
+      try {
+        const response = await fetch("/api/analyses?sport=" + analysisSport + "&date=" + dateKey(0), { cache: "no-store" });
         const payload = await response.json() as { analyses?: Array<{ date: string; sport: string; provider: string; matchCount: number; analysis: string; generatedAt: string }>; error?: string };
         if (!response.ok) throw new Error(payload.error || "Analyse quotidienne indisponible.");
-        return payload;
-      })
-      .then((payload) => { if (!cancelled) { const generated=payload.analyses?.[0] ?? null; setDailyAnalysis(generated); if(generated) void saveModelSnapshot("analysis",generated.sport,generated).catch(error=>console.warn("Analysis archive unavailable",error)); } })
-      .catch((error: unknown) => { if (!cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible."); })
-      .finally(() => { if (!cancelled) setDailyAnalysisLoading(false); });
+        if (cancelled) return;
+        const generated=payload.analyses?.[0] ?? null; setDailyAnalysis(generated);
+        if(generated) void saveModelSnapshot("analysis",generated.sport,generated).catch(error=>console.warn("Analysis archive unavailable",error));
+      } catch (error) {
+        const restored = await restoreLocal("D1 ou le service d’analyse indisponible");
+        if (!restored && !cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible.");
+      } finally { if (!cancelled) setDailyAnalysisLoading(false); }
+    };
+    void load();
     return () => { cancelled = true; };
   }, [activePage, analysisSport, online]);
 
@@ -775,10 +896,14 @@ export default function App() {
     if (!online) {
       setPicksLoading(false);
       const savedAt = restoreCachedPicks();
-      void readArchivedPredictions(picksSport,picksLeague).then(archive=>{ if(archive){setPicks(archive.picks as typeof picks);setPicksWatchlist([]);setPicksError("Mode hors ligne · pronostics enregistrés le "+new Date(archive.savedAt).toLocaleString("fr-FR")+".");} }).catch(()=>undefined);
-      setPicksError(savedAt
-        ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."
-        : "Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil.");
+      if (savedAt) {
+        setPicksError("Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées.");
+      } else {
+        void readArchivedPredictions(picksSport,picksLeague,aiTicketPeriod).then(archive=>{
+          if (!archive) { if (!cancelled) setPicksError("Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil."); return; }
+          if (!cancelled) { setPicks(archive.picks as typeof picks); setPicksWatchlist([]); setPicksError("Mode hors ligne · archive locale du "+new Date(archive.savedAt).toLocaleString("fr-FR")+"."); }
+        }).catch(()=>{ if (!cancelled) setPicksError("Connexion indisponible. L’archive locale n’a pas pu être lue."); });
+      }
       return;
     }
     let cancelled = false;
@@ -850,6 +975,14 @@ export default function App() {
         if (cancelled) return;
         if (firstLoad) {
           const savedAt = restoreCachedPicks();
+          if (!savedAt) {
+            const archive = await readArchivedPredictions(picksSport,picksLeague,aiTicketPeriod).catch(() => null);
+            if (archive && !cancelled) {
+              setPicks(archive.picks as typeof picks); setPicksWatchlist([]);
+              setPicksError("D1 indisponible · copie locale du " + new Date(archive.savedAt).toLocaleString("fr-FR") + " ; vérifie la date des rencontres.");
+              return;
+            }
+          }
           setPicksError(savedAt
             ? (error instanceof Error ? error.message : "Pronostics indisponibles.") + " Dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées."
             : error instanceof Error ? error.message : "Pronostics indisponibles.");
@@ -1479,10 +1612,10 @@ export default function App() {
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
-      {downloadDialogOpen && <div className="download-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setDownloadDialogOpen(false);}}><section className="download-dialog" role="dialog" aria-modal="true" aria-labelledby="download-dialog-title"><button type="button" className="download-dialog-close" aria-label="Fermer" onClick={()=>setDownloadDialogOpen(false)}>×</button><div className="eyebrow">MYTECK SPORT · EXPORT</div><h2 id="download-dialog-title">Télécharger les données</h2><p>Choisis le contenu et les disciplines. Seules les données réellement enregistrées par M Sports seront exportées.</p><div className="download-dialog-types">{([{id:"predictions",label:"Pronostics IA"},{id:"statistics",label:"Statistiques"},{id:"bilan",label:"Bilans & comparatifs"},{id:"analysis",label:"Analyses M Sports"}] as const).map(item=><button type="button" key={item.id} className={downloadKind===item.id?"active":""} onClick={()=>setDownloadKind(item.id)}>{item.label}</button>)}</div><label>Discipline<select value={downloadSport} onChange={event=>setDownloadSport(event.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label><button type="button" className="local-export-button" disabled={downloadProgress!==null} onClick={()=>void exportLocalReport()}>{downloadProgress!==null?"Génération du PDF…":"Générer et télécharger le PDF"}</button>{downloadProgress!==null&&<div className="local-export-progress" role="status"><div><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b></div>}{downloadMessage&&<p className="local-export-message" role="status">{downloadMessage}</p>}<button type="button" className="download-dialog-library" onClick={()=>{setDownloadDialogOpen(false);setActivePage("downloads");void refreshLocalArchive();}}>Ouvrir ma bibliothèque de documents ↗</button></section></div>}
+      {downloadDialogOpen && <div className="download-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setDownloadDialogOpen(false);}}><section className="download-dialog" role="dialog" aria-modal="true" aria-labelledby="download-dialog-title"><button type="button" className="download-dialog-close" aria-label="Fermer" onClick={()=>setDownloadDialogOpen(false)}>×</button><div className="download-dialog-kicker">MYTECK SPORT</div><h2 id="download-dialog-title">Exporter un rapport</h2><p>Choisis simplement le rapport et le sport.</p><label>Rapport<select value={downloadKind} onChange={event=>setDownloadKind(event.target.value as typeof downloadKind)}><option value="predictions">Pronostics IA</option><option value="statistics">Statistiques IA</option><option value="bilan">Bilans & comparatifs</option><option value="analysis">Analyses M Sports</option></select></label><label>Discipline<select value={downloadSport} onChange={event=>setDownloadSport(event.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label><button type="button" className="download-dialog-primary" disabled={downloadProgress!==null} onClick={()=>void exportLocalReport()}>{downloadProgress!==null?"Préparation…":"Télécharger le PDF"}<span>↓</span></button>{downloadProgress!==null&&<div className="local-export-progress" role="status"><div><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b></div>}{downloadMessage&&<p className="local-export-message" role="status">{downloadMessage}</p>}<button type="button" className="download-dialog-library" onClick={()=>{setDownloadDialogOpen(false);setActivePage("downloads");void refreshLocalArchive();}}>Voir mes documents enregistrés</button></section></div>}
       {activePage === "downloads" && <section className="local-downloads-page section">
         <div className="local-downloads-hero"><div className="eyebrow">MYTECK SPORT · ARCHIVE PERSONNELLE</div><h1>Téléchargements <span>& documents</span></h1><p>Retrouve tes pronostics et rapports enregistrés sur cet appareil, même sans connexion.</p><div className="local-downloads-status"><i/> Stockage local PWA · {localPredictionArchives.length} archive(s) · {localDocuments.length} document(s)</div></div>
-        <div className="local-export-card"><div className="eyebrow">CRÉER UN RAPPORT PDF</div><h2>Que souhaites-tu télécharger ?</h2><div className="local-export-types">{([{id:"predictions",label:"Pronostics IA",icon:"✦"},{id:"statistics",label:"Statistiques",icon:"▥"},{id:"bilan",label:"Bilans & comparatifs",icon:"⚖"},{id:"analysis",label:"Analyses M Sports",icon:"◈"}] as const).map(item=><button key={item.id} className={downloadKind===item.id?"active":""} onClick={()=>setDownloadKind(item.id)}><span>{item.icon}</span><b>{item.label}</b></button>)}</div><label className="local-export-sport">Discipline<select value={downloadSport} onChange={event=>setDownloadSport(event.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label><button className="local-export-button" onClick={()=>void exportLocalReport()} disabled={downloadProgress!==null}><span>↓</span>{downloadProgress!==null?"Génération du PDF…":"Générer et télécharger le PDF"}</button>{downloadProgress!==null&&<div className="local-export-progress" role="status"><div><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b></div>}{downloadMessage&&<p className="local-export-message" role="status">{downloadMessage}</p>}<small>Les documents générés sont archivés dans la mémoire locale de cette PWA. Sur iPhone, la feuille de partage permet de choisir « Enregistrer dans Fichiers ».</small></div>
+        <div className="local-export-card"><div className="eyebrow">CRÉER UN RAPPORT PDF</div><h2>Que souhaites-tu télécharger ?</h2><div className="local-export-selects"><label>Rapport<select value={downloadKind} onChange={event=>setDownloadKind(event.target.value as typeof downloadKind)}><option value="predictions">Pronostics IA</option><option value="statistics">Statistiques IA</option><option value="bilan">Bilans & comparatifs</option><option value="analysis">Analyses M Sports</option></select></label><label>Discipline<select value={downloadSport} onChange={event=>setDownloadSport(event.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label></div><button className="local-export-button" onClick={()=>void exportLocalReport()} disabled={downloadProgress!==null}><span>↓</span>{downloadProgress!==null?"Génération du PDF…":"Générer et télécharger le PDF"}</button>{downloadProgress!==null&&<div className="local-export-progress" role="status"><div><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b></div>}{downloadMessage&&<p className="local-export-message" role="status">{downloadMessage}</p>}<small>Les documents générés sont archivés dans la mémoire locale de cette PWA. Sur iPhone, la feuille de partage permet de choisir « Enregistrer dans Fichiers ».</small></div>
         <div className="local-documents-card"><header><div><div className="eyebrow">BIBLIOTHÈQUE LOCALE</div><h2>Mes documents</h2><p>Les PDF déjà créés sur cet appareil.</p></div><button onClick={()=>void refreshLocalArchive()}>↻ Actualiser</button></header>{localDocuments.length?localDocuments.map(document=><article key={document.id}><span className="local-pdf-icon">PDF</span><div><b>{document.name}</b><small>{new Date(document.createdAt).toLocaleString("fr-FR")} · {(document.size/1024/1024).toFixed(2)} Mo</small></div><button aria-label={"Télécharger "+document.name} onClick={()=>void deliverPdf(document.blob,document.name)}>↓</button></article>):<div className="empty-state">Aucun PDF enregistré pour le moment. Tes rapports apparaîtront ici.</div>}</div>
       </section>}
       {activePage === "upcoming" && <section className="upcoming-page section">

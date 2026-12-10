@@ -49,19 +49,21 @@ export function createTicketSnapshots(picks:TicketPick[],period:"today"|"3days"|
  ];
 }
 export function createCompleteTicketSnapshots(picks:TicketPick[]):TicketSnapshot[]{
- const valid=picks.filter(p=>p.modelProbabilityPct!==null&&Number.isFinite(Number(p.modelProbabilityPct))&&Number(p.modelProbabilityPct)>0);
  const byKey=new Map<string,TicketPick>();
- for(const pick of valid){
-  const key=[pick.game,pick.gameTimeUtc??"",pick.market,pick.selection].map(value=>String(value).trim().toLocaleLowerCase()).join("::");
+ for(const pick of picks){
+  if(!pick||!String(pick.game??"").trim())continue;
+  const key=[pick.game,pick.gameTimeUtc??"",pick.market,pick.selection].map(value=>String(value??"").trim().toLocaleLowerCase()).join("::");
   if(!byKey.has(key))byKey.set(key,pick);
  }
  const all=[...byKey.values()];
+ const scored=all.filter(p=>p.modelProbabilityPct!==null&&Number.isFinite(Number(p.modelProbabilityPct)));
  const rank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
  return [
-  {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Tous les pronostics répondant au seuil de probabilité ≥ 65 %",items:all.filter(p=>Number(p.modelProbabilityPct)>=65).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
-  {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 55 %",items:all.filter(p=>Number(p.modelProbabilityPct)>=55).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
-  {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 45 %, classés par cote juste",items:all.filter(p=>Number(p.modelProbabilityPct)>=45).sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0))},
-  {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 52 %, classés par confiance",items:all.filter(p=>Number(p.modelProbabilityPct)>=52).sort((a,b)=>rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))}
+  {id:"all",name:"Tous les pronostics générés",tag:"LISTE COMPLÈTE",description:"Tous les pronostics IA archivés, sans plafond de quantité",items:[...all].sort((a,b)=>(b.modelProbabilityPct??-1)-(a.modelProbabilityPct??-1))},
+  {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Tous les pronostics répondant au seuil de probabilité ≥ 65 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=65).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
+  {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 55 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=55).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
+  {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 45 %, classés par cote juste",items:scored.filter(p=>Number(p.modelProbabilityPct)>=45).sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0))},
+  {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 52 %, classés par confiance",items:scored.filter(p=>Number(p.modelProbabilityPct)>=52).sort((a,b)=>rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))}
  ];
 }
 export async function archivePredictions(sport:string,league:string,picks:TicketPick[],watchlist:unknown[]=[],period:"today"|"3days"|"week"="today"):Promise<void>{

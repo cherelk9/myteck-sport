@@ -1184,6 +1184,7 @@ export default function App() {
       const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
       try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+      void archivePredictions(picksSport,"all",next.picks,next.watchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
     } finally { setPicksLoading(false); }

@@ -1312,3 +1312,19 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .ai-ticket-export-row{display:flex;flex-wrap:wrap;gap:9px;margin:12px 0}
 .ai-ticket-export-row button{min-height:38px;padding:0 13px;border:1px solid #cfe0f6;border-radius:10px;background:#f0f6ff;color:#0757c8;font-size:10px;font-weight:850}
 @media(max-width:640px){.local-downloads-page{padding:12px 10px 42px}.local-downloads-hero{padding:20px 17px;border-radius:18px}.local-export-card,.local-documents-card{padding:15px;border-radius:15px}.local-export-types{grid-template-columns:repeat(2,minmax(0,1fr))}.local-export-types button{min-height:76px}.ai-ticket-export-row button{flex:1 1 100%}}
+
+
+/* Refined local reports: quiet MyTeck Sport palette, no decorative gradients. */
+.local-downloads-hero{background:var(--surface,#fff)!important;color:var(--ink)!important;box-shadow:none!important;border:1px solid var(--line)!important;border-radius:14px!important;padding:22px!important}
+.local-downloads-hero .eyebrow,.local-downloads-hero h1 span{color:var(--accent)!important}
+.local-downloads-hero p,.local-downloads-status{color:var(--muted)!important}
+.local-downloads-status{background:transparent!important;border:1px solid var(--line)!important}
+.local-export-card,.local-documents-card{box-shadow:none!important;border-radius:13px!important}
+.local-export-types button{background:transparent!important;border-radius:10px!important;box-shadow:none!important}
+.local-export-types button.active{background:var(--accent-soft,#edf4ef)!important;border-color:var(--accent)!important}
+.local-export-button{background:var(--accent)!important;box-shadow:none!important;border-radius:9px!important}
+.local-export-progress>div span{background:var(--accent)!important}
+.local-export-progress>div{background:var(--line)!important}
+.local-pdf-icon{background:var(--accent-soft,#edf4ef)!important;color:var(--accent)!important}
+.ai-ticket-export-row button{border:1px solid var(--line)!important;border-radius:8px!important;background:transparent!important;color:var(--accent)!important;font-weight:750}
+@media(max-width:640px){.local-downloads-hero{padding:18px!important}}

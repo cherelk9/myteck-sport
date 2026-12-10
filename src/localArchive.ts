@@ -89,61 +89,65 @@ export type ReportInput={title:string;subtitle:string;sport:string;period?:strin
 export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)=>void):Promise<Blob>{
  onProgress(5);
  const pdf=new jsPDF({orientation:"landscape",unit:"mm",format:"a4",compress:true});
- const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight(),m=13,ink:[number,number,number]=[30,42,53],muted:[number,number,number]=[111,123,132],accent:[number,number,number]=[44,111,83],line:[number,number,number]=[222,229,225];
- const header=(page:number)=>{
-  pdf.setTextColor(...ink);pdf.setFont("helvetica","bold");pdf.setFontSize(14);pdf.text("MYTECK SPORT",m,13);
-  pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);pdf.setTextColor(...muted);pdf.text("RAPPORT · "+input.title.toLocaleUpperCase("fr-FR"),m,18);
-  pdf.setDrawColor(...line);pdf.setLineWidth(.35);pdf.line(m,22,W-m,22);
-  pdf.setFontSize(7);pdf.text("Généré le "+new Date().toLocaleString("fr-FR"),W-m,13,{align:"right"});
-  pdf.text("Page "+page,W-m,H-7,{align:"right"});
- };
- const footer=()=>{pdf.setDrawColor(...line);pdf.line(m,H-11,W-m,H-11);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text("MYTECK SPORT · Données réellement enregistrées par les modèles",m,H-7);};
- let page=1;header(page);let y=31;
- pdf.setFont("helvetica","bold");pdf.setFontSize(20);pdf.setTextColor(...ink);pdf.text(input.title,m,y);y+=7;
- pdf.setFont("helvetica","normal");pdf.setFontSize(8.5);pdf.setTextColor(...muted);pdf.text(input.subtitle,m,y);y+=8;
- if(input.period){pdf.setFontSize(7);pdf.text(input.period,m,y);y+=6;}
+ const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight(),m=13;
+ const ink:[number,number,number]=[25,39,50],muted:[number,number,number]=[105,119,130],accent:[number,number,number]=[27,105,78],soft:[number,number,number]=[239,246,242],line:[number,number,number]=[220,229,224],paper:[number,number,number]=[249,251,250];
+ const bottom=H-17;
+ let page=1,y=31;
+ const footer=()=>{pdf.setDrawColor(...line);pdf.setLineWidth(.3);pdf.line(m,H-12,W-m,H-12);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text("MYTECK SPORT · Rapport généré à partir des données disponibles",m,H-7);pdf.text("Page "+page,W-m,H-7,{align:"right"});};
+ const header=()=>{pdf.setFillColor(...paper);pdf.rect(0,0,W,25,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.setTextColor(...accent);pdf.text("MYTECK SPORT",m,12);pdf.setFont("helvetica","normal");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(input.title.toLocaleUpperCase("fr-FR"),m,18);pdf.setFontSize(7);pdf.text("Édité le "+new Date().toLocaleString("fr-FR"),W-m,12,{align:"right"});pdf.setDrawColor(...line);pdf.line(m,23,W-m,23);};
+ const addPage=()=>{footer();pdf.addPage();page++;header();y=31;};
+ const ensure=(height:number)=>{if(y+height>bottom)addPage();};
+ header();
+ pdf.setFont("helvetica","bold");pdf.setFontSize(19);pdf.setTextColor(...ink);pdf.text(input.title,m,y);y+=7;
+ pdf.setFont("helvetica","normal");pdf.setFontSize(8);pdf.setTextColor(...muted);
+ const subtitleLines=pdf.splitTextToSize(input.subtitle,W-2*m);pdf.text(subtitleLines,m,y);y+=subtitleLines.length*4+3;
+ const meta=[input.sport,input.period].filter(Boolean).join("  ·  ");
+ if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=6;}
  if(input.ticketGroups?.length){
-  const groups=input.ticketGroups;
-  for(let gi=0;gi<groups.length;gi++){
-   const group=groups[gi];
-   if(y>H-50){footer();pdf.addPage();page++;header(page);y=31;}
-   pdf.setFont("helvetica","bold");pdf.setFontSize(11);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m,y);y+=5;
-   const gap=4,cardW=(W-2*m-3*gap)/4,cardY=y,cardH=H-y-22;
-   group.tickets.forEach((ticket,index)=>{
-    const x=m+index*(cardW+gap);
-    pdf.setDrawColor(...line);pdf.setLineWidth(.4);pdf.roundedRect(x,cardY,cardW,cardH,2,2);
-    pdf.setFont("helvetica","bold");pdf.setFontSize(8.5);pdf.setTextColor(...ink);pdf.text(ticket.name,x+3,cardY+7);
-    pdf.setFont("helvetica","normal");pdf.setFontSize(6.3);pdf.setTextColor(...muted);pdf.text(ticket.tag,x+3,cardY+12);
-    pdf.setDrawColor(...line);pdf.line(x+3,cardY+15,x+cardW-3,cardY+15);
-    if(!ticket.items.length){pdf.setFontSize(7);pdf.text("Aucune sélection",x+3,cardY+23);return;}
-    let ty=cardY+21;
-    ticket.items.forEach((pick,pi)=>{
-     const game=pdf.splitTextToSize((pi+1)+". "+pick.game,cardW-6);
-     pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(game,x+3,ty);ty+=game.length*3.2+1;
-     pdf.setFont("helvetica","normal");pdf.setFontSize(6.2);pdf.setTextColor(...muted);
-     const details=pdf.splitTextToSize([pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"",pick.market+" · "+pick.selection].filter(Boolean).join(" | "),cardW-6);
-     pdf.text(details,x+3,ty);ty+=details.length*2.8+1;
-     pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);
-     pdf.text((pick.modelProbabilityPct==null?"":pick.modelProbabilityPct.toFixed(1)+"%")+"   "+(pick.fairOdds==null?"":"x"+pick.fairOdds.toFixed(2)),x+3,ty);ty+=4;
-     pdf.setDrawColor(...line);pdf.line(x+3,ty,x+cardW-3,ty);ty+=3;
-     if(ty>cardY+cardH-5)return;
-    });
-   });
-   y=cardY+cardH+9;onProgress(Math.round(10+(gi+1)/groups.length*78));
-   if(gi<groups.length-1){footer();pdf.addPage();page++;header(page);y=31;}
+  const totalPicks=input.ticketGroups.reduce((sum,g)=>sum+g.tickets.reduce((n,t)=>n+t.items.length,0),0);
+  let completed=0;
+  for(const group of input.ticketGroups){
+   ensure(13);
+   pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,9,2,2,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m+3,y+6);y+=14;
+   for(const ticket of group.tickets){
+    const drawTicketTitle=(continued=false)=>{pdf.setFillColor(...paper);pdf.roundedRect(m,y,W-2*m,12,2,2,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...ink);pdf.text(ticket.name+(continued?" · SUITE":""),m+3,y+5);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text(ticket.tag+"  ·  "+ticket.description,m+3,y+9);y+=16;};
+    ensure(17);drawTicketTitle();
+    if(!ticket.items.length){ensure(10);pdf.setFont("helvetica","italic");pdf.setFontSize(7.5);pdf.setTextColor(...muted);pdf.text("Aucune sélection disponible pour ce ticket.",m+4,y);y+=9;continue;}
+    for(let index=0;index<ticket.items.length;index++){
+     const pick=ticket.items[index];
+     const gameLines=pdf.splitTextToSize((index+1)+". "+pick.game,W-2*m-74);
+     const detailText=[pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"",[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  ");
+     const detailLines=pdf.splitTextToSize(detailText,W-2*m-74);
+     const rowH=Math.max(13,gameLines.length*3.8+detailLines.length*3.1+5);
+     if(y+rowH>bottom){addPage();drawTicketTitle(true);}
+     pdf.setFillColor(255,255,255);pdf.roundedRect(m,y,W-2*m,rowH-1,1.5,1.5,"F");
+     pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(gameLines,m+3,y+4);
+     pdf.setFont("helvetica","normal");pdf.setFontSize(6.4);pdf.setTextColor(...muted);if(detailLines.length)pdf.text(detailLines,m+3,y+4+gameLines.length*3.8);
+     const odds=[pick.modelProbabilityPct==null?"":pick.modelProbabilityPct.toFixed(1)+" %",pick.fairOdds==null?"":"Cote juste x"+pick.fairOdds.toFixed(2)].filter(Boolean).join("  ·  ");
+     pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...accent);if(odds)pdf.text(odds,W-m-3,y+5,{align:"right"});
+     pdf.setDrawColor(...line);pdf.setLineWidth(.2);pdf.line(m+3,y+rowH-1,W-m-3,y+rowH-1);
+     y+=rowH;completed++;if(totalPicks)onProgress(Math.min(88,Math.round(10+completed/totalPicks*76)));
+    }
+    y+=4;
+   }
+   y+=4;
   }
  }else{
   const sections=input.sections??[];
+  let completed=0;const total=sections.reduce((sum,s)=>sum+s.lines.length+1,0)||1;
   for(const section of sections){
-   if(y>H-24){footer();pdf.addPage();page++;header(page);y=31;}
-   pdf.setFont("helvetica","bold");pdf.setFontSize(10);pdf.setTextColor(...accent);pdf.text(section.title,m,y);y+=5;
-   pdf.setDrawColor(...line);pdf.line(m,y,W-m,y);y+=4;
+   ensure(14);
+   pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,8,1.5,1.5,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(section.title,m+3,y+5.5);y+=12;completed++;
    for(const lineText of section.lines){
-    const lines=pdf.splitTextToSize(lineText,W-2*m-4);const h=lines.length*4+2;
-    if(y+h>H-17){footer();pdf.addPage();page++;header(page);y=31;}
-    pdf.setFont("helvetica","normal");pdf.setFontSize(8);pdf.setTextColor(...ink);pdf.text(lines,m+2,y);y+=h;
+    const lines=pdf.splitTextToSize(String(lineText),W-2*m-8);
+    const h=Math.max(5,lines.length*3.7+2);
+    ensure(h);
+    pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(lines,m+4,y);y+=h;completed++;
+    if(completed%10===0)onProgress(Math.min(90,Math.round(10+completed/total*78)));
    }
-   y+=5;
+   y+=4;
   }
  }
  footer();onProgress(96);const blob=pdf.output("blob");onProgress(100);return blob;

@@ -798,7 +798,7 @@ export default function App() {
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
-        void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist).then(()=>{ if(activePage==="downloads") void refreshLocalArchive(); }).catch(error=>console.warn("Local prediction archive unavailable",error));
+        void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
 
         // Establish a quiet baseline on first use, then notify only for genuinely new model picks.
         if (activePage === "pronostic-ia") {

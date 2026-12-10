@@ -179,7 +179,8 @@ async function authenticatedEmail(request: Request, env: Env): Promise<string | 
   const session = await env.DB.prepare("SELECT s.email, s.expires_at AS expiresAt FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
     .bind(tokenHash, Date.now()).first<{ email: string; expiresAt: number }>();
   if (!session?.email) return null;
-  const ttl = Math.max(1, Math.min(20, Math.floor((session.expiresAt - Date.now()) / 1000)));
+  // Session verification is cached briefly at the edge. Logout still invalidates this key immediately.
+  const ttl = Math.max(1, Math.min(120, Math.floor((session.expiresAt - Date.now()) / 1000)));
   await env.CACHE.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
   return session.email;
 }
@@ -192,7 +193,8 @@ async function configuredAccountCount(env: Env): Promise<number> {
   }
   const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
   const count = result?.count ?? 0;
-  await env.CACHE.put(cacheKey, String(count), { expirationTtl: 60 }).catch(() => undefined);
+  // Active-account count changes only during account setup/admin operations.
+  await env.CACHE.put(cacheKey, String(count), { expirationTtl: 300 }).catch(() => undefined);
   return count;
 }
 
@@ -1500,17 +1502,16 @@ export default {
 
       const liveCacheKey = "sportscore:matches:" + sport;
       const scheduleCacheKey = "thesportsdb:day:" + sport + ":" + date;
+      const forceRefresh = url.searchParams.get("refresh") === "1";
       let liveMatches: unknown[] = [];
       let dayEvents: unknown[] = [];
-      let liveDataFresh = false;
-      let scheduleDataFresh = false;
       let liveSource = "aucun flux live configuré";
       let scheduleSource = "TheSportsDB · jusqu’à 3 événements gratuits par requête";
 
       if (LIVE_SPORTS.has(sport)) {
         try {
           const cached = await env.CACHE.get(liveCacheKey);
-          if (cached) {
+          if (cached && !forceRefresh) {
             const parsed = JSON.parse(cached) as { matches?: unknown[] };
             liveMatches = Array.isArray(parsed.matches) ? parsed.matches : [];
             liveSource = "SportScore · cache";
@@ -1521,7 +1522,6 @@ export default {
             const payload = await upstream.json() as { matches?: unknown[] };
             liveMatches = Array.isArray(payload.matches) ? payload.matches : [];
             liveSource = "SportScore";
-            liveDataFresh = true;
             await env.CACHE.put(liveCacheKey, JSON.stringify({ matches: liveMatches }), { expirationTtl: 60 }).catch(() => undefined);
           }
         } catch {
@@ -1534,12 +1534,11 @@ export default {
           const espnCacheKey = "espn:matches:" + sport + ":" + date;
           const cached = await env.CACHE.get(espnCacheKey);
           let espnMatches: unknown[] = [];
-          if (cached) {
+          if (cached && !forceRefresh) {
             espnMatches = JSON.parse(cached) as unknown[];
           } else {
             espnMatches = await fetchEspnMatches(sport, date);
             if (espnMatches.length) {
-              liveDataFresh = true;
               await env.CACHE.put(espnCacheKey, JSON.stringify(espnMatches), { expirationTtl: 120 }).catch(() => undefined);
             }
           }
@@ -1556,7 +1555,7 @@ export default {
       if (DAILY_SCHEDULE_SPORTS.has(sport)) {
         try {
           const cached = await env.CACHE.get(scheduleCacheKey);
-          if (cached) {
+          if (cached && !forceRefresh) {
             const parsed = JSON.parse(cached) as { events?: unknown[] };
             dayEvents = Array.isArray(parsed.events) ? parsed.events : [];
             scheduleSource = "TheSportsDB · cache";
@@ -1567,7 +1566,6 @@ export default {
             const payload = await upstream.json() as { events?: unknown[] | null };
             dayEvents = Array.isArray(payload.events) ? payload.events : [];
             scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
-            scheduleDataFresh = true;
             await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: dayEvents.length ? 3600 : 180 }).catch(() => undefined);
           }
         } catch {
@@ -1575,12 +1573,8 @@ export default {
         }
       }
 
-      if (liveDataFresh && liveMatches.length) {
-        await persistProviderFixtures(env, sport, liveSource.includes("ESPN") ? "ESPN" : "SportScore", liveMatches).catch((error) => console.error("Live fixture persistence failed", error));
-      }
-      if (scheduleDataFresh && dayEvents.length) {
-        await persistProviderFixtures(env, sport, "TheSportsDB", dayEvents).catch((error) => console.error("Schedule fixture persistence failed", error));
-      }
+      // This is a read endpoint: do not write provider snapshots to D1 for
+      // every user's refresh. The scheduled sync owns durable fixture updates.
 
       let fallbackRange = false;
       if (!liveMatches.length && !dayEvents.length && parsedDate.getTime() >= Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) {
@@ -1603,7 +1597,7 @@ export default {
             const key = "thesportsdb:day:" + sport + ":" + day;
             try {
               const cached = await env.CACHE.get(key);
-              if (cached) {
+              if (cached && !forceRefresh) {
                 const parsed = JSON.parse(cached) as { events?: unknown[] };
                 return Array.isArray(parsed.events) ? parsed.events : [];
               }
@@ -2698,12 +2692,9 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const minute = now.getUTCMinutes();
       const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-      const requestedTraining = await this.env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key IN ('training_requested_football','training_requested_basketball','training_requested_cricket','training_requested_sport') ORDER BY CASE state_key WHEN 'training_requested_football' THEN 0 WHEN 'training_requested_basketball' THEN 1 WHEN 'training_requested_cricket' THEN 2 ELSE 3 END LIMIT 1").first<{state_key:string;state_value:string}>();
-      if (requestedTraining?.state_value && trainingSports.includes(requestedTraining.state_value)) {
-        const requestedSport = requestedTraining.state_value;
-        await runMSportsTraining(this.env, requestedSport);
-        await this.env.DB.prepare("DELETE FROM m_sports_model_state WHERE state_key = ?").bind(requestedTraining.state_key).run();
-      } else if (minute % 5 === 0) await syncLiveEvents(this.env);
+      // Do not poll D1 every minute for an optional training request. The
+      // scheduled learning cycle below is the source of truth for automatic work.
+      if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
       else if (minute === 6 && now.getUTCHours() % 3 === 0) {

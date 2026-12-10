@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
-import { archivePredictions, buildSportsPdf, deliverPdf, listArchivedPredictions, listLocalDocuments, readArchivedPredictions, saveLocalDocument, type LocalDocument, type PredictionArchive } from "./localArchive";
+import { archivePredictions, buildSportsPdf, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
@@ -1202,75 +1202,84 @@ export default function App() {
 
   const exportLocalReport = async () => {
     if (downloadProgress !== null) return;
-    setDownloadProgress(3); setDownloadMessage("Préparation du rapport MyTeck Sport…");
+    setDownloadProgress(3); setDownloadMessage("Préparation du document…");
     try {
-      let sportLabel = "Tous les sports";
-      let sections: Array<{title:string;lines:string[]}> = [];
-      if (downloadKind === "predictions") {
-        const archives = downloadSport === "all" ? await listArchivedPredictions() : (await listArchivedPredictions()).filter(item => item.sport === downloadSport);
-        const currentArchive = archives.length ? archives : (picks.length ? [{id:picksSport+"::all",sport:picksSport,league:"all",savedAt:new Date().toISOString(),picks,watchlist:picksWatchlist}] : []);
-        if (!currentArchive.length) throw new Error("Aucun pronostic n’est encore enregistré localement. Connecte-toi une fois pour archiver les derniers pronostics.");
-        const selected = downloadSport === "all" ? currentArchive : currentArchive.filter(item => item.sport === downloadSport);
-        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
-        sections = selected.map(item => ({
-          title: (SPORT_CATALOG.find(s=>s.slug===item.sport)?.name ?? item.sport) + " · " + item.picks.length + " pronostic(s)",
-          lines: item.picks.map(raw => {
-            const p = raw as Record<string,unknown>;
-            return [String(p.game ?? "Rencontre"),String(p.competition ?? p.league ?? "Compétition non précisée"),String(p.gameTimeUtc ?? "Horaire non communiqué"),"Marché : "+String(p.market ?? "—"),"Sélection : "+String(p.selection ?? "—"),"Probabilité M Sports : "+(p.modelProbabilityPct == null ? "non calculée" : String(p.modelProbabilityPct)+"%"),"Cote équitable : "+String(p.fairOdds ?? "—"),"Confiance : "+String(p.confidence ?? "—"),String(p.verdict ?? "")].filter(Boolean).join(" · ");
-          })
-        }));
-      } else if (downloadKind === "statistics") {
-        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
-        const insights = mModelInsights;
-        sections = [{
-          title: "Indicateurs du modèle",
-          lines: insights ? [
-            "Modèle : "+insights.modelName+" · "+insights.modelVersion,
-            "Algorithme : "+insights.algorithm,
-            "Rencontres terminées : "+insights.summary.finishedMatches,
-            "Rencontres à venir : "+insights.summary.upcomingMatches,
-            "Équipes évaluées : "+insights.summary.teamsRated,
-            "Compétitions : "+insights.summary.competitions,
-            "Moyenne de points/buts par rencontre : "+String(insights.summary.averageScorePerMatch ?? "—"),
-            "Précision de validation : "+String(insights.validation?.accuracyPct ?? "—")+"%",
-            "Échantillon de validation : "+String(insights.validation?.sampleCount ?? 0)
-          ] : ["Les statistiques détaillées ne sont pas chargées actuellement. Ouvre M Statistics en ligne puis réessaie." ]
-        },{
-          title:"Meilleures équipes",
-          lines:(insights?.topTeams ?? []).map(team=>team.name+" · note "+team.rating+" · "+team.matches+" matchs")
-        },{
-          title:"Compétitions analysées",
-          lines:(insights?.competitions ?? []).map(comp=>comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch)
-        }];
-      } else if (downloadKind === "bilan") {
-        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
-        const rows = aiCenterHistory.filter(item=>downloadSport==="all"||item.sport===downloadSport);
-        const wins=rows.filter(item=>item.predictionResult==="won").length;
-        const losses=rows.filter(item=>item.predictionResult==="lost").length;
-        const pending=rows.length-wins-losses;
-        sections = [{title:"Synthèse des résultats",lines:["Pronostics archivés : "+rows.length,"Réussis : "+wins,"Échoués : "+losses,"En attente / non confirmés : "+pending,"Taux de réussite sur les seuls résultats confirmés : "+(wins+losses?Math.round(wins/(wins+losses)*100)+"%":"non calculable")]},
-          {title:"Historique détaillé",lines:rows.map(item=>[item.sport,item.game,item.league,item.market,item.selection,"Probabilité : "+String(item.modelProbabilityPct??"—")+"%","Résultat : "+String(item.predictionResult??"pending"),"Score réel : "+String(item.actualHomeScore??"—")+" - "+String(item.actualAwayScore??"—")].join(" · "))}];
-      } else {
-        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
-        sections = [{title:"Analyse M Sports",lines:dailyAnalysis ? ["Sport : "+dailyAnalysis.sport,"Date : "+dailyAnalysis.date,"Rencontres analysées : "+dailyAnalysis.matchCount,"Source : "+dailyAnalysis.provider,...dailyAnalysis.analysis.split(/\n+/)] : ["Aucune analyse quotidienne n’est actuellement disponible localement."]}];
+      const sportName=(sport:string)=>SPORT_CATALOG.find(item=>item.slug===sport)?.name??sport;
+      let groups:Array<{sport:string;tickets:TicketSnapshot[]}>|undefined;
+      let sections:Array<{title:string;lines:string[]}>|undefined;
+      let sportLabel=downloadSport==="all"?"Tous les sports":sportName(downloadSport);
+      if(downloadKind==="predictions"){
+        const archives=await listArchivedPredictions();
+        const selected=archives.filter(item=>downloadSport==="all"||item.sport===downloadSport);
+        if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Les documents ne contiendront que des tickets réellement générés et enregistrés.");
+        const bySport=new Map<string,TicketSnapshot[]>();
+        selected.forEach(item=>{
+          const tickets=item.tickets?.length?item.tickets:createTicketSnapshots(item.picks,item.period??"today");
+          const existing=bySport.get(item.sport)??[];
+          const ticketKeys=new Set(existing.map(ticket=>ticket.id));
+          tickets.forEach(ticket=>{if(!ticketKeys.has(ticket.id)){existing.push(ticket);ticketKeys.add(ticket.id);}});
+          bySport.set(item.sport,existing);
+        });
+        groups=[...bySport.entries()].map(([sport,tickets])=>({sport:sportName(sport),tickets}));
+        if(!groups.length)throw new Error("Aucun ticket IA réel à exporter.");
+      }else if(downloadKind==="statistics"){
+        const snapshots=await listModelSnapshots("statistics");
+        const selected=snapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
+        if(!selected.length)throw new Error("Aucune statistique de modèle n’a encore été enregistrée localement. Consulte les statistiques du modèle en ligne une fois pour les archiver.");
+        sections=selected.map(row=>{
+          const data=row.payload as typeof mModelInsights;
+          if(!data)return {title:sportName(row.sport),lines:[]};
+          const lines=[
+            "Modèle : "+data.modelName+" · "+data.modelVersion,
+            "Algorithme : "+data.algorithm,
+            "Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),
+            "Période analysée : "+data.periodDays+" jours",
+            "Matchs terminés : "+data.summary.finishedMatches,
+            "Matchs à venir : "+data.summary.upcomingMatches,
+            "Équipes évaluées : "+data.summary.teamsRated,
+            "Compétitions couvertes : "+data.summary.competitions,
+            ...(data.summary.averageScorePerMatch==null?[]:["Moyenne de buts/points : "+data.summary.averageScorePerMatch]),
+            ...(data.validation?["Précision de validation : "+data.validation.accuracyPct+"%","Échantillon de validation : "+data.validation.sampleCount,"Score Brier : "+data.validation.brierScore]:[]),
+            ...data.topTeams.map(team=>"Équipe : "+team.name+" · note "+team.rating+" · "+team.matches+" matchs"),
+            ...data.competitions.map(comp=>"Compétition : "+comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch),
+            ...data.predictions.map(pred=>"Pronostic du modèle : "+pred.game+" · "+pred.favorite+" · domicile "+pred.homePct+"%"+(pred.drawPct==null?"":" · nul "+pred.drawPct+"%")+" · extérieur "+pred.awayPct+"% · "+pred.explanation)
+          ];
+          return {title:sportName(row.sport),lines};
+        }).filter(section=>section.lines.length);
+      }else if(downloadKind==="bilan"){
+        const rows=aiCenterHistory.filter(item=>downloadSport==="all"||item.sport===downloadSport);
+        if(!rows.length)throw new Error("Aucun bilan de pronostics réellement enregistré pour ce sport.");
+        const grouped=new Map<string,typeof rows>();
+        rows.forEach(row=>grouped.set(row.sport,[...(grouped.get(row.sport)??[]),row]));
+        sections=[...grouped.entries()].map(([sport,items])=>{
+          const settled=items.filter(item=>item.predictionResult==="won"||item.predictionResult==="lost");
+          const wins=settled.filter(item=>item.predictionResult==="won").length;
+          return {title:sportName(sport),lines:[
+            "Pronostics historisés : "+items.length,
+            "Résultats confirmés : "+settled.length,
+            "Réussis : "+wins,
+            "Échoués : "+(settled.length-wins),
+            ...(settled.length?["Taux de réussite confirmé : "+(wins/settled.length*100).toFixed(1)+"%"]:[]),
+            ...items.map(item=>[item.game,item.league,item.market,item.selection,"Probabilité M Sports : "+(item.modelProbabilityPct==null?"non renseignée":item.modelProbabilityPct+"%"),"Résultat : "+(item.predictionResult??"en attente"),"Score : "+(item.actualHomeScore==null?"non disponible":item.actualHomeScore+" - "+item.actualAwayScore)].join(" · "))
+          ]};
+        });
+      }else{
+        const snapshots=await listModelSnapshots("analysis");
+        const selected=snapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
+        if(!selected.length)throw new Error("Aucune analyse M Sports n’a encore été archivée localement.");
+        sections=selected.map(row=>{
+          const data=row.payload as {date:string;sport:string;provider:string;matchCount:number;analysis:string;generatedAt:string};
+          return {title:sportName(row.sport),lines:["Date : "+data.date,"Source : "+data.provider,"Rencontres analysées : "+data.matchCount,"Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),...data.analysis.split(/\n+/).filter(Boolean)]};
+        });
       }
-      const title = downloadKind === "predictions" ? "Pronostics IA" : downloadKind === "statistics" ? "Statistiques sportives" : downloadKind === "bilan" ? "Bilan & comparatifs" : "Analyse M Sports";
-      if (!sections.some(section=>section.lines.length)) throw new Error("Aucune donnée disponible pour ce rapport.");
-      const blob = await buildSportsPdf({title,subtitle:"Rapport professionnel généré par les modèles et analyses MyTeck Sport.",sport:sportLabel,period:downloadKind==="predictions"?"Dernières données enregistrées sur cet appareil":downloadKind==="bilan"?aiBilanPeriod==="all"?"Depuis le début":aiBilanPeriod+" derniers jours":"Données disponibles au moment de l’export",sections},setDownloadProgress);
-      const date = new Date().toISOString().slice(0,10);
-      const safe = title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"");
-      const filename = safe+"_"+(downloadSport==="all"?"Tous_Sports":downloadSport)+"_"+date+".pdf";
-      const document: LocalDocument = {id:crypto.randomUUID(),name:filename,kind:downloadKind,sport:downloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
-      await saveLocalDocument(document);
-      await refreshLocalArchive();
-      setDownloadMessage("Document enregistré sur cet appareil. Préparation du partage ou de l’enregistrement…");
-      await deliverPdf(blob,filename);
-      setDownloadMessage("PDF prêt. Il est aussi conservé dans Mes documents sur cet appareil.");
-    } catch (error) {
-      setDownloadMessage(error instanceof Error ? error.message : "La génération du PDF a échoué.");
-    } finally {
-      window.setTimeout(()=>setDownloadProgress(null),900);
-    }
+      const title=downloadKind==="predictions"?"Pronostics IA":downloadKind==="statistics"?"Statistiques du modèle":downloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports";
+      if(!groups&&(!sections||!sections.some(section=>section.lines.length)))throw new Error("Aucune donnée réelle disponible pour ce document.");
+      const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · données issues des modèles et de leur historique.",sport:sportLabel,period:"Archive locale · génération "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
+      const filename=title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"")+"_"+(downloadSport==="all"?"Tous_Sports":downloadSport)+"_"+new Date().toISOString().slice(0,10)+".pdf";
+      const document:LocalDocument={id:crypto.randomUUID(),name:filename,kind:downloadKind,sport:downloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
+      await saveLocalDocument(document);await refreshLocalArchive();setDownloadMessage("Document prêt. Enregistrement ou partage du PDF…");await deliverPdf(blob,filename);setDownloadMessage("PDF prêt et conservé dans Mes documents sur cet appareil.");
+    }catch(error){setDownloadMessage(error instanceof Error?error.message:"La génération du document a échoué.");}
+    finally{window.setTimeout(()=>setDownloadProgress(null),900);}
   };
 
   const sendMDialogue = async (event: FormEvent<HTMLFormElement>) => {

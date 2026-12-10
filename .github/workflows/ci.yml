@@ -75,17 +75,10 @@ jobs:
         run: npm ci --prefer-offline --no-audit --no-fund
       - name: Production build
         run: npm run build
-      - name: Detect D1 migration changes
-        id: d1-migrations
-        shell: bash
-        run: |
-          if git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" | grep -q '^migrations/'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Apply D1 migrations
-        if: steps.d1-migrations.outputs.changed == 'true'
+      # Apply every pending migration on deploy, not only migrations changed
+      # in this commit. This safely catches up production after a prior quota
+      # or network failure prevented an earlier migration from being applied.
+      - name: Apply pending D1 migrations
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

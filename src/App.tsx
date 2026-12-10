@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
+import { archivePredictions, buildSportsPdf, deliverPdf, listArchivedPredictions, listLocalDocuments, readArchivedPredictions, saveLocalDocument, type LocalDocument, type PredictionArchive } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
@@ -258,7 +259,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -293,6 +294,12 @@ export default function App() {
   const [aiBilanPeriod, setAiBilanPeriod] = useState("all");
   const [aiBilanResult, setAiBilanResult] = useState("all");
   const [aiBilanSearch, setAiBilanSearch] = useState("");
+  const [downloadKind, setDownloadKind] = useState<"predictions"|"statistics"|"bilan"|"analysis">("predictions");
+  const [downloadSport, setDownloadSport] = useState("all");
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [downloadMessage, setDownloadMessage] = useState("");
+  const [localDocuments, setLocalDocuments] = useState<LocalDocument[]>([]);
+  const [localPredictionArchives, setLocalPredictionArchives] = useState<PredictionArchive[]>([]);
   const [mSportsStatus, setMSportsStatus] = useState<{model?:string;algorithm?:string;status?:string;sampleCount?:number;trainCount?:number;validationCount?:number;accuracyPct?:number|null;baselineAccuracyPct?:number|null;balancedAccuracyPct?:number|null;validationBySport?:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;classRecallPct?:Record<string,number|null>;brierScore:number}>;brierScore?:number|null;teamCount?:number;finishedFixtureCount?:number;trainedAt?:string|null;lastAttemptAt?:string|null;lastError?:string|null;note?:string;contextualSamples?:number;featureCoverage?:{recentFormPct?:number;restDaysPct?:number;congestionPct?:number;seasonPhasePct?:number};activeFactors?:string[];awaitingFactors?:string[];bookmakerOdds?:{provider?:string;configured?:boolean;freePlan?:boolean;dailyRequestLimit?:number;note?:string};weatherProvider?:{provider?:string;apiKeyRequired?:boolean};providers?:Array<{provider:string;lastSuccessAt?:string;status?:string;errorMessage?:string}>;openFootballFixtureCount?:number;trainingFixtureCount?:number;recentRuns?:Array<{id:string;startedAt:string;completedAt?:string|null;source:string;sampleCount:number;trainCount:number;validationCount:number;accuracyPct:number|null;brierScore:number|null;status:string;errorMessage?:string|null}>;trainingDataBySport?:Array<{sport:string;sampleCount:number;teams:number;firstMatchAt:string;lastMatchAt:string}>}|null>(null);
   const [trainingNow, setTrainingNow] = useState(false);
   const [trainingMessage, setTrainingMessage] = useState("");
@@ -767,6 +774,7 @@ export default function App() {
     if (!online) {
       setPicksLoading(false);
       const savedAt = restoreCachedPicks();
+      void readArchivedPredictions(picksSport,picksLeague).then(archive=>{ if(archive){setPicks(archive.picks as typeof picks);setPicksWatchlist(archive.watchlist as typeof picksWatchlist);setPicksError("Mode hors ligne · pronostics enregistrés le "+new Date(archive.savedAt).toLocaleString("fr-FR")+".");} }).catch(()=>undefined);
       setPicksError(savedAt
         ? "Connexion indisponible : dernières données enregistrées le " + new Date(savedAt).toLocaleString("fr-FR") + ". Elles peuvent être périmées."
         : "Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil.");
@@ -790,6 +798,7 @@ export default function App() {
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
+        void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
 
         // Establish a quiet baseline on first use, then notify only for genuinely new model picks.
         if (activePage === "pronostic-ia") {
@@ -1175,9 +1184,93 @@ export default function App() {
       const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
       try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+      void archivePredictions(picksSport,"all",next.picks,next.watchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
     } finally { setPicksLoading(false); }
+  };
+
+  const refreshLocalArchive = async () => {
+    try {
+      const [documents, archives] = await Promise.all([listLocalDocuments(), listArchivedPredictions()]);
+      setLocalDocuments(documents);
+      setLocalPredictionArchives(archives);
+    } catch (error) {
+      setDownloadMessage(error instanceof Error ? error.message : "Archive locale indisponible.");
+    }
+  };
+
+  const exportLocalReport = async () => {
+    if (downloadProgress !== null) return;
+    setDownloadProgress(3); setDownloadMessage("Préparation du rapport MyTeck Sport…");
+    try {
+      let sportLabel = "Tous les sports";
+      let sections: Array<{title:string;lines:string[]}> = [];
+      if (downloadKind === "predictions") {
+        const archives = downloadSport === "all" ? await listArchivedPredictions() : (await listArchivedPredictions()).filter(item => item.sport === downloadSport);
+        const currentArchive = archives.length ? archives : (picks.length ? [{id:picksSport+"::all",sport:picksSport,league:"all",savedAt:new Date().toISOString(),picks,watchlist:picksWatchlist}] : []);
+        if (!currentArchive.length) throw new Error("Aucun pronostic n’est encore enregistré localement. Connecte-toi une fois pour archiver les derniers pronostics.");
+        const selected = downloadSport === "all" ? currentArchive : currentArchive.filter(item => item.sport === downloadSport);
+        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
+        sections = selected.map(item => ({
+          title: (SPORT_CATALOG.find(s=>s.slug===item.sport)?.name ?? item.sport) + " · " + item.picks.length + " pronostic(s)",
+          lines: item.picks.map(raw => {
+            const p = raw as Record<string,unknown>;
+            return [String(p.game ?? "Rencontre"),String(p.competition ?? p.league ?? "Compétition non précisée"),String(p.gameTimeUtc ?? "Horaire non communiqué"),"Marché : "+String(p.market ?? "—"),"Sélection : "+String(p.selection ?? "—"),"Probabilité M Sports : "+(p.modelProbabilityPct == null ? "non calculée" : String(p.modelProbabilityPct)+"%"),"Cote équitable : "+String(p.fairOdds ?? "—"),"Confiance : "+String(p.confidence ?? "—"),String(p.verdict ?? "")].filter(Boolean).join(" · ");
+          })
+        }));
+      } else if (downloadKind === "statistics") {
+        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
+        const insights = mModelInsights;
+        sections = [{
+          title: "Indicateurs du modèle",
+          lines: insights ? [
+            "Modèle : "+insights.modelName+" · "+insights.modelVersion,
+            "Algorithme : "+insights.algorithm,
+            "Rencontres terminées : "+insights.summary.finishedMatches,
+            "Rencontres à venir : "+insights.summary.upcomingMatches,
+            "Équipes évaluées : "+insights.summary.teamsRated,
+            "Compétitions : "+insights.summary.competitions,
+            "Moyenne de points/buts par rencontre : "+String(insights.summary.averageScorePerMatch ?? "—"),
+            "Précision de validation : "+String(insights.validation?.accuracyPct ?? "—")+"%",
+            "Échantillon de validation : "+String(insights.validation?.sampleCount ?? 0)
+          ] : ["Les statistiques détaillées ne sont pas chargées actuellement. Ouvre M Statistics en ligne puis réessaie." ]
+        },{
+          title:"Meilleures équipes",
+          lines:(insights?.topTeams ?? []).map(team=>team.name+" · note "+team.rating+" · "+team.matches+" matchs")
+        },{
+          title:"Compétitions analysées",
+          lines:(insights?.competitions ?? []).map(comp=>comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch)
+        }];
+      } else if (downloadKind === "bilan") {
+        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
+        const rows = aiCenterHistory.filter(item=>downloadSport==="all"||item.sport===downloadSport);
+        const wins=rows.filter(item=>item.predictionResult==="won").length;
+        const losses=rows.filter(item=>item.predictionResult==="lost").length;
+        const pending=rows.length-wins-losses;
+        sections = [{title:"Synthèse des résultats",lines:["Pronostics archivés : "+rows.length,"Réussis : "+wins,"Échoués : "+losses,"En attente / non confirmés : "+pending,"Taux de réussite sur les seuls résultats confirmés : "+(wins+losses?Math.round(wins/(wins+losses)*100)+"%":"non calculable")]},
+          {title:"Historique détaillé",lines:rows.map(item=>[item.sport,item.game,item.league,item.market,item.selection,"Probabilité : "+String(item.modelProbabilityPct??"—")+"%","Résultat : "+String(item.predictionResult??"pending"),"Score réel : "+String(item.actualHomeScore??"—")+" - "+String(item.actualAwayScore??"—")].join(" · "))}];
+      } else {
+        sportLabel = downloadSport === "all" ? "Tous les sports" : SPORT_CATALOG.find(item=>item.slug===downloadSport)?.name ?? downloadSport;
+        sections = [{title:"Analyse M Sports",lines:dailyAnalysis ? ["Sport : "+dailyAnalysis.sport,"Date : "+dailyAnalysis.date,"Rencontres analysées : "+dailyAnalysis.matchCount,"Source : "+dailyAnalysis.provider,...dailyAnalysis.analysis.split(/\n+/)] : ["Aucune analyse quotidienne n’est actuellement disponible localement."]}];
+      }
+      const title = downloadKind === "predictions" ? "Pronostics IA" : downloadKind === "statistics" ? "Statistiques sportives" : downloadKind === "bilan" ? "Bilan & comparatifs" : "Analyse M Sports";
+      if (!sections.some(section=>section.lines.length)) throw new Error("Aucune donnée disponible pour ce rapport.");
+      const blob = await buildSportsPdf({title,subtitle:"Rapport professionnel généré par les modèles et analyses MyTeck Sport.",sport:sportLabel,period:downloadKind==="predictions"?"Dernières données enregistrées sur cet appareil":downloadKind==="bilan"?aiBilanPeriod==="all"?"Depuis le début":aiBilanPeriod+" derniers jours":"Données disponibles au moment de l’export",sections},setDownloadProgress);
+      const date = new Date().toISOString().slice(0,10);
+      const safe = title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"");
+      const filename = safe+"_"+(downloadSport==="all"?"Tous_Sports":downloadSport)+"_"+date+".pdf";
+      const document: LocalDocument = {id:crypto.randomUUID(),name:filename,kind:downloadKind,sport:downloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
+      await saveLocalDocument(document);
+      await refreshLocalArchive();
+      setDownloadMessage("Document enregistré sur cet appareil. Préparation du partage ou de l’enregistrement…");
+      await deliverPdf(blob,filename);
+      setDownloadMessage("PDF prêt. Il est aussi conservé dans Mes documents sur cet appareil.");
+    } catch (error) {
+      setDownloadMessage(error instanceof Error ? error.message : "La génération du PDF a échoué.");
+    } finally {
+      window.setTimeout(()=>setDownloadProgress(null),900);
+    }
   };
 
   const sendMDialogue = async (event: FormEvent<HTMLFormElement>) => {
@@ -1344,6 +1437,7 @@ export default function App() {
          <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>
         <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
         <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("ai-center"); setAiCenterTab("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Statistics & Predictions</b><small>Historique des analyses et rencontres à venir</small></div></button>
+        <button className={activePage === "downloads" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("downloads"); setSidebarOpen(false); void refreshLocalArchive(); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Téléchargements</b><small>Rapports PDF et archives hors ligne</small></div></button>
         <button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="news" /></span><div><b>Informations</b><small>Actualités, blessures et transferts</small></div></button>
         <button className={activePage === "catalog" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("catalog"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="football" /></span><div><b>Explorer les sports</b><small>Choisir parmi 20 disciplines</small></div></button>
         <p className="sidebar-group-label">SPORTS · 20 DISCIPLINES</p>
@@ -1353,6 +1447,11 @@ export default function App() {
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
+      {activePage === "downloads" && <section className="local-downloads-page section">
+        <div className="local-downloads-hero"><div className="eyebrow">MYTECK SPORT · ARCHIVE PERSONNELLE</div><h1>Téléchargements <span>& documents</span></h1><p>Retrouve tes pronostics et rapports enregistrés sur cet appareil, même sans connexion.</p><div className="local-downloads-status"><i/> Stockage local PWA · {localPredictionArchives.length} archive(s) · {localDocuments.length} document(s)</div></div>
+        <div className="local-export-card"><div className="eyebrow">CRÉER UN RAPPORT PDF</div><h2>Que souhaites-tu télécharger ?</h2><div className="local-export-types">{([{id:"predictions",label:"Pronostics IA",icon:"✦"},{id:"statistics",label:"Statistiques",icon:"▥"},{id:"bilan",label:"Bilans & comparatifs",icon:"⚖"},{id:"analysis",label:"Analyses M Sports",icon:"◈"}] as const).map(item=><button key={item.id} className={downloadKind===item.id?"active":""} onClick={()=>setDownloadKind(item.id)}><span>{item.icon}</span><b>{item.label}</b></button>)}</div><label className="local-export-sport">Discipline<select value={downloadSport} onChange={event=>setDownloadSport(event.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label><button className="local-export-button" onClick={()=>void exportLocalReport()} disabled={downloadProgress!==null}><span>↓</span>{downloadProgress!==null?"Génération du PDF…":"Générer et télécharger le PDF"}</button>{downloadProgress!==null&&<div className="local-export-progress" role="status"><div><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b></div>}{downloadMessage&&<p className="local-export-message" role="status">{downloadMessage}</p>}<small>Les documents générés sont archivés dans la mémoire locale de cette PWA. Sur iPhone, la feuille de partage permet de choisir « Enregistrer dans Fichiers ».</small></div>
+        <div className="local-documents-card"><header><div><div className="eyebrow">BIBLIOTHÈQUE LOCALE</div><h2>Mes documents</h2><p>Les PDF déjà créés sur cet appareil.</p></div><button onClick={()=>void refreshLocalArchive()}>↻ Actualiser</button></header>{localDocuments.length?localDocuments.map(document=><article key={document.id}><span className="local-pdf-icon">PDF</span><div><b>{document.name}</b><small>{new Date(document.createdAt).toLocaleString("fr-FR")} · {(document.size/1024/1024).toFixed(2)} Mo</small></div><button aria-label={"Télécharger "+document.name} onClick={()=>void deliverPdf(document.blob,document.name)}>↓</button></article>):<div className="empty-state">Aucun PDF enregistré pour le moment. Tes rapports apparaîtront ici.</div>}</div>
+      </section>}
       {activePage === "upcoming" && <section className="upcoming-page section">
         <div className="upcoming-hero"><div className="eyebrow">MYTECK SPORT · AGENDA MULTISPORT</div><h1>À <span>venir</span></h1><p>Les prochaines rencontres et grands rendez-vous sportifs des sept prochains jours.</p><div className="upcoming-meta">{upcomingMatches.length} rencontre(s) vérifiée(s) · actualisation toutes les 5 minutes</div></div>
         <div className="upcoming-filters"><label>Discipline<select value={upcomingSport} onChange={e=>setUpcomingSport(e.target.value)}><option value="all">Tous les sports</option>{SPORT_CATALOG.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select></label><label>Jour<select value={upcomingDay} onChange={e=>setUpcomingDay(e.target.value)}><option value="all">Toute la semaine</option>{Array.from({length:7},(_,i)=><option key={i} value={dateKey(i)}>{new Date(dateKey(i)+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"})}</option>)}</select></label></div>
@@ -1418,6 +1517,7 @@ export default function App() {
         return <section className="ai-ticket-page section">
           <div className="ai-ticket-hero"><div><div className="eyebrow">MYTECK SPORT · SÉLECTION AUTOMATIQUE</div><h1>Pronostic <span>IA</span></h1><p>M Sports analyse les rencontres disponibles et compose quatre tickets selon différents profils de risque. Chaque choix est issu des probabilités réellement calculées par le modèle.</p></div><div className="ai-ticket-hero-mark">M<span>✦</span></div></div>
           <div className="ai-ticket-controls"><div><span className="ai-ticket-control-label">CHOISIR UN SPORT</span><div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}><i>{s.icon}</i>{s.name}</button>)}</div></div><div><span className="ai-ticket-control-label">PÉRIODE DES RENCONTRES</span><div className="ai-ticket-periods"><button className={aiTicketPeriod==="today"?"active":""} onClick={()=>setAiTicketPeriod("today")}>Aujourd’hui</button><button className={aiTicketPeriod==="3days"?"active":""} onClick={()=>setAiTicketPeriod("3days")}>3 jours</button><button className={aiTicketPeriod==="week"?"active":""} onClick={()=>setAiTicketPeriod("week")}>7 jours</button></div><button className="ai-ticket-refresh" onClick={()=>void refreshAiTickets()} disabled={!online||picksLoading}>{picksLoading?"Analyse en cours…":"↻ Actualiser les tickets"}</button></div></div>
+          <div className="ai-ticket-export-row"><button onClick={()=>{setDownloadKind("predictions");setDownloadSport(picksSport);setActivePage("downloads");void refreshLocalArchive();}}>↓ Télécharger ce sport en PDF</button><button onClick={()=>{setDownloadKind("predictions");setDownloadSport("all");setActivePage("downloads");void refreshLocalArchive();}}>↓ Tous les sports</button></div>
           <div className="ai-ticket-overview"><div><small>SPORT SÉLECTIONNÉ</small><b>{sportName}</b></div><div><small>RENCONTRES ANALYSÉES</small><b>{periodPicks.length}</b></div><div><small>TICKETS PROPOSÉS</small><b>{ticketDefinitions.filter(t=>t.items.length>0).length} / 4</b></div><div><small>HORIZON</small><b>{aiTicketPeriod==="today"?"Aujourd’hui":aiTicketPeriod==="3days"?"3 jours":"7 jours"}</b></div></div>
           {picksLoading&&<div className="empty-state">M Sports analyse les rencontres et construit les tickets…</div>}{picksError&&<div className="empty-state">{picksError}</div>}
           {!picksLoading&&!picksError&&periodPicks.length===0&&<div className="ai-ticket-empty"><span>◷</span><h2>Aucune sélection fiable pour cette période</h2><p>Il n’y a pas encore assez de rencontres à venir avec des données historiques exploitables pour {sportName}. Essaie une période plus longue ou un autre sport. Aucun match ni aucune cote ne seront inventés pour compléter les tickets.</p></div>}
@@ -1443,6 +1543,7 @@ export default function App() {
         const pending = filtered.length - resolved.length;
         const latest = aiCenterSport === "all" ? "Consulte chaque modèle séparément" : mSportsStatus?.trainedAt ? new Date(mSportsStatus.trainedAt).toLocaleString("fr-FR") : "Pas encore entraîné";
         return <section className="daily-analysis-page section intelligence-page bilan-page">
+          <div className="ai-ticket-export-row"><button onClick={()=>{setDownloadKind("bilan");setDownloadSport(aiCenterSport);setActivePage("downloads");void refreshLocalArchive();}}>↓ Télécharger le bilan PDF</button></div>
           <div className="bilan-hero"><div><div className="eyebrow">M PREDICTIONS · CENTRE DE PERFORMANCE</div><h1>Bilan <span>M Predictions</span></h1><p>Mesure les prédictions confrontées aux résultats réels et suis la progression du moteur M Sports. Les données non confirmées ne sont jamais comptées comme des succès.</p></div><button className="bilan-refresh" onClick={() => { setAiCenterError(""); setAiCenterLoading(true); fetch("/api/ai-predictions?view=history&sport="+encodeURIComponent(aiCenterSport),{cache:"no-store"}).then(async r=>{const p=await r.json() as {history?:typeof aiCenterHistory;error?:string};if(!r.ok)throw new Error(p.error||"Historique indisponible");setAiCenterHistory(p.history??[]);}).catch(e=>setAiCenterError(e instanceof Error?e.message:"Historique indisponible")).finally(()=>setAiCenterLoading(false)); fetch("/api/intelligence/status?sport="+encodeURIComponent(aiCenterSport),{cache:"no-store"}).then(r=>r.json()).then(p=>setMSportsStatus(p as NonNullable<typeof mSportsStatus>)).catch(()=>undefined); }}>↻ Actualiser</button></div>
           <div className="bilan-model-banner"><div className="bilan-model-mark">M<span>·</span></div><div className="bilan-model-copy"><span className="bilan-live-status"><i/> {mSportsStatus?.status==="multisport"?"MODÈLES INDÉPENDANTS":mSportsStatus?.status==="trained"?"APPRENTISSAGE ACTIF":mSportsStatus?.status==="insufficient_data"?"COLLECTE EN COURS":"INITIALISATION DU MOTEUR"}</span><h2>{mSportsStatus?.model || "M Sports · Initialisation"}</h2><p>{mSportsStatus?.algorithm || "Elo adaptatif, apprentissage chronologique et validation par discipline sur les résultats sportifs vérifiés."}</p></div><div className="bilan-model-updated"><small>Dernier entraînement</small><b>{latest}</b></div></div>
           <div className="bilan-filter-row"><div className="daily-analysis-sports"><button className={aiCenterSport==="all"?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport("all")}>Tous</button>{SPORT_CATALOG.filter(s=>getSportModelProfile(s.slug)).map(s=><button key={s.slug} className={aiCenterSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport(s.slug)}><i>{s.icon}</i>{s.name}</button>)}</div>
@@ -1496,6 +1597,7 @@ export default function App() {
         <div className="data-note">Dernier entraînement : {mSportsStatus?.trainedAt?new Date(mSportsStatus.trainedAt).toLocaleString("fr-FR"):"aucun"} · Dernière tentative : {mSportsStatus?.lastAttemptAt?new Date(mSportsStatus.lastAttemptAt).toLocaleString("fr-FR"):"aucune"}.{mSportsStatus?.lastError?" Une erreur technique a été enregistrée lors du dernier cycle.":""} Les indicateurs sont calculés sur une validation chronologique indépendante et ne garantissent aucun résultat futur.</div>
       </section>}
       {activePage === "ai-center" && <section className="daily-analysis-page section">
+        <div className="ai-ticket-export-row"><button onClick={()=>{setDownloadKind("statistics");setDownloadSport(aiCenterSport);setActivePage("downloads");void refreshLocalArchive();}}>↓ Télécharger les statistiques PDF</button></div>
         <div className="daily-analysis-hero"><div className="eyebrow">TABLEAU DE BORD · INTELLIGENCE SPORTIVE</div><h1>M Statistics <span>& M Predictions</span></h1><p>Retrouve les pronostics archivés et les rencontres futures, classés par discipline.</p></div>
         <div className="competition-switcher"><button className={aiCenterTab==="stats"?"active":""} onClick={()=>setAiCenterTab("stats")}>M Statistics</button><button className={aiCenterTab==="picks"?"active":""} onClick={()=>setAiCenterTab("picks")}>M Predictions</button></div>
          <div className="daily-analysis-sports"><button className={aiCenterSport==="all"?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport("all")}>Tous les sports</button>{SPORT_CATALOG.filter(sport=>LOCAL_PREDICTION_SPORTS.has(sport.slug)).map(sport=><button key={sport.slug} className={aiCenterSport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setAiCenterSport(sport.slug)}><i>{sport.icon}</i>{sport.name}</button>)}</div>

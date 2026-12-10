@@ -71,10 +71,7 @@ export async function saveDaySnapshot<T>(sport: string, day: string, payload: { 
         const existing = get.result as Snapshot<T> | undefined;
         store.put({
           ...record,
-          // Refresh the local freshness timestamp when scores/statuses change,
-          // while keeping the original expiry so repeated syncs cannot retain
-          // an old fixture forever.
-          savedAt: now,
+          savedAt: existing?.savedAt ?? now,
           expiresAt: firstSeenExpiry(existing?.expiresAt, now)
         });
       };

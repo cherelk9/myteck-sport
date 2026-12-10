@@ -17,9 +17,97 @@ interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
   API_SPORTS_KEY?: string;
+  THE_ODDS_API_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
+}
+
+
+type OddsSide = "home" | "draw" | "away";
+type OddsMarketInput = { bookmaker: string; market: string; updatedAt: string; provider: string; values: Array<{ label: string; odd: number }> };
+type OddsValueResult = { bookmakerOdds: number; bookmakerName: string; bookmakerMarket: string; bookmakerProbabilityPct: number; valueEdgePct: number; expectedValuePct: number; oddsProvider: string; oddsUpdatedAt: string };
+function normalizeOddsName(value: unknown): string {
+  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function resolveOddsSide(label: unknown, home: string, away: string): OddsSide | null {
+  const value = normalizeOddsName(label);
+  const h = normalizeOddsName(home);
+  const a = normalizeOddsName(away);
+  if (["draw", "tie", "x", "the draw", "match nul"].includes(value) || value.includes("draw")) return "draw";
+  if (["home", "home team", "1", "1x"].includes(value) || (h.length > 2 && (value === h || value.includes(h) || h.includes(value)))) return "home";
+  if (["away", "away team", "2", "x2"].includes(value) || (a.length > 2 && (value === a || value.includes(a) || a.includes(value)))) return "away";
+  return null;
+}
+function evaluateBookmakerOdds(markets: OddsMarketInput[], home: string, away: string, outcome: OddsSide, modelProbabilityPct: number, drawExpected: boolean): OddsValueResult | null {
+  let best: OddsValueResult | null = null;
+  for (const market of markets) {
+    const prices: Partial<Record<OddsSide, number>> = {};
+    for (const value of market.values) {
+      const side = resolveOddsSide(value.label, home, away);
+      if (side && Number.isFinite(value.odd) && value.odd > 1) prices[side] = Math.max(prices[side] ?? 0, value.odd);
+    }
+    if (!prices.home || !prices.away || (drawExpected && !prices.draw) || !prices[outcome]) continue;
+    const sides: OddsSide[] = drawExpected ? ["home", "draw", "away"] : ["home", "away"];
+    const overround = sides.reduce((sum, side) => sum + 1 / (prices[side] as number), 0);
+    if (!Number.isFinite(overround) || overround <= 0) continue;
+    const odd = prices[outcome] as number;
+    const implied = (1 / odd) / overround * 100;
+    const edge = modelProbabilityPct - implied;
+    const expectedValue = (modelProbabilityPct / 100 * odd - 1) * 100;
+    const candidate: OddsValueResult = {
+      bookmakerOdds: Math.round(odd * 1000) / 1000,
+      bookmakerName: market.bookmaker,
+      bookmakerMarket: market.market,
+      bookmakerProbabilityPct: Math.round(implied * 100) / 100,
+      valueEdgePct: Math.round(edge * 100) / 100,
+      expectedValuePct: Math.round(expectedValue * 100) / 100,
+      oddsProvider: market.provider,
+      oddsUpdatedAt: market.updatedAt
+    };
+    if (!best || candidate.bookmakerOdds > best.bookmakerOdds) best = candidate;
+  }
+  return best;
+}
+function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
+  const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers as Array<Record<string, unknown>> : [];
+  return bookmakers.flatMap(bookmaker => {
+    const bets = Array.isArray(bookmaker.bets) ? bookmaker.bets as Array<Record<string, unknown>> : [];
+    return bets.filter(bet => /match winner|1x2|full.?time result|winner/i.test(String(bet.name ?? ""))).map(bet => ({
+      bookmaker: String(bookmaker.name ?? "Bookmaker"),
+      market: String(bet.name ?? "1X2"),
+      updatedAt: String(bet.updated_at ?? row.updated_at ?? new Date().toISOString()),
+      provider: "API-Football",
+      values: (Array.isArray(bet.values) ? bet.values as Array<Record<string, unknown>> : []).map(value => ({ label: String(value.value ?? ""), odd: Number(value.odd) })).filter(value => value.label && Number.isFinite(value.odd) && value.odd > 1)
+    }));
+  });
+}
+function oddsApiEventMatches(event: Record<string, unknown>, home: string, away: string, startsAt: string | null): boolean {
+  const eventHome = normalizeOddsName(event.home_team);
+  const eventAway = normalizeOddsName(event.away_team);
+  const expectedHome = normalizeOddsName(home);
+  const expectedAway = normalizeOddsName(away);
+  const sameTeam = (left: string, right: string) => left.length > 2 && right.length > 2 && (left === right || left.includes(right) || right.includes(left));
+  if (!sameTeam(eventHome, expectedHome) || !sameTeam(eventAway, expectedAway)) return false;
+  if (startsAt) {
+    const eventTime = Date.parse(String(event.commence_time ?? ""));
+    const expectedTime = Date.parse(startsAt);
+    if (Number.isFinite(eventTime) && Number.isFinite(expectedTime) && Math.abs(eventTime - expectedTime) > 8 * 60 * 60 * 1000) return false;
+  }
+  return true;
+}
+function oddsApiEventMarkets(event: Record<string, unknown>): OddsMarketInput[] {
+  const bookmakers = Array.isArray(event.bookmakers) ? event.bookmakers as Array<Record<string, unknown>> : [];
+  return bookmakers.flatMap(bookmaker => {
+    const markets = Array.isArray(bookmaker.markets) ? bookmaker.markets as Array<Record<string, unknown>> : [];
+    return markets.filter(market => market.key === "h2h").map(market => ({
+      bookmaker: String(bookmaker.title ?? bookmaker.key ?? "Bookmaker"),
+      market: "Head to Head",
+      updatedAt: String(market.last_update ?? bookmaker.last_update ?? new Date().toISOString()),
+      provider: "The Odds API",
+      values: (Array.isArray(market.outcomes) ? market.outcomes as Array<Record<string, unknown>> : []).map(value => ({ label: String(value.name ?? ""), odd: Number(value.price) })).filter(value => value.label && Number.isFinite(value.odd) && value.odd > 1)
+    }));
+  });
 }
 
 const SPORTS: Record<string, string> = {
@@ -836,7 +924,7 @@ export default {
       const cacheKey="m-sports:picks:v4:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;home_team:string;away_team:string;competition:string}>();
+        const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}>();
         const ratings=await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
         const ratingFor=(name:string)=> (ratings.results??[]).find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
@@ -848,16 +936,73 @@ export default {
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];
-          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,line:null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];
+          return [{id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,outcome,line:null,homeTeam:f.home_team,awayTeam:f.away_team,providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,drawExpected:prediction.draw!==null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];
+        });
+        const apiSportsRows: Array<{ rows: Array<Record<string, unknown>>; fetchedAt: string }> = [];
+        if (sport === "football" && env.API_SPORTS_KEY) {
+          const dates = [...new Set(picks.filter(p => p.fixtureProvider && String(p.fixtureProvider).toUpperCase().includes("API-SPORTS") && /^\d{1,12}$/.test(String(p.providerFixtureId ?? ""))).map(p => String(p.gameTimeUtc || "").slice(0,10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)))].slice(0,7);
+          for (const date of dates) {
+            const oddsKey = "bookmaker-odds:api-football:date:v1:" + date;
+            try {
+              let cachedOdds = await env.CACHE.get(oddsKey);
+              if (!cachedOdds) {
+                const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?date=" + encodeURIComponent(date) + "&page=1", { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+                if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
+                const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+                if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football provider error");
+                cachedOdds = JSON.stringify({ rows: Array.isArray(payload.response) ? payload.response : [], fetchedAt: new Date().toISOString() });
+                await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+              }
+              const parsed = JSON.parse(cachedOdds) as { rows?: Array<Record<string, unknown>>; fetchedAt?: string };
+              apiSportsRows.push({ rows: Array.isArray(parsed.rows) ? parsed.rows : [], fetchedAt: parsed.fetchedAt || new Date().toISOString() });
+            } catch (error) { console.warn("API-Football bookmaker odds unavailable for date", date, error); }
+          }
+        }
+        let oddsApiEvents: Array<Record<string, unknown>> = [];
+        let oddsApiFetchedAt = "";
+        if (env.THE_ODDS_API_KEY) {
+          const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
+          try {
+            let cachedOdds = await env.CACHE.get(oddsKey);
+            if (!cachedOdds) {
+              const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+              if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
+              const payload = await response.json() as Array<Record<string, unknown>>;
+              cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
+              await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+            }
+            const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
+            oddsApiEvents = Array.isArray(parsed.events) ? parsed.events : [];
+            oddsApiFetchedAt = parsed.fetchedAt || new Date().toISOString();
+          } catch (error) { console.warn("The Odds API bookmaker feed unavailable", error); }
+        }
+        const enrichedPicks = picks.map(p => {
+          let markets: OddsMarketInput[] = [];
+          if (p.fixtureProvider && String(p.fixtureProvider).toUpperCase().includes("API-SPORTS") && /^\d{1,12}$/.test(String(p.providerFixtureId ?? ""))) {
+            const fixtureId = Number(p.providerFixtureId);
+            const source = apiSportsRows.find(item => item.rows.some(row => Number((row.fixture as Record<string, unknown> | undefined)?.id) === fixtureId));
+            const row = source?.rows.find(item => Number((item.fixture as Record<string, unknown> | undefined)?.id) === fixtureId);
+            if (row) markets = apiSportsOddsMarkets(row).map(market => ({ ...market, updatedAt: source?.fetchedAt || market.updatedAt }));
+          }
+          if (!markets.length) {
+            const event = oddsApiEvents.find(item => oddsApiEventMatches(item, p.homeTeam, p.awayTeam, p.gameTimeUtc));
+            if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: oddsApiFetchedAt || market.updatedAt }));
+          }
+          const odds = evaluateBookmakerOdds(markets, p.homeTeam, p.awayTeam, p.outcome, p.modelProbabilityPct, p.drawExpected);
+          return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };
         });
         const predictedIds=new Set(picks.map(p=>p.id));
         const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,20).map(f=>({
           id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,
           reason:"Rencontre suivie par M Sports. L'historique vérifié est encore insuffisant pour publier une probabilité fiable."
         }));
-        const inserts=picks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),[sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion));
-        for(let offset=0;offset<inserts.length;offset+=80)await env.DB.batch(inserts.slice(offset,offset+80));
-        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),disclaimer:"Probabilités expérimentales du modèle interne, non garanties et non assimilables à des cotes bookmaker.",picks,watchlist,coverage:{fixtures:candidates.length,predicted:picks.length,awaitingHistory:watchlist.length}});
+        const predictionKey = (p: typeof enrichedPicks[number]) => [sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900);
+        const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
+        const oddsUpdates=enrichedPicks.filter(p=>p.bookmakerOdds!==null&&p.oddsUpdatedAt).map(p=>env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)").bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,predictionKey(p),p.oddsUpdatedAt));
+        const statements=[...inserts,...oddsUpdates];
+        for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
+        const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
+        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!==null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
         await env.CACHE.put(cacheKey,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }
@@ -1299,6 +1444,7 @@ export default {
           featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
           activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
+          bookmakerOdds: { provider: env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         }, { headers: JSON_HEADERS });
       } catch (error) {
@@ -1312,7 +1458,7 @@ export default {
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
         if (view === "picks") {
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
           return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
         }
@@ -1387,7 +1533,7 @@ export default {
                   AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
               )
           `).bind(now).run();
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, confidence, verdict, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, confidence, verdict, provider, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
         }

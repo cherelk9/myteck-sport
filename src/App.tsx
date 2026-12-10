@@ -569,7 +569,7 @@ export default function App() {
     setMModelInsightsError("");
     fetch("/api/intelligence/insights?sport=" + encodeURIComponent(aiCenterSport), { cache: "no-store" })
       .then(async response => { const payload = await response.json() as MModelInsights & {error?:string}; if (!response.ok) throw new Error(payload.error || "Statistiques du modèle indisponibles."); return payload; })
-      .then(payload => { if (!cancelled) setMModelInsights(payload); })
+      .then(payload => { if (!cancelled) { setMModelInsights(payload); void saveModelSnapshot("statistics",aiCenterSport,payload).catch(error=>console.warn("Statistics archive unavailable",error)); } })
       .catch(error => { if (!cancelled) setMModelInsightsError(error instanceof Error ? error.message : "Statistiques du modèle indisponibles."); })
       .finally(() => { if (!cancelled) setMModelInsightsLoading(false); });
     return () => { cancelled = true; };
@@ -582,7 +582,7 @@ export default function App() {
     const view = activePage === "bilan" ? "history" : aiCenterTab === "picks" ? "picks" : "stats";
     fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"})
       .then(async response => { const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string}; if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles."); return payload; })
-      .then(payload => { if (cancelled) return; if (view === "history") setAiCenterHistory(payload.history ?? []); else if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
+      .then(payload => { if (cancelled) return; if (view === "history") { setAiCenterHistory(payload.history ?? []); void saveModelSnapshot("bilan",aiCenterSport,payload.history ?? []).catch(error=>console.warn("Prediction history archive unavailable",error)); } else if (aiCenterTab === "stats") setAiCenterStats({total:payload.total ?? 0,upcoming:payload.upcoming ?? 0,bySport:payload.bySport ?? [],note:payload.note ?? ""}); else setAiCenterPicks(payload.predictions ?? []); })
       .catch(error => { if (!cancelled) setAiCenterError(error instanceof Error ? error.message : "Données sportives indisponibles."); })
       .finally(() => { if (!cancelled) setAiCenterLoading(false); });
     return () => { cancelled = true; };
@@ -617,7 +617,7 @@ export default function App() {
         if (!response.ok) throw new Error(payload.error || "Analyse quotidienne indisponible.");
         return payload;
       })
-      .then((payload) => { if (!cancelled) setDailyAnalysis(payload.analyses?.[0] ?? null); })
+      .then((payload) => { if (!cancelled) { const generated=payload.analyses?.[0] ?? null; setDailyAnalysis(generated); if(generated) void saveModelSnapshot("analysis",generated.sport,generated).catch(error=>console.warn("Analysis archive unavailable",error)); } })
       .catch((error: unknown) => { if (!cancelled) setDailyAnalysisError(error instanceof Error ? error.message : "Analyse quotidienne indisponible."); })
       .finally(() => { if (!cancelled) setDailyAnalysisLoading(false); });
     return () => { cancelled = true; };
@@ -766,7 +766,7 @@ export default function App() {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
         const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
-        if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? []).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
+        if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
         return cached.savedAt ?? null;
       } catch { return null; }
@@ -798,7 +798,7 @@ export default function App() {
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
-        void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
+        void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
 
         // Establish a quiet baseline on first use, then notify only for genuinely new model picks.
         if (activePage === "pronostic-ia") {

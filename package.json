@@ -13,7 +13,7 @@
   "dependencies": {
     "@vitejs/plugin-react": "4.3.4",
     "vite": "6.0.7",
-    "react": "19.0.0",
+    "react": "19.3.1",
     "react-dom": "19.0.0",
     "@block65/webcrypto-web-push": "2.0.0",
     "@neondatabase/serverless": "^1.2.2",
@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "4.20241230.0",
-    "@types/react": "19.0.3",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.0.2",
     "typescript": "5.7.2",
     "vitest": "2.1.8"

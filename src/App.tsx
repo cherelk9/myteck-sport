@@ -315,6 +315,7 @@ export default function App() {
   const [tvVideosLoading, setTvVideosLoading] = useState(false);
   const [tvExpandedVideo, setTvExpandedVideo] = useState<string | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
   const [loading, setLoading] = useState(false);
@@ -396,12 +397,17 @@ export default function App() {
     const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
     try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
-    const update = () => setOnline(navigator.onLine);
+    const update = () => {
+      const connected = navigator.onLine;
+      setOnline(connected);
+      if (connected) setReconnectNonce((value) => value + 1);
+    };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(async (registration) => {
         await navigator.serviceWorker.ready;
+        if (navigator.onLine) registration.update().catch(() => undefined);
         if (!("Notification" in window) || !("PushManager" in window)) {
           setPushState("Non pris en charge");
           return;
@@ -437,8 +443,10 @@ export default function App() {
     return () => { window.clearInterval(dayClock); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
 
-  const refresh = async () => {
-    if (!navigator.onLine || dayOffset !== 0) return;
+  const refresh = async (force = false) => {
+    // Keep today and the recent past synchronizable: installed PWAs often
+    // reopen a cached matchday after the result has already changed online.
+    if (!navigator.onLine || dayOffset < -2 || dayOffset > 7) return;
     setLoading(true);
     setMessage("");
     const entries: Array<[string, string]> = active === "Tous"
@@ -449,7 +457,7 @@ export default function App() {
       const batch = entries.slice(offset, offset + 4);
       await Promise.all(batch.map(async ([, key]) => {
         try {
-          const response = await fetch("/api/matches?sport=" + key + "&date=" + day, { cache: "no-store" });
+          const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (force ? "&refresh=1" : ""), { cache: "no-store" });
           if (!response.ok) throw new Error("Source indisponible");
           const payload = await response.json() as MatchResponse;
           const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
@@ -477,7 +485,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!online || dayOffset !== 0) return;
+    if (!online || dayOffset < -2 || dayOffset > 7) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, 300000);
@@ -494,11 +502,15 @@ export default function App() {
         const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
         if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
       }
-      if (!cancelled && navigator.onLine && dayOffset === 0) void refresh();
+      if (!cancelled && navigator.onLine && dayOffset >= -2 && dayOffset <= 7) void refresh();
     };
     void load();
     return () => { cancelled = true; };
   }, [active, day, dayOffset, online]);
+
+  useEffect(() => {
+    if (reconnectNonce > 0 && online && dayOffset >= -2 && dayOffset <= 7) void refresh(true);
+  }, [reconnectNonce]);
 
   useEffect(() => {
     if (!online) {

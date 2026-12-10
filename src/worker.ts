@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
-import { mirrorModelSnapshotToNeon } from "./neonModelStore";
+import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -629,8 +629,22 @@ export default {
         const modelProfile = getSportModelProfile(matchData.sport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
         const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-        const findRating = (name:string) => (ratings.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
-        const homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        let ratingRows = ratings.results ?? [];
+        const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
+        let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        // Consult Neon only for missing D1 ratings. It is a best-effort fallback:
+        // no Neon URL, downtime, or free-tier suspension leaves the D1 path unchanged.
+        if (env.NEON_DATABASE_URL && (!homeRating || !awayRating)) {
+          try {
+            const missingTeams = [!homeRating ? matchData.homeTeam : "", !awayRating ? matchData.awayTeam : ""].filter(Boolean);
+            const backupRatings = await loadTeamRatingsFromNeon(env.NEON_DATABASE_URL, matchData.sport, missingTeams);
+            ratingRows = [...ratingRows, ...backupRatings];
+            homeRating = findRating(matchData.homeTeam);
+            awayRating = findRating(matchData.awayTeam);
+          } catch (neonError) {
+            console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
+          }
+        }
         const prediction = buildPrediction({
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,

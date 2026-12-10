@@ -1226,8 +1226,28 @@ export default function App() {
       }else if(downloadKind==="statistics"){
         const snapshots=await listModelSnapshots("statistics");
         const selected=snapshots.filter(row=>downloadSport==="all"||row.sport===downloadSport);
-        if(!selected.length)throw new Error("Aucune statistique de modèle n’a encore été enregistrée localement. Consulte les statistiques du modèle en ligne une fois pour les archiver.");
-        sections=selected.map(row=>{
+        if(!selected.length){
+          if(downloadSport!==historySport||!historyMatches.length)throw new Error("Aucune statistique réelle n’est disponible localement pour cette sélection. Ouvre d’abord la page Statistiques pour charger l’historique de la discipline choisie.");
+          const teams=new Map<string,{played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>();
+          for(const match of historyMatches){
+            for(const side of [{name:match.home,scored:match.homeScore,conceded:match.awayScore},{name:match.away,scored:match.awayScore,conceded:match.homeScore}]){
+              const key=teamIdentity(side.name)||side.name.toLowerCase();
+              const row=teams.get(key)??{played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};
+              row.played++;row.scored+=side.scored;row.conceded+=side.conceded;
+              if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;
+              teams.set(key,row);
+            }
+          }
+          const matchCount=historyMatches.length;
+          sections=[{title:sportName(historySport),lines:[
+            "Source : historique réellement chargé dans Statistiques sportives",
+            "Période couverte : "+(historyCoverage.from||"non précisée")+" → "+(historyCoverage.to||"non précisée"),
+            "Rencontres terminées analysées : "+matchCount,
+            "Équipes évaluées : "+teams.size,
+            ...[...teams.entries()].map(([key,row])=>{const team=historyMatches.find(match=>teamIdentity(match.home)===key||teamIdentity(match.away)===key);return "Équipe : "+(team?(teamIdentity(team.home)===key?team.home:team.away):key)+" · "+row.played+" matchs · "+row.won+" V · "+row.drawn+" N · "+row.lost+" D · "+row.scored+" buts/points marqués · "+row.conceded+" encaissés";}),
+            ...historyMatches.slice(0,100).map(match=>match.date+" · "+match.competition+" · "+match.home+" "+match.homeScore+"–"+match.awayScore+" "+match.away)
+          ]}];
+        }else sections=selected.map(row=>{
           const data=row.payload as typeof mModelInsights;
           if(!data)return {title:sportName(row.sport),lines:[]};
           const lines=[

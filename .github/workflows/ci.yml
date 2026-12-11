@@ -79,6 +79,7 @@ jobs:
       # in this commit. This safely catches up production after a prior quota
       # or network failure prevented an earlier migration from being applied.
       - name: Apply pending D1 migrations
+        if: !contains(github.event.head_commit.message, '[skip-d1-migrations]')
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

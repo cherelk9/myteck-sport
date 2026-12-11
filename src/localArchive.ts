@@ -149,15 +149,23 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
       pick.oddsProvider?"Source des cotes : "+pick.oddsProvider:""
      ].filter(Boolean);
      const metricLines=pdf.splitTextToSize(metricParts.join("  ·  "),W-2*m-8);
-     const rowH=Math.max(15,gameLines.length*3.7+detailLines.length*3.2+metricLines.length*3.2+6);
-     if(y+rowH>bottom){addPage();drawTicketTitle(true);}
-     pdf.setFillColor(255,255,255);pdf.roundedRect(m,y,W-2*m,rowH-1,1.5,1.5,"F");
-     let textY=y+4;
-     pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(gameLines,m+3,textY);textY+=gameLines.length*3.7;
-     pdf.setFont("helvetica","normal");pdf.setFontSize(6.3);pdf.setTextColor(...muted);if(detailLines.length)pdf.text(detailLines,m+3,textY);textY+=detailLines.length*3.2;
-     pdf.setFont("helvetica","bold");pdf.setFontSize(6.2);pdf.setTextColor(...accent);if(metricLines.length)pdf.text(metricLines,m+3,textY);
-     pdf.setDrawColor(...line);pdf.setLineWidth(.2);pdf.line(m+3,y+rowH-1,W-m-3,y+rowH-1);
-     y+=rowH;completed++;if(totalPicks)onProgress(Math.min(88,Math.round(10+completed/totalPicks*76)));
+     const blocks:Array<{lines:string[];font:"bold"|"normal";size:number;color:[number,number,number];step:number}>=[
+      {lines:gameLines,font:"bold",size:7.5,color:ink,step:3.7},
+      {lines:detailLines,font:"normal",size:6.3,color:muted,step:3.2},
+      {lines:metricLines,font:"bold",size:6.2,color:accent,step:3.2}
+     ];
+     let firstSegment=true;
+     for(const block of blocks){
+      for(const lineText of block.lines){
+       if(y+block.step+3>bottom){addPage();drawTicketTitle(true);firstSegment=false;}
+       if(firstSegment){pdf.setFillColor(255,255,255);pdf.roundedRect(m,y,W-2*m,block.step+2,1.2,1.2,"F");}
+       pdf.setFont("helvetica",block.font);pdf.setFontSize(block.size);pdf.setTextColor(...block.color);
+       pdf.text(String(lineText),m+3,y+block.step);
+       y+=block.step;
+      }
+     }
+     pdf.setDrawColor(...line);pdf.setLineWidth(.2);pdf.line(m+3,y+1,W-m-3,y+1);y+=3;
+     completed++;if(totalPicks)onProgress(Math.min(88,Math.round(10+completed/totalPicks*76)));
     }
     y+=4;
    }

@@ -1402,6 +1402,18 @@ export default function App() {
       let groups:Array<{sport:string;tickets:TicketSnapshot[]}>|undefined;
       let sections:Array<{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>}>|undefined;
       const sportLabel=selectedSport?sportName(selectedSport):"Tous les sports";
+      const refreshPredictionArchiveForExport=async()=>{
+        if(!online)return;
+        const sports=selectedSport?[selectedSport]:Array.from(LOCAL_PREDICTION_SPORTS);
+        await Promise.all(sports.map(async sport=>{
+          try{
+            const response=await fetch("/api/picks?sport="+encodeURIComponent(sport)+"&league=all",{cache:"no-store"});
+            if(!response.ok)return;
+            const payload=await response.json() as {picks?:PredictionArchive["picks"];watchlist?:unknown[]};
+            if(Array.isArray(payload.picks))await archivePredictions(sport,"all",payload.picks,payload.watchlist??[],activeDownloadPeriod);
+          }catch{/* Keep the saved local archive as an offline fallback. */}
+        }));
+      };
       const getHistorySection=(sport:string,payload:{matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})=>{
         const matches=Array.isArray(payload.matches)?payload.matches:[];
         const teams=new Map<string,{name:string;played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>();
@@ -1427,6 +1439,7 @@ export default function App() {
         ]};
       };
       if(activeDownloadKind==="predictions"){
+        await refreshPredictionArchiveForExport();
         const archives=await listArchivedPredictions();
         const selected=archives.filter(item=>(!selectedSport||item.sport===selectedSport)&&item.period===activeDownloadPeriod);
         if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostic IA et laisse charger les tickets.");
@@ -1523,8 +1536,9 @@ export default function App() {
           }
           sections=historyRows.map(row=>getHistorySection(row.sport,row.payload as {matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})).filter(section=>section.lines.length>5);
         }
-        // Include prediction cards only when explicitly requested as a combined report.
+        // Include current period tickets in combined exports; fall back to the local archive offline.
         if(activeDownloadKind==="combined"){
+        await refreshPredictionArchiveForExport();
         const predictionArchives=await listArchivedPredictions();
         const periodStart=Date.now();
         const periodEnd=activeDownloadPeriod==="today"?(()=>{const end=new Date();end.setHours(24,0,0,0);return end.getTime();})():periodStart+(activeDownloadPeriod==="3days"?3:7)*86400000;

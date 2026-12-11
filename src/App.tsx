@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
+import { hasOfflineCredentials, saveOfflineCredential, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -383,7 +384,7 @@ export default function App() {
   const [dialogueInput, setDialogueInput] = useState("");
   const [dialogueLoading, setDialogueLoading] = useState(false);
   const [dialogueError, setDialogueError] = useState("");
-  const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "anonymous" | "unconfigured" | "unavailable">("loading");
+  const [authStatus, setAuthStatus] = useState<"loading" | "authenticated" | "offline-authenticated" | "anonymous" | "unconfigured" | "unavailable">("loading");
   const [authRetry, setAuthRetry] = useState(0);
   const [authEmail, setAuthEmail] = useState("");
   const [loginEmail, setLoginEmail] = useState("");
@@ -867,7 +868,13 @@ export default function App() {
         if (payload.authenticated) { setAuthEmail(payload.email || ""); setAuthStatus("authenticated"); }
         else setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
       })
-      .catch(() => { if (!cancelled) setAuthStatus("unavailable"); });
+      .catch(async () => {
+        if (cancelled) return;
+        const localReady = await hasOfflineCredentials();
+        if (cancelled) return;
+        setAuthStatus(localReady ? "anonymous" : "unavailable");
+        if (localReady) setLoginError("Service distant indisponible. Tu peux utiliser la vérification locale de cet appareil.");
+      });
     return () => { cancelled = true; };
   }, [authRetry]);
 
@@ -1196,11 +1203,24 @@ export default function App() {
       const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }) });
       const payload = await response.json() as { authenticated?: boolean; email?: string; error?: string };
       if (!response.ok || !payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
-      setAuthEmail(payload.email || loginEmail.trim());
+      const acceptedEmail = payload.email || loginEmail.trim();
+      try { await saveOfflineCredential(acceptedEmail, loginPassword); }
+      catch (storageError) { console.warn("Local offline sign-in could not be prepared", storageError); }
+      setAuthEmail(acceptedEmail);
       setLoginPassword("");
       window.location.reload();
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : "Connexion impossible.");
+      try {
+        const locallyVerified = await verifyOfflineCredential(loginEmail, loginPassword);
+        if (locallyVerified) {
+          setAuthEmail(loginEmail.trim().toLowerCase());
+          setLoginPassword("");
+          setAuthStatus("offline-authenticated");
+          setLoginError("");
+          return;
+        }
+      } catch { /* local verification can fail if device storage is unavailable */ }
+      setLoginError(error instanceof Error ? error.message : "Connexion impossible. Vérifie le réseau ou utilise un appareil déjà autorisé.");
     } finally { setLoginLoading(false); }
   };
 
@@ -1341,7 +1361,7 @@ export default function App() {
       const sportName=(sport:string)=>SPORT_CATALOG.find(item=>item.slug===sport)?.name??sport;
       const selectedSport=downloadSport==="all"?null:downloadSport;
       let groups:Array<{sport:string;tickets:TicketSnapshot[]}>|undefined;
-      let sections:Array<{title:string;lines:string[]}>|undefined;
+      let sections:Array<{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}>|undefined;
       const sportLabel=selectedSport?sportName(selectedSport):"Tous les sports";
       const getHistorySection=(sport:string,payload:{matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})=>{
         const matches=Array.isArray(payload.matches)?payload.matches:[];
@@ -1399,7 +1419,16 @@ export default function App() {
           sections=selected.map(row=>{
             const data=row.payload as MModelInsights;
             if(!data?.summary)return null;
-            return {title:sportName(row.sport),lines:[
+            return {title:sportName(row.sport),chart:{title:"Repères visuels des performances",items:[
+              {label:"Matchs terminés",value:Number(data.summary.finishedMatches)||0},
+              {label:"Matchs à venir",value:Number(data.summary.upcomingMatches)||0},
+              {label:"Équipes évaluées",value:Number(data.summary.teamsRated)||0},
+              {label:"Compétitions",value:Number(data.summary.competitions)||0},
+              ...(data.validation?[{label:"Précision du modèle",value:Number(data.validation.accuracyPct)||0,display:(Number(data.validation.accuracyPct)||0).toFixed(1)+" %"},{label:"Référence de base",value:Number(data.validation.baselineAccuracyPct)||0,display:(Number(data.validation.baselineAccuracyPct)||0).toFixed(1)+" %"}]:[]),
+              ...(data.summary.homeWinPct==null?[]:[{label:"Victoire domicile",value:Number(data.summary.homeWinPct),display:Number(data.summary.homeWinPct).toFixed(1)+" %"}]),
+              ...(data.summary.drawPct==null?[]:[{label:"Match nul",value:Number(data.summary.drawPct),display:Number(data.summary.drawPct).toFixed(1)+" %"}]),
+              ...(data.summary.awayWinPct==null?[]:[{label:"Victoire extérieur",value:Number(data.summary.awayWinPct),display:Number(data.summary.awayWinPct).toFixed(1)+" %"}])
+            ]},lines:[
               "Modèle : "+(data.modelName||"M Sports")+" · "+(data.modelVersion||"version disponible"),
               "Algorithme : "+(data.algorithm||"non précisé"),
               "Généré le : "+(data.generatedAt?new Date(data.generatedAt).toLocaleString("fr-FR"):"date non précisée"),

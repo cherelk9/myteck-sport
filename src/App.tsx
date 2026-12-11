@@ -1199,10 +1199,15 @@ export default function App() {
     event.preventDefault();
     if (loginLoading) return;
     setLoginLoading(true); setLoginError("");
+    let allowOfflineFallback = !navigator.onLine;
     try {
       const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }) });
       const payload = await response.json() as { authenticated?: boolean; email?: string; error?: string };
-      if (!response.ok || !payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
+      if (!response.ok) {
+        allowOfflineFallback = response.status >= 500;
+        throw new Error(payload.error || (response.status >= 500 ? "Service d'authentification indisponible." : "Adresse e-mail ou mot de passe incorrect."));
+      }
+      if (!payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
       const acceptedEmail = payload.email || loginEmail.trim();
       try { await saveOfflineCredential(acceptedEmail, loginPassword); }
       catch (storageError) { console.warn("Local offline sign-in could not be prepared", storageError); }
@@ -1211,7 +1216,7 @@ export default function App() {
       window.location.reload();
     } catch (error) {
       try {
-        const locallyVerified = await verifyOfflineCredential(loginEmail, loginPassword);
+        const locallyVerified = allowOfflineFallback && await verifyOfflineCredential(loginEmail, loginPassword);
         if (locallyVerified) {
           setAuthEmail(loginEmail.trim().toLowerCase());
           setLoginPassword("");
@@ -1917,7 +1922,7 @@ export default function App() {
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}
         </form>}
         {profileSaved && <span className="profile-saved profile-saved-outside">Profil enregistré sur cet appareil ✓</span>}
-        <div className="profile-security-note">{authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
+        <div className="profile-security-note">{authStatus === "offline-authenticated" ? "Session locale vérifiée sur cet appareil : " + authEmail + ". Les données archivées restent disponibles ; les actions nécessitant le serveur sont suspendues." : authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
       </section>}
       {activePage === "news" && <section className="news-page section" id="news">
         <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>

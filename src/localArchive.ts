@@ -103,106 +103,116 @@ export async function deleteLocalDocument(id:string):Promise<void>{
  const db=await openArchive();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DOCUMENTS,"readwrite");tx.objectStore(DOCUMENTS).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});db.close();
 }
 export type ReportSection={title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}};
-export type ReportInput={title:string;subtitle:string;sport:string;period?:string;sections?:ReportSection[];ticketGroups?:Array<{sport:string;tickets:TicketSnapshot[]}>};
+export type ReportInput={title:string;subtitle:string;sport:string;period?:string;sections?:ReportSection[];ticketGroups?:Array<{sport:string;period?:string;tickets:TicketSnapshot[]}>};
 export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)=>void):Promise<Blob>{
  onProgress(5);
  const pdf=new jsPDF({orientation:"landscape",unit:"mm",format:"a4",compress:true});
- const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight(),m=13;
- const ink:[number,number,number]=[25,39,50],muted:[number,number,number]=[105,119,130],accent:[number,number,number]=[27,105,78],soft:[number,number,number]=[239,246,242],line:[number,number,number]=[220,229,224],paper:[number,number,number]=[249,251,250];
- const bottom=H-17;
- let page=1,y=31;
- const footer=()=>{pdf.setDrawColor(...line);pdf.setLineWidth(.3);pdf.line(m,H-12,W-m,H-12);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text("MYTECK SPORT · Rapport généré à partir des données disponibles",m,H-7);pdf.text("Page "+page,W-m,H-7,{align:"right"});};
- const header=()=>{pdf.setFillColor(...paper);pdf.rect(0,0,W,25,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.setTextColor(...accent);pdf.text("MYTECK SPORT",m,12);pdf.setFont("helvetica","normal");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(input.title.toLocaleUpperCase("fr-FR"),m,18);pdf.setFontSize(7);pdf.text("Édité le "+new Date().toLocaleString("fr-FR"),W-m,12,{align:"right"});pdf.setDrawColor(...line);pdf.line(m,23,W-m,23);};
- const addPage=()=>{footer();pdf.addPage();page++;header();y=31;};
- const ensure=(height:number)=>{if(y+height>bottom)addPage();};
+ const W=pdf.internal.pageSize.getWidth(),H=pdf.internal.pageSize.getHeight(),m=12,gap=7;
+ const ink:[number,number,number]=[27,40,51],muted:[number,number,number]=[104,119,130],accent:[number,number,number]=[27,105,78],soft:[number,number,number]=[235,245,238],line:[number,number,number]=[218,229,221],paper:[number,number,number]=[248,251,249],blue:[number,number,number]=[54,105,155],gold:[number,number,number]=[176,126,43],purple:[number,number,number]=[116,91,151];
+ const bottom=H-16;let page=1,y=34;
+ const footer=()=>{pdf.setDrawColor(...line);pdf.setLineWidth(.25);pdf.line(m,H-11,W-m,H-11);pdf.setFont("helvetica","normal");pdf.setFontSize(6);pdf.setTextColor(...muted);pdf.text("MYTECK SPORT · Données disponibles au moment de la génération",m,H-6);pdf.text("Page "+page,W-m,H-6,{align:"right"});};
+ const header=()=>{pdf.setFillColor(...paper);pdf.rect(0,0,W,25,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(12);pdf.setTextColor(...accent);pdf.text("MYTECK SPORT",m,11);pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...ink);pdf.text(input.title.toLocaleUpperCase("fr-FR"),m,18);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text(new Date().toLocaleString("fr-FR"),W-m,11,{align:"right"});pdf.setDrawColor(...line);pdf.line(m,23,W-m,23);};
+ const addPage=()=>{footer();pdf.addPage();page++;header();y=32;};
+ const periodName=(value?:string)=>value==="today"?"PRONOSTIC DU JOUR":value==="3days"?"PRONOSTIC · 3 JOURS":value==="week"?"PRONOSTIC DE LA SEMAINE":(value||"PRONOSTICS").toLocaleUpperCase("fr-FR");
  header();
- pdf.setFont("helvetica","bold");pdf.setFontSize(19);pdf.setTextColor(...ink);pdf.text(input.title,m,y);y+=7;
- pdf.setFont("helvetica","normal");pdf.setFontSize(8);pdf.setTextColor(...muted);
- const subtitleLines=pdf.splitTextToSize(input.subtitle,W-2*m);pdf.text(subtitleLines,m,y);y+=subtitleLines.length*4+3;
+ pdf.setFont("helvetica","bold");pdf.setFontSize(18);pdf.setTextColor(...ink);pdf.text(input.title,m,y);y+=7;
+ pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);pdf.setTextColor(...muted);
+ const subtitleLines=pdf.splitTextToSize(input.subtitle,W-2*m);pdf.text(subtitleLines,m,y);y+=subtitleLines.length*3.6+2;
  const meta=[input.sport,input.period].filter(Boolean).join("  ·  ");
- if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=6;}
+ if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=5;}
  if(input.ticketGroups?.length){
-  const totalPicks=input.ticketGroups.reduce((sum,g)=>sum+g.tickets.reduce((n,t)=>n+t.items.length,0),0);
-  let completed=0;
-  for(const group of input.ticketGroups){
-   ensure(13);
-   pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,9,2,2,"F");
-   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m+3,y+6);y+=14;
-   for(const ticket of group.tickets){
-    const drawTicketTitle=(continued=false)=>{pdf.setFillColor(...paper);pdf.roundedRect(m,y,W-2*m,12,2,2,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...ink);pdf.text(ticket.name+(continued?" · SUITE":""),m+3,y+5);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text(ticket.tag+"  ·  "+ticket.description,m+3,y+9);y+=16;};
-    ensure(17);drawTicketTitle();
-    if(!ticket.items.length){ensure(10);pdf.setFont("helvetica","italic");pdf.setFontSize(7.5);pdf.setTextColor(...muted);pdf.text("Aucune sélection disponible pour ce ticket.",m+4,y);y+=9;continue;}
-    for(let index=0;index<ticket.items.length;index++){
-     const pick=ticket.items[index];
-     const gameLines=pdf.splitTextToSize((index+1)+". "+pick.game,W-2*m-8);
-     const detailText=[pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"",[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  ");
-     const detailLines=pdf.splitTextToSize(detailText,W-2*m-8);
-     const metricParts=[
-      pick.modelProbabilityPct==null?"":"Probabilité IA : "+Number(pick.modelProbabilityPct).toFixed(2)+" %",
-      pick.fairOdds==null?"":"Cote juste : x"+Number(pick.fairOdds).toFixed(2),
-      pick.bookmakerOdds==null?"":"Cote bookmaker : x"+Number(pick.bookmakerOdds).toFixed(2),
-      pick.bookmakerName||"",
-      pick.valueEdgePct==null?"":"Value edge : "+Number(pick.valueEdgePct).toFixed(2)+" %",
-      pick.expectedValuePct==null?"":"Valeur espérée : "+Number(pick.expectedValuePct).toFixed(2)+" %",
-      pick.confidence?"Confiance : "+pick.confidence:"",
-      pick.verdict?"Verdict : "+pick.verdict:"",
-      pick.oddsProvider?"Source des cotes : "+pick.oddsProvider:""
-     ].filter(Boolean);
-     const metricLines=pdf.splitTextToSize(metricParts.join("  ·  "),W-2*m-8);
-     const blocks:Array<{lines:string[];font:"bold"|"normal";size:number;color:[number,number,number];step:number}>=[
-      {lines:gameLines,font:"bold",size:7.5,color:ink,step:3.7},
-      {lines:detailLines,font:"normal",size:6.3,color:muted,step:3.2},
-      {lines:metricLines,font:"bold",size:6.2,color:accent,step:3.2}
-     ];
-     let firstSegment=true;
-     for(const block of blocks){
-      for(const lineText of block.lines){
-       if(y+block.step+3>bottom){addPage();drawTicketTitle(true);firstSegment=false;}
-       if(firstSegment){pdf.setFillColor(255,255,255);pdf.roundedRect(m,y,W-2*m,block.step+2,1.2,1.2,"F");}
-       pdf.setFont("helvetica",block.font);pdf.setFontSize(block.size);pdf.setTextColor(...block.color);
-       pdf.text(String(lineText),m+3,y+block.step);
-       y+=block.step;
-      }
-     }
-     pdf.setDrawColor(...line);pdf.setLineWidth(.2);pdf.line(m+3,y+1,W-m-3,y+1);y+=3;
-     completed++;if(totalPicks)onProgress(Math.min(88,Math.round(10+completed/totalPicks*76)));
-    }
-    y+=4;
+  const groups=input.ticketGroups.filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
+  const total=groups.reduce((n,g)=>n+g.tickets.reduce((sum,t)=>sum+t.items.length,0),0);let completed=0;
+  const ticketAccent=(id:string):[number,number,number]=>id==="safe"?accent:id==="balanced"?blue:id==="ambitious"?gold:purple;
+  const drawGroupHeading=(group:{sport:string;period?:string})=>{
+   pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,9,1.8,1.8,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m+3,y+5.8);
+   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(periodName(group.period),W-m-3,y+5.8,{align:"right"});y+=13;
+  };
+  const drawCard=(ticket:TicketSnapshot,x:number,top:number,w:number):number=>{
+   const color=ticketAccent(ticket.id),pad=4,inner=w-2*pad;
+   const itemRows=ticket.items.length?ticket.items:[];
+   const estimated=itemRows.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,inner-2);const detail=[pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  ");const details=pdf.splitTextToSize(detail,inner-2);const metrics=["M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%"),"Cote réelle "+(pick.bookmakerOdds==null?"—":"x"+Number(pick.bookmakerOdds).toFixed(2)), "Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2))].join("   ·   ");const metricLines=pdf.splitTextToSize(metrics,inner-2);return sum+Math.max(10,3+title.length*2.55+details.length*2.25+metricLines.length*2.2+2);},0);
+   const headerH=24,totalsH=17,emptyH=itemRows.length?0:18,cardH=headerH+estimated+totalsH+emptyH+5;
+   pdf.setFillColor(255,255,255);pdf.setDrawColor(...line);pdf.setLineWidth(.35);pdf.roundedRect(x,top,w,cardH,2,2,"FD");
+   pdf.setFillColor(...color);pdf.roundedRect(x,top,w,2.2,1,1,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(6);pdf.setTextColor(...color);pdf.text(ticket.tag.toLocaleUpperCase("fr-FR"),x+pad,top+7);
+   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...ink);pdf.text(ticket.name,x+pad,top+13);
+   pdf.setFont("helvetica","normal");pdf.setFontSize(5.6);pdf.setTextColor(...muted);pdf.text(pdf.splitTextToSize(ticket.description,inner-15).slice(0,2),x+pad,top+17);
+   pdf.setFillColor(...soft);pdf.roundedRect(x+w-19,top+5,15,12,1.5,1.5,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(10);pdf.setTextColor(...accent);pdf.text(String(ticket.items.length),x+w-11.5,top+10,{align:"center"});
+   pdf.setFont("helvetica","normal");pdf.setFontSize(4.8);pdf.setTextColor(...muted);pdf.text("SÉLECTIONS",x+w-11.5,top+14.5,{align:"center"});
+   let cy=top+headerH;
+   if(!itemRows.length){pdf.setFont("helvetica","italic");pdf.setFontSize(6);pdf.setTextColor(...muted);pdf.text("Aucune sélection pour ce profil.",x+pad,cy+8);cy+=emptyH;}
+   itemRows.forEach((pick,index)=>{
+    const title=pdf.splitTextToSize((index+1)+". "+pick.game,inner-2);
+    const detail=pdf.splitTextToSize([pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  "),inner-2);
+    const metrics=pdf.splitTextToSize("M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%")+"   ·   Cote réelle "+(pick.bookmakerOdds==null?"—":"x"+Number(pick.bookmakerOdds).toFixed(2))+"   ·   Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2)),inner-2);
+    const rowH=Math.max(10,3+title.length*2.55+detail.length*2.25+metrics.length*2.2+2);
+    if(index%2===0){pdf.setFillColor(247,250,248);pdf.rect(x+1.2,cy,w-2.4,rowH,"F");}
+    pdf.setFont("helvetica","bold");pdf.setFontSize(5.6);pdf.setTextColor(...ink);pdf.text(title,x+pad,cy+3);
+    let ty=cy+3+title.length*2.55;
+    pdf.setFont("helvetica","normal");pdf.setFontSize(4.9);pdf.setTextColor(...muted);pdf.text(detail,x+pad,ty);ty+=detail.length*2.25;
+    pdf.setFont("helvetica","bold");pdf.setFontSize(4.8);pdf.setTextColor(...color);pdf.text(metrics,x+pad,ty);
+    pdf.setDrawColor(...line);pdf.setLineWidth(.15);pdf.line(x+pad,cy+rowH,x+w-pad,cy+rowH);
+    cy+=rowH;completed++;if(total)onProgress(Math.min(88,Math.round(12+completed/total*72)));
+   });
+   const hasReal=itemRows.length>0&&itemRows.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1);
+   const combined=itemRows.reduce((sum,p)=>sum*(Number(hasReal?p.bookmakerOdds:p.fairOdds)>0?Number(hasReal?p.bookmakerOdds:p.fairOdds):1),1);
+   pdf.setFillColor(...soft);pdf.roundedRect(x+pad,cy+2,w-2*pad,12,1.5,1.5,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(5);pdf.setTextColor(...muted);pdf.text(hasReal?"COMBINÉ BOOKMAKER OBSERVÉ":"COMBINÉ THÉORIQUE",x+pad+2,cy+6);
+   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(combined.toFixed(2),x+pad+2,cy+11);
+   pdf.setFont("helvetica","normal");pdf.setFontSize(5);pdf.setTextColor(...muted);pdf.text(itemRows.length+" sélection(s) · indicatif",x+w-pad-2,cy+9,{align:"right"});
+   return cardH;
+  };
+  for(const group of groups){
+   const tickets=group.tickets.filter(ticket=>ticket.items.length>0);
+   if(!tickets.length)continue;
+   if(y+12>bottom)addPage();drawGroupHeading(group);
+   for(let index=0;index<tickets.length;index+=2){
+    const pair=tickets.slice(index,index+2),colW=(W-2*m-gap)/2;
+    const estimate=(ticket:TicketSnapshot)=>24+ticket.items.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,colW-12);const detail=pdf.splitTextToSize([pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  "),colW-12);const metrics=pdf.splitTextToSize("M "+(pick.modelProbabilityPct??"—")+"% · Réelle "+(pick.bookmakerOdds??"—")+" · Juste "+(pick.fairOdds??"—"),colW-12);return sum+Math.max(10,5+title.length*2.55+detail.length*2.25+metrics.length*2.2);},0)+17;
+    const cardH=Math.max(...pair.map(estimate));
+    if(y+cardH>bottom){addPage();drawGroupHeading(group);}
+    const top=y;pair.forEach((ticket,column)=>drawCard(ticket,m+column*(colW+gap),top,colW));
+    y+=cardH+7;
    }
-   y+=4;
+   y+=3;
   }
  }else{
-  const sections=input.sections??[];
-  let completed=0;const total=sections.reduce((sum,s)=>sum+s.lines.length+1,0)||1;
+  const sections=input.sections??[];let completed=0;const total=sections.reduce((sum,s)=>sum+s.lines.length+1,0)||1;
   for(const section of sections){
-   ensure(14);
+   if(y+13>bottom)addPage();
    pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,8,1.5,1.5,"F");
-   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(section.title,m+3,y+5.5);y+=12;completed++;
+   pdf.setFont("helvetica","bold");pdf.setFontSize(8.5);pdf.setTextColor(...accent);pdf.text(section.title,m+3,y+5.5);y+=11;completed++;
    if(section.chart?.items.length){
-    const items=section.chart.items.filter(item=>Number.isFinite(item.value)&&item.value>=0).slice(0,8);
-    const chartHeight=13+items.length*8;
-    ensure(chartHeight+3);
-    pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(section.chart.title,m+2,y+3);
-    y+=7;
+    const items=section.chart.items.filter(item=>Number.isFinite(item.value)&&item.value>=0).slice(0,10);
+    const chartH=12+items.length*7+4;if(y+chartH>bottom)addPage();
+    pdf.setFillColor(250,252,250);pdf.setDrawColor(...line);pdf.roundedRect(m,y,W-2*m,chartH,2,2,"FD");
+    pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(section.chart.title,m+4,y+6);y+=10;
     const maxValue=Math.max(1,...items.map(item=>item.value));
-    for(const item of items){
-     pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);
-     pdf.text(pdf.splitTextToSize(item.label,47)[0]||"",m+2,y+3);
-     const barX=m+52,barW=W-2*m-100;
-     pdf.setFillColor(...soft);pdf.roundedRect(barX,y,barW,4,1,1,"F");
-     const ratio=Math.max(0,Math.min(1,item.value/maxValue));
-     pdf.setFillColor(...accent);if(ratio>0)pdf.roundedRect(barX,y,Math.max(1,barW*ratio),4,1,1,"F");
-     pdf.setFont("helvetica","bold");pdf.setTextColor(...ink);pdf.text(item.display??String(item.value),W-m-2,y+3,{align:"right"});
-     y+=8;
-    }
-    y+=3;
+    items.forEach((item,index)=>{
+     const rowY=y+index*7,barX=m+59,barW=W-2*m-100;
+     pdf.setFont("helvetica","normal");pdf.setFontSize(6);pdf.setTextColor(...muted);pdf.text(pdf.splitTextToSize(item.label,54)[0]||"",m+4,rowY+3.4);
+     pdf.setFillColor(232,239,234);pdf.roundedRect(barX,rowY,barW,3.6,1,1,"F");
+     const ratio=Math.max(0,Math.min(1,item.value/maxValue));if(ratio>0){const color=index%3===0?accent:index%3===1?blue:purple;pdf.setFillColor(...color);pdf.roundedRect(barX,rowY,Math.max(1,barW*ratio),3.6,1,1,"F");}
+     pdf.setFont("helvetica","bold");pdf.setTextColor(...ink);pdf.text(item.display??String(item.value),W-m-4,rowY+3.4,{align:"right"});
+    });
+    y+=items.length*7+6;
    }
+   const labelW=48,valueW=W-2*m-labelW-12;
    for(const lineText of section.lines){
-    const lines=pdf.splitTextToSize(String(lineText),W-2*m-8);
-    const h=Math.max(5,lines.length*3.7+2);
-    ensure(h);
-    pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(lines,m+4,y);y+=h;completed++;
-    if(completed%10===0)onProgress(Math.min(90,Math.round(10+completed/total*78)));
+    const match=String(lineText).match(/^([^:]{2,48})\s*:\s*(.*)$/);
+    const label=match?match[1]:"Donnée",value=match?match[2]:String(lineText);
+    const valueLines=pdf.splitTextToSize(value,valueW);
+    const rowH=Math.max(7,Math.max(1,valueLines.length)*3.1+3);
+    if(y+rowH>bottom)addPage();
+    if(completed%2===0){pdf.setFillColor(248,250,249);pdf.rect(m,y,W-2*m,rowH,"F");}
+    pdf.setFillColor(239,245,241);pdf.rect(m,y,labelW,rowH,"F");
+    pdf.setFont("helvetica","bold");pdf.setFontSize(6);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(label,labelW-6).slice(0,2),m+3,y+4.5);
+    pdf.setFont("helvetica","normal");pdf.setFontSize(6);pdf.setTextColor(...ink);pdf.text(valueLines,m+labelW+4,y+4.5);
+    pdf.setDrawColor(...line);pdf.setLineWidth(.15);pdf.line(m,y+rowH,W-m,y+rowH);
+    y+=rowH;completed++;if(completed%8===0)onProgress(Math.min(90,Math.round(10+completed/total*78)));
    }
    y+=4;
   }

@@ -1457,7 +1457,7 @@ export default function App() {
           // Preserve the exact four ticket profiles saved by the app, including empty profiles.
           tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.length===4);
+        })).filter(group=>group.tickets.length===4&&group.tickets.some(ticket=>ticket.items.length>0));
         if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
       }else if(activeDownloadKind==="statistics"||activeDownloadKind==="combined"||activeDownloadKind==="basic-statistics"){
 
@@ -1547,7 +1547,7 @@ export default function App() {
           period:group.period,
           tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.length===4);
+        })).filter(group=>group.tickets.length===4&&group.tickets.some(ticket=>ticket.items.length>0));
         if(periodTicketGroups.length)groups=periodTicketGroups;
         }
         if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");

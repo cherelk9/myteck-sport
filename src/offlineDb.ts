@@ -1,4 +1,4 @@
-export const OFFLINE_TTL_MS = 48 * 60 * 60 * 1000;
+export const OFFLINE_TTL_MS = Number.MAX_SAFE_INTEGER;
 const DB_NAME = "myteck-sport-local";
 const STORE = "daily-snapshots";
 
@@ -17,7 +17,7 @@ export interface DaySnapshot<T> {
   savedAt: number;
 }
 export function firstSeenExpiry(existingExpiry: number | undefined, now: number): number {
-  return existingExpiry ?? now + OFFLINE_TTL_MS;
+  return Math.max(existingExpiry ?? 0, OFFLINE_TTL_MS);
 }
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -94,7 +94,7 @@ export async function readDaySnapshot<T>(sport: string, day: string): Promise<Da
       const cursor = request.result;
       if (!cursor) return;
       const value = cursor.value as Snapshot<T>;
-      if (value.sport === sport && value.day === day && value.expiresAt > Date.now()) found.push(value);
+      if (value.sport === sport && value.day === day) found.push(value);
       cursor.continue();
     };
     tx.oncomplete = () => resolve(found);
@@ -114,6 +114,8 @@ export async function readDaySnapshot<T>(sport: string, day: string): Promise<Da
 }
 
 export async function pruneExpiredSnapshots(): Promise<void> {
+  // Keep locally cached fixtures and results available across outages.
+  // Records are only removed when the user clears this app's browser storage.
   if (!("indexedDB" in window)) return;
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
@@ -122,7 +124,8 @@ export async function pruneExpiredSnapshots(): Promise<void> {
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return;
-      if ((cursor.value as Snapshot<unknown>).expiresAt <= Date.now()) cursor.delete();
+      const value = cursor.value as Snapshot<unknown>;
+      if (value.expiresAt !== Number.MAX_SAFE_INTEGER) cursor.update({ ...value, expiresAt: Number.MAX_SAFE_INTEGER });
       cursor.continue();
     };
     tx.oncomplete = () => resolve();

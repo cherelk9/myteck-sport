@@ -1369,7 +1369,7 @@ export default function App() {
       const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
       try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
-      void archivePredictions(picksSport,"all",next.picks,next.watchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
+      void archivePredictions(picksSport,"all",next.picks,next.watchlist,aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
     } finally { setPicksLoading(false); }
@@ -1435,7 +1435,7 @@ export default function App() {
           sport:sportName(group.sport),
           period:group.period,
           // Four profiles, matching the four horizontally swipeable cards in the app.
-          tickets:createCompleteTicketSnapshots(group.picks)
+          tickets:createCompleteTicketSnapshots([...new Map(group.picks.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick])).values()])
             .filter(ticket=>ticket.id!=="all")
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
         })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));

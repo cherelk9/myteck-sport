@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineSession, hasOfflineCredential, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -872,7 +872,8 @@ export default function App() {
           setAuthStatus("authenticated");
           setLoginError("");
         } else {
-          const [trustedLocalEmail, localReady] = await Promise.all([Promise.resolve(readOfflineSession()), hasOfflineCredentials()]);
+          const trustedLocalEmail = readOfflineSession();
+          const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : false;
           if (localReady && trustedLocalEmail) {
             // Keep the locally verified workspace open; a missing remote cookie is not a reason to erase local access.
             setAuthEmail(trustedLocalEmail);
@@ -885,7 +886,8 @@ export default function App() {
       })
       .catch(async () => {
         if (cancelled) return;
-        const [localReady, trustedLocalEmail] = await Promise.all([hasOfflineCredentials(), Promise.resolve(readOfflineSession())]);
+        const trustedLocalEmail = readOfflineSession();
+        const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : await hasOfflineCredentials();
         if (cancelled) return;
         if (localReady && trustedLocalEmail) {
           setAuthEmail(trustedLocalEmail);

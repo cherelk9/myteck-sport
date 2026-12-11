@@ -1264,37 +1264,81 @@ export default function App() {
   const submitLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loginLoading) return;
-    setLoginLoading(true); setLoginError("");
-    let allowOfflineFallback = !navigator.onLine;
-    try {
-      const response = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }) });
-      const payload = await response.json() as { authenticated?: boolean; email?: string; error?: string };
-      if (!response.ok) {
-        allowOfflineFallback = response.status >= 500;
-        throw new Error(payload.error || (response.status >= 500 ? "Service d'authentification indisponible." : "Adresse e-mail ou mot de passe incorrect."));
-      }
-      if (!payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
-      const acceptedEmail = payload.email || loginEmail.trim();
-      try { await saveOfflineCredential(acceptedEmail, loginPassword); saveOfflineSession(acceptedEmail); }
-      catch (storageError) { console.warn("Local offline sign-in could not be prepared", storageError); }
-      setAuthEmail(acceptedEmail);
-      setLoginPassword("");
-      window.location.reload();
-    } catch (error) {
-      if (error instanceof TypeError) allowOfflineFallback = true;
+    setLoginLoading(true);
+    setLoginError("");
+    const email = loginEmail.trim().toLowerCase();
+
+    // If the browser already knows it is offline, do not issue a doomed
+    // network request. Authenticate only against this device's saved verifier.
+    if (!navigator.onLine) {
       try {
-        const locallyVerified = allowOfflineFallback && await verifyOfflineCredential(loginEmail, loginPassword);
+        const locallyVerified = await verifyOfflineCredential(email, loginPassword);
         if (locallyVerified) {
-          setAuthEmail(loginEmail.trim().toLowerCase());
-          saveOfflineSession(loginEmail.trim().toLowerCase());
+          setAuthEmail(email);
+          saveOfflineSession(email);
           setLoginPassword("");
           setAuthStatus("offline-authenticated");
           setLoginError("");
-          return;
+        } else {
+          setLoginError("Aucun identifiant hors ligne valide n’est enregistré sur cet appareil pour ce compte. Reconnecte-toi une fois à Internet avec ce compte pour préparer l’accès local.");
         }
-      } catch { /* local verification can fail if device storage is unavailable */ }
-      setLoginError(error instanceof Error ? error.message : "Connexion impossible. Vérifie le réseau ou utilise un appareil déjà autorisé.");
-    } finally { setLoginLoading(false); }
+      } catch {
+        setLoginError("Le stockage sécurisé local est inaccessible sur cet appareil. Réessaie dans le navigateur habituel, sans navigation privée.");
+      } finally {
+        setLoginLoading(false);
+      }
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: loginPassword })
+      });
+      const payload = await response.json() as { authenticated?: boolean; email?: string; error?: string };
+      if (!response.ok || !payload.authenticated) {
+        throw new Error(payload.error || (response.status >= 500
+          ? "Service d’authentification temporairement indisponible."
+          : "Adresse e-mail ou mot de passe incorrect."));
+      }
+      const acceptedEmail = (payload.email || email).trim().toLowerCase();
+      try {
+        await saveOfflineCredential(acceptedEmail, loginPassword);
+        saveOfflineSession(acceptedEmail);
+      } catch (storageError) {
+        console.warn("Local offline sign-in could not be prepared", storageError);
+      }
+      setAuthEmail(acceptedEmail);
+      setLoginPassword("");
+      setAuthStatus("authenticated");
+      setLoginError("");
+    } catch (error) {
+      // Safari can report a lost connection as TypeError("Load failed") even
+      // while navigator.onLine remains true. Try the local verifier regardless.
+      const networkFailure = error instanceof TypeError
+        || /load failed|failed to fetch|networkerror|network request failed/i.test(error instanceof Error ? error.message : String(error));
+      if (networkFailure) {
+        try {
+          const locallyVerified = await verifyOfflineCredential(email, loginPassword);
+          if (locallyVerified) {
+            setAuthEmail(email);
+            saveOfflineSession(email);
+            setLoginPassword("");
+            setAuthStatus("offline-authenticated");
+            setLoginError("");
+            return;
+          }
+          setLoginError("Internet est inaccessible et aucun identifiant hors ligne valide n’est enregistré sur cet appareil. Reconnecte-toi une fois en ligne avec ce compte pour activer l’accès automatique hors ligne.");
+        } catch {
+          setLoginError("Internet est inaccessible et le stockage sécurisé local ne peut pas être lu. Réessaie dans le navigateur où tu as déjà utilisé MYTECK SPORT.");
+        }
+      } else {
+        setLoginError(error instanceof Error ? error.message : "Connexion impossible. Vérifie ton adresse et ton mot de passe.");
+      }
+    } finally {
+      setLoginLoading(false);
+    }
   };
 
   const logout = async () => {

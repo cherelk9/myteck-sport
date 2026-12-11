@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, hasOfflineCredential, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineSession, findOfflineCredentialEmail, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -413,7 +413,7 @@ export default function App() {
     const update = () => {
       const connected = navigator.onLine;
       setOnline(connected);
-      if (connected) setReconnectNonce((value) => value + 1);
+      setReconnectNonce((value) => value + 1);
     };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -864,6 +864,31 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const restoreLocalAccess = async () => {
+      const localEmail = await findOfflineCredentialEmail(readOfflineSession());
+      if (cancelled) return Boolean(localEmail);
+      if (localEmail) {
+        setAuthEmail(localEmail);
+        setAuthStatus("offline-authenticated");
+        setLoginError(navigator.onLine
+          ? "Session locale conservée. Vérification du serveur en arrière-plan."
+          : "Mode hors ligne : accès local autorisé. Les vérifications serveur reprendront automatiquement au retour d’Internet.");
+        return true;
+      }
+      return false;
+    };
+
+    // Avoid waiting for a network timeout when the device is already offline.
+    if (!navigator.onLine) {
+      void restoreLocalAccess().then((restored) => {
+        if (!cancelled && !restored) {
+          setAuthStatus("anonymous");
+          setLoginError("Aucune session locale vérifiée sur cet appareil. Une première connexion en ligne est nécessaire pour préparer l’accès hors ligne.");
+        }
+      });
+      return () => { cancelled = true; };
+    }
+
     fetch("/api/auth/session", { cache: "no-store" })
       .then(async response => {
         const payload = await response.json() as { authenticated?: boolean; configured?: boolean; email?: string };
@@ -871,39 +896,53 @@ export default function App() {
         if (cancelled) return;
         if (payload.authenticated) {
           const acceptedEmail = (payload.email || "").trim().toLowerCase();
-          if (acceptedEmail) saveOfflineSession(acceptedEmail);
-          setAuthEmail(acceptedEmail);
-          setAuthStatus("authenticated");
-          setLoginError("");
-        } else {
-          const trustedLocalEmail = readOfflineSession();
-          const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : false;
-          if (localReady && trustedLocalEmail) {
-            // Keep the locally verified workspace open; a missing remote cookie is not a reason to erase local access.
-            setAuthEmail(trustedLocalEmail);
-            setAuthStatus("offline-authenticated");
-            if (navigator.onLine) setLoginError("Connexion rétablie : confirme ton identité avec ton mot de passe pour réactiver la session serveur. Tes archives locales restent accessibles.");
-          } else {
-            setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
+          if (acceptedEmail) {
+            saveOfflineSession(acceptedEmail);
+            setAuthEmail(acceptedEmail);
+            setAuthStatus("authenticated");
+            setLoginError("");
+            return;
           }
+        }
+        const restored = await restoreLocalAccess();
+        if (!restored && !cancelled) {
+          setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
+          setLoginError("");
         }
       })
       .catch(async () => {
         if (cancelled) return;
-        const trustedLocalEmail = readOfflineSession();
-        const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : await hasOfflineCredentials();
-        if (cancelled) return;
-        if (localReady && trustedLocalEmail) {
-          setAuthEmail(trustedLocalEmail);
-          setAuthStatus("offline-authenticated");
-          setLoginError("Mode local activé : tes archives restent accessibles. Les opérations serveur reprendront après vérification en ligne.");
-        } else {
-          setAuthStatus(localReady ? "anonymous" : "unavailable");
-          if (localReady) setLoginError("Service distant indisponible. Tu peux utiliser la vérification locale de cet appareil.");
+        const restored = await restoreLocalAccess();
+        if (!restored && !cancelled) {
+          setAuthStatus(navigator.onLine ? "unavailable" : "anonymous");
+          if (!navigator.onLine) setLoginError("Aucune session locale vérifiée. Connecte-toi une première fois en ligne pour activer l’accès hors ligne.");
         }
       });
     return () => { cancelled = true; };
   }, [authRetry, reconnectNonce]);
+
+  // Quietly re-check the server session after connectivity returns. A failed
+  // remote check never closes the locally authenticated workspace.
+  useEffect(() => {
+    if (authStatus !== "offline-authenticated" || !online || !authEmail) return;
+    let cancelled = false;
+    const verifyRemoteSession = async () => {
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json() as { authenticated?: boolean; email?: string };
+        const remoteEmail = (payload.email || "").trim().toLowerCase();
+        if (!cancelled && payload.authenticated && remoteEmail === authEmail.trim().toLowerCase()) {
+          saveOfflineSession(remoteEmail);
+          setAuthStatus("authenticated");
+          setLoginError("");
+        }
+      } catch { /* Keep local access and retry quietly. */ }
+    };
+    void verifyRemoteSession();
+    const timer = window.setInterval(() => { void verifyRemoteSession(); }, 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [authStatus, authEmail, online, reconnectNonce]);
 
   useEffect(() => {
     if (authStatus === "loading" || authStatus === "anonymous" || authStatus === "unavailable") return;

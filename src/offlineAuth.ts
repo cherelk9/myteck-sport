@@ -164,3 +164,17 @@ export async function findOfflineAccessGrantEmail(preferredEmailInput = ""): Pro
   saveOfflineSession(selected.email);
   return selected.email;
 }
+
+export async function clearOfflineAccessGrant(emailInput = ""): Promise<void> {
+  const email = emailInput.trim().toLowerCase();
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(GRANT_STORE, "readwrite");
+    if (email && ALLOWED_EMAILS.has(email)) tx.objectStore(GRANT_STORE).delete(email);
+    else tx.objectStore(GRANT_STORE).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+}

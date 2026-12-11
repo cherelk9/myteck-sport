@@ -872,8 +872,8 @@ export default function App() {
           setAuthStatus("authenticated");
           setLoginError("");
         } else {
-          const trustedLocalEmail = readOfflineSession();
-          if (trustedLocalEmail) {
+          const [trustedLocalEmail, localReady] = await Promise.all([Promise.resolve(readOfflineSession()), hasOfflineCredentials()]);
+          if (localReady && trustedLocalEmail) {
             // Keep the locally verified workspace open; a missing remote cookie is not a reason to erase local access.
             setAuthEmail(trustedLocalEmail);
             setAuthStatus("offline-authenticated");

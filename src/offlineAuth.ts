@@ -107,3 +107,18 @@ export function readOfflineSession(): string {
 export function clearOfflineSession(): void {
   try { localStorage.removeItem(LOCAL_SESSION_KEY); } catch { /* local storage may be disabled */ }
 }
+/** Resolve the last locally trusted account without asking for its password again. */
+export async function findOfflineCredentialEmail(preferredEmailInput = ""): Promise<string> {
+  const preferred = preferredEmailInput.trim().toLowerCase() || readOfflineSession();
+  if (preferred && await hasOfflineCredential(preferred)) {
+    saveOfflineSession(preferred);
+    return preferred;
+  }
+  for (const email of ALLOWED_EMAILS) {
+    if (await hasOfflineCredential(email)) {
+      saveOfflineSession(email);
+      return email;
+    }
+  }
+  return "";
+}

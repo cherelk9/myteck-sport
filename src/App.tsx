@@ -259,7 +259,7 @@ function dateKey(offset = 0, timestamp = Date.now()) {
   now.setDate(now.getDate() + offset);
   return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
 }
-export default async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
+async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
   const email = emailInput.trim().toLowerCase();
   try {
     const response = await fetch("/api/auth/offline-grant", { method: "POST", cache: "no-store" });
@@ -270,7 +270,7 @@ export default async function refreshOfflineAccessGrant(emailInput: string): Pro
     return true;
   } catch { return false; }
 }
-function App() {
+export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
   const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");

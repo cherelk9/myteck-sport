@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, findOfflineCredentialEmail, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -259,7 +259,18 @@ function dateKey(offset = 0, timestamp = Date.now()) {
   now.setDate(now.getDate() + offset);
   return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
 }
-export default function App() {
+export default async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
+  const email = emailInput.trim().toLowerCase();
+  try {
+    const response = await fetch("/api/auth/offline-grant", { method: "POST", cache: "no-store" });
+    if (!response.ok) return false;
+    const payload = await response.json() as { granted?: boolean; email?: string; ticket?: string; expiresAt?: number };
+    if (!payload.granted || payload.email?.trim().toLowerCase() !== email || !payload.ticket || !payload.expiresAt) return false;
+    await saveOfflineAccessGrant(email, payload.ticket, payload.expiresAt);
+    return true;
+  } catch { return false; }
+}
+function App() {
   const [active, setActive] = useState<Sport>("Tous");
   const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
@@ -865,7 +876,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const restoreLocalAccess = async () => {
-      const localEmail = await findOfflineCredentialEmail(readOfflineSession());
+      const localEmail = await findOfflineAccessGrantEmail(readOfflineSession()) || await findOfflineCredentialEmail(readOfflineSession());
       if (cancelled) return Boolean(localEmail);
       if (localEmail) {
         setAuthEmail(localEmail);

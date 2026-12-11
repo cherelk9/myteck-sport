@@ -1427,8 +1427,10 @@ export default function App() {
           const key=archive.sport+"::"+period;
           const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,picks:[]};
           const archivedPicks=Array.isArray(archive.picks)?archive.picks:[];
-          const ticketPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):[];
-          group.picks.push(...(archivedPicks.length?archivedPicks:ticketPicks));
+          const hasSavedPeriodTickets=Array.isArray(archive.tickets);
+          const ticketPicks=hasSavedPeriodTickets?archive.tickets.flatMap(ticket=>ticket.items??[]):archivedPicks;
+          // Saved ticket snapshots are already filtered to the selected period in the app.
+          group.picks.push(...ticketPicks);
           picksBySportPeriod.set(key,group);
         }
         groups=[...picksBySportPeriod.values()].map(group=>({

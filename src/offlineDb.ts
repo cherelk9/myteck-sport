@@ -16,7 +16,7 @@ export interface DaySnapshot<T> {
   payload: { matches: T[]; events: T[]; [key: string]: unknown };
   savedAt: number;
 }
-export function firstSeenExpiry(existingExpiry: number | undefined, now: number): number {
+export function firstSeenExpiry(existingExpiry: number | undefined, _now: number): number {
   return Math.max(existingExpiry ?? 0, OFFLINE_TTL_MS);
 }
 function openDb(): Promise<IDBDatabase> {
@@ -58,7 +58,7 @@ export async function saveDaySnapshot<T>(sport: string, day: string, payload: { 
       records.push({
         key: itemKey(record, sport, day, bucket, index),
         sport, day, bucket, item, metadata,
-        savedAt: now, expiresAt: now + OFFLINE_TTL_MS
+        savedAt: now, expiresAt: Number.MAX_SAFE_INTEGER
       });
     });
   }

@@ -121,66 +121,64 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
  const meta=[input.sport,input.period].filter(Boolean).join("  ·  ");
  if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=5;}
  if(input.ticketGroups?.length){
-  const groups=input.ticketGroups.filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
-  const total=groups.reduce((n,g)=>n+g.tickets.reduce((sum,t)=>sum+t.items.length,0),0);let completed=0;
+  const groups=input.ticketGroups.filter(group=>group.tickets.length>0);
+  let completed=0;const total=groups.reduce((n,g)=>n+g.tickets.reduce((sum,t)=>sum+t.items.length,0),0)||1;
   const ticketAccent=(id:string):[number,number,number]=>id==="safe"?accent:id==="balanced"?blue:id==="ambitious"?gold:purple;
   const drawGroupHeading=(group:{sport:string;period?:string})=>{
    pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,9,1.8,1.8,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m+3,y+5.8);
-   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(periodName(group.period),W-m-3,y+5.8,{align:"right"});y+=13;
+   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(periodName(group.period),W-m-3,y+5.8,{align:"right"});y+=12;
   };
-  const drawCard=(ticket:TicketSnapshot,x:number,top:number,w:number):number=>{
-   const color=ticketAccent(ticket.id),pad=4,inner=w-2*pad;
-   const itemRows=ticket.items.length?ticket.items:[];
-   const estimated=itemRows.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,inner-2);const detail=[pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"Horaire à confirmer",[pick.market,pick.selection].filter(Boolean).join(" : "),pick.verdict].filter(Boolean).join("  |  ");const details=pdf.splitTextToSize(detail,inner-2);const metrics=["M Sports "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%"),pick.bookmakerOdds==null?"Cote réelle —":(pick.bookmakerName||pick.oddsProvider||"Bookmaker")+" x"+Number(pick.bookmakerOdds).toFixed(2),"Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2)),pick.valueEdgePct==null?"":"Edge "+Number(pick.valueEdgePct).toFixed(2)+" pts",pick.expectedValuePct==null?"":"EV "+Number(pick.expectedValuePct).toFixed(2)+"%"].filter(Boolean).join("   ·   ");const metricLines=pdf.splitTextToSize(metrics,inner-2);return sum+Math.max(8.5,2.2+title.length*2.1+details.length*1.9+metricLines.length*1.8+1);},0);
-   const headerH=22,totalsH=15,emptyH=itemRows.length?0:16,cardH=headerH+estimated+totalsH+emptyH+5;
-   pdf.setFillColor(255,255,255);pdf.setDrawColor(...line);pdf.setLineWidth(.35);pdf.roundedRect(x,top,w,cardH,2,2,"FD");
-   pdf.setFillColor(...color);pdf.roundedRect(x,top,w,2.2,1,1,"F");
-   pdf.setFont("helvetica","bold");pdf.setFontSize(6);pdf.setTextColor(...color);pdf.text(ticket.tag.toLocaleUpperCase("fr-FR"),x+pad,top+7);
-   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...ink);pdf.text(ticket.name,x+pad,top+13);
-   pdf.setFont("helvetica","normal");pdf.setFontSize(5.6);pdf.setTextColor(...muted);pdf.text(pdf.splitTextToSize(ticket.description,inner-15).slice(0,2),x+pad,top+17);
-   pdf.setFillColor(...soft);pdf.roundedRect(x+w-19,top+5,15,12,1.5,1.5,"F");
-   pdf.setFont("helvetica","bold");pdf.setFontSize(10);pdf.setTextColor(...accent);pdf.text(String(ticket.items.length),x+w-11.5,top+10,{align:"center"});
-   pdf.setFont("helvetica","normal");pdf.setFontSize(4.8);pdf.setTextColor(...muted);pdf.text("SÉLECTIONS",x+w-11.5,top+14.5,{align:"center"});
-   let cy=top+headerH;
-   if(!itemRows.length){pdf.setFont("helvetica","italic");pdf.setFontSize(6);pdf.setTextColor(...muted);pdf.text("Aucune sélection pour ce profil.",x+pad,cy+8);cy+=emptyH;}
-   itemRows.forEach((pick,index)=>{
-    const title=pdf.splitTextToSize((index+1)+". "+pick.game,inner-2);
-    const detail=pdf.splitTextToSize([pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"Horaire à confirmer",[pick.market,pick.selection].filter(Boolean).join(" : "),pick.verdict].filter(Boolean).join("  |  "),inner-2);
-    const metrics=pdf.splitTextToSize(["M Sports "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%"),pick.bookmakerOdds==null?"Cote réelle —":(pick.bookmakerName||pick.oddsProvider||"Bookmaker")+" x"+Number(pick.bookmakerOdds).toFixed(2),"Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2)),pick.valueEdgePct==null?"":"Edge "+Number(pick.valueEdgePct).toFixed(2)+" pts",pick.expectedValuePct==null?"":"EV "+Number(pick.expectedValuePct).toFixed(2)+"%"].filter(Boolean).join("   ·   "),inner-2);
-    const rowH=Math.max(8.5,2.2+title.length*2.1+detail.length*1.9+metrics.length*1.8+1);
-    if(index%2===0){pdf.setFillColor(247,250,248);pdf.rect(x+1.2,cy,w-2.4,rowH,"F");}
-    pdf.setFont("helvetica","bold");pdf.setFontSize(5.2);pdf.setTextColor(...ink);pdf.text(title,x+pad,cy+2.4);
-    let ty=cy+2.4+title.length*2.1;
-    pdf.setFont("helvetica","normal");pdf.setFontSize(4.6);pdf.setTextColor(...muted);pdf.text(detail,x+pad,ty);ty+=detail.length*1.9;
-    pdf.setFont("helvetica","bold");pdf.setFontSize(4.5);pdf.setTextColor(...color);pdf.text(metrics,x+pad,ty);
-    pdf.setDrawColor(...line);pdf.setLineWidth(.15);pdf.line(x+pad,cy+rowH,x+w-pad,cy+rowH);
-    cy+=rowH;completed++;if(total)onProgress(Math.min(88,Math.round(12+completed/total*72)));
+  const compactRows=(ticket:TicketSnapshot,w:number)=>{
+   const pad=3,inner=w-2*pad;
+   return ticket.items.map((pick,index)=>{
+    const game=pdf.splitTextToSize((index+1)+". "+pick.game,inner-1).slice(0,2);
+    const choice=pdf.splitTextToSize([pick.market,pick.selection].filter(Boolean).join(" · ")||"Sélection non précisée",inner-1).slice(0,1);
+    const meta=pdf.splitTextToSize(["M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(0)+"%"),pick.bookmakerOdds==null?"Cote —":"x"+Number(pick.bookmakerOdds).toFixed(2),pick.fairOdds==null?"":"Juste x"+Number(pick.fairOdds).toFixed(2)].filter(Boolean).join("  ·  "),inner-1).slice(0,1);
+    const h=Math.max(7.2,2+game.length*2+choice.length*1.8+meta.length*1.8+1);
+    return {game,choice,meta,h};
    });
-   const hasReal=itemRows.length>0&&itemRows.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1);
-   const combined=itemRows.reduce((sum,p)=>sum*(Number(hasReal?p.bookmakerOdds:p.fairOdds)>0?Number(hasReal?p.bookmakerOdds:p.fairOdds):1),1);
-   pdf.setFillColor(...soft);pdf.roundedRect(x+pad,cy+2,w-2*pad,12,1.5,1.5,"F");
-   pdf.setFont("helvetica","bold");pdf.setFontSize(5);pdf.setTextColor(...muted);pdf.text(hasReal?"COMBINÉ BOOKMAKER OBSERVÉ":"COMBINÉ THÉORIQUE",x+pad+2,cy+6);
-   pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(combined.toFixed(2),x+pad+2,cy+11);
-   pdf.setFont("helvetica","normal");pdf.setFontSize(5);pdf.setTextColor(...muted);pdf.text(itemRows.length+" sélection(s) · indicatif",x+w-pad-2,cy+9,{align:"right"});
-   return cardH;
+  };
+  const drawFourCard=(ticket:TicketSnapshot,x:number,top:number,w:number,h:number)=>{
+   const color=ticketAccent(ticket.id),pad=3,inner=w-2*pad,headerH=19;
+   pdf.setFillColor(255,255,255);pdf.setDrawColor(...line);pdf.setLineWidth(.35);pdf.roundedRect(x,top,w,h,1.8,1.8,"FD");
+   pdf.setFillColor(...color);pdf.roundedRect(x,top,w,2,1,1,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(5);pdf.setTextColor(...color);pdf.text(ticket.tag.toLocaleUpperCase("fr-FR"),x+pad,top+6);
+   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(pdf.splitTextToSize(ticket.name,inner-10).slice(0,1),x+pad,top+11);
+   pdf.setFillColor(...soft);pdf.roundedRect(x+w-11,top+4,8,8,1.2,1.2,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...accent);pdf.text(String(ticket.items.length),x+w-7,top+9.3,{align:"center"});
+   let cy=top+headerH;
+   const rows=compactRows(ticket,w);
+   if(!rows.length){pdf.setFont("helvetica","italic");pdf.setFontSize(5.2);pdf.setTextColor(...muted);pdf.text("Aucune sélection pour cette période.",x+pad,cy+5);cy+=8;}
+   rows.forEach((row,index)=>{
+    if(index%2===0){pdf.setFillColor(247,250,248);pdf.rect(x+1,cy,w-2,row.h,"F");}
+    let ty=cy+2;
+    pdf.setFont("helvetica","bold");pdf.setFontSize(4.7);pdf.setTextColor(...ink);pdf.text(row.game,x+pad,ty);ty+=row.game.length*2;
+    pdf.setFont("helvetica","normal");pdf.setFontSize(4.3);pdf.setTextColor(...muted);pdf.text(row.choice,x+pad,ty);ty+=row.choice.length*1.8;
+    pdf.setFont("helvetica","bold");pdf.setFontSize(4.2);pdf.setTextColor(...color);pdf.text(row.meta,x+pad,ty);
+    pdf.setDrawColor(...line);pdf.setLineWidth(.12);pdf.line(x+pad,cy+row.h,x+w-pad,cy+row.h);
+    cy+=row.h;completed++;if(total)onProgress(Math.min(88,Math.round(12+completed/total*72)));
+   });
+   const hasReal=ticket.items.length>0&&ticket.items.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1);
+   const combined=ticket.items.reduce((sum,p)=>sum*(Number(hasReal?p.bookmakerOdds:p.fairOdds)>0?Number(hasReal?p.bookmakerOdds:p.fairOdds):1),1);
+   pdf.setFillColor(...soft);pdf.roundedRect(x+pad,top+h-11,w-2*pad,7.5,1,1,"F");
+   pdf.setFont("helvetica","bold");pdf.setFontSize(4.1);pdf.setTextColor(...muted);pdf.text(hasReal?"COTE BOOKMAKER":"COTE JUSTE",x+pad+1.5,top+h-7.8);
+   pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(ticket.items.length?combined.toFixed(2):"—",x+w-pad-1.5,top+h-6.1,{align:"right"});
   };
   for(const group of groups){
-   const tickets=group.tickets.filter(ticket=>ticket.items.length>0);
+   const tickets=["safe","balanced","ambitious","strategy"].map(id=>group.tickets.find(ticket=>ticket.id===id)).filter((ticket):ticket is TicketSnapshot=>Boolean(ticket));
    if(!tickets.length)continue;
-   if(y+12>bottom)addPage();drawGroupHeading(group);
-   for(let index=0;index<tickets.length;index+=2){
-    const pair=tickets.slice(index,index+2),colW=(W-2*m-gap)/2;
-    const estimate=(ticket:TicketSnapshot)=>22+ticket.items.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,colW-12);const detail=pdf.splitTextToSize([pick.competition,pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):"Horaire à confirmer",[pick.market,pick.selection].filter(Boolean).join(" : "),pick.verdict].filter(Boolean).join("  |  "),colW-12);const metrics=pdf.splitTextToSize(["M Sports "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%"),pick.bookmakerOdds==null?"Cote réelle —":(pick.bookmakerName||pick.oddsProvider||"Bookmaker")+" x"+Number(pick.bookmakerOdds).toFixed(2),"Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2)),pick.valueEdgePct==null?"":"Edge "+Number(pick.valueEdgePct).toFixed(2)+" pts",pick.expectedValuePct==null?"":"EV "+Number(pick.expectedValuePct).toFixed(2)+"%"].filter(Boolean).join(" · "),colW-12);return sum+Math.max(8.5,2.2+title.length*2.1+detail.length*1.9+metrics.length*1.8+1);},0)+20;
-    const cardH=Math.max(...pair.map(estimate));
-    if(y+cardH>bottom){addPage();drawGroupHeading(group);}
-    const top=y;pair.forEach((ticket,column)=>drawCard(ticket,m+column*(colW+gap),top,colW));
-    y+=cardH+7;
-   }
-   y+=3;
+   const colGap=3,colW=(W-2*m-3*colGap)/4;
+   const estimates=tickets.map(ticket=>19+Math.max(8,compactRows(ticket,colW).reduce((sum,row)=>sum+row.h,0))+11);
+   const cardH=Math.max(...estimates,42);
+   if(y+12+cardH>bottom){addPage();}
+   drawGroupHeading(group);
+   const top=y;
+   tickets.forEach((ticket,index)=>drawFourCard(ticket,m+index*(colW+colGap),top,colW,cardH));
+   y+=cardH+5;
   }
  }
- {
+
   const sections=input.sections??[];let completed=0;const total=sections.reduce((sum,s)=>sum+s.lines.length+1,0)||1;
   for(const section of sections){
    if(y+13>bottom)addPage();

@@ -1,6 +1,7 @@
 const DB_NAME = "myteck-sport-device-auth";
 const STORE = "credential-verifiers";
-const DB_VERSION = 1;
+const GRANT_STORE = "offline-access-grants";
+const DB_VERSION = 2;
 const ALLOWED_EMAILS = new Set(["ongouda.lionel.cherel@gmail.com", "cherel.elembe@facsciences-uy1.cm"]);
 const ITERATIONS = 310000;
 type LocalCredential = { email: string; salt: string; verifier: string; updatedAt: number };
@@ -9,6 +10,7 @@ function openDb(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: "email" });
+      if (!request.result.objectStoreNames.contains(GRANT_STORE)) request.result.createObjectStore(GRANT_STORE, { keyPath: "email" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("Stockage sécurisé local indisponible."));
@@ -121,4 +123,44 @@ export async function findOfflineCredentialEmail(preferredEmailInput = ""): Prom
     }
   }
   return "";
+}
+
+
+type OfflineAccessGrant = { email: string; ticket: string; issuedAt: number; expiresAt: number };
+
+/** Persist a short-lived offline authorization issued by the server after a valid online session. */
+export async function saveOfflineAccessGrant(emailInput: string, ticket: string, expiresAt: number): Promise<void> {
+  const email = emailInput.trim().toLowerCase();
+  if (!ALLOWED_EMAILS.has(email) || ticket.length < 32 || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw new Error("Autorisation hors ligne invalide.");
+  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(GRANT_STORE, "readwrite");
+    tx.objectStore(GRANT_STORE).put({ email, ticket, issuedAt: Date.now(), expiresAt } satisfies OfflineAccessGrant);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+  saveOfflineSession(email);
+}
+
+/** Return an account only while a server-issued local authorization remains valid. */
+export async function findOfflineAccessGrantEmail(preferredEmailInput = ""): Promise<string> {
+  const preferred = preferredEmailInput.trim().toLowerCase() || readOfflineSession();
+  const db = await openDb();
+  const rows = await new Promise<OfflineAccessGrant[]>((resolve, reject) => {
+    const tx = db.transaction(GRANT_STORE, "readonly");
+    const request = tx.objectStore(GRANT_STORE).getAll();
+    request.onsuccess = () => resolve(request.result as OfflineAccessGrant[]);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  const now = Date.now();
+  const valid = rows.filter(row => ALLOWED_EMAILS.has(row.email) && typeof row.ticket === "string" && row.ticket.length >= 32 && Number.isFinite(row.expiresAt) && row.expiresAt > now);
+  const selected = valid.find(row => row.email === preferred) || valid.sort((a, b) => b.issuedAt - a.issuedAt)[0];
+  if (!selected) return "";
+  saveOfflineSession(selected.email);
+  return selected.email;
 }

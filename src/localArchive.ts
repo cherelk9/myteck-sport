@@ -246,7 +246,6 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    }
    y+=4;
   }
- }
  footer();onProgress(96);const blob=pdf.output("blob");onProgress(100);return blob;
 }
 export async function deliverPdf(blob:Blob,filename:string):Promise<void>{

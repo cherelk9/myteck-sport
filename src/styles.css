@@ -1420,29 +1420,53 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 @media(prefers-reduced-motion:reduce){.download-hub-button,.download-hub-menu,.download-hub-options>button{animation:none!important;transition:none!important}}
 
 
-/* Align download menu and its submenus with the notification panel.
-   Keep the existing palette; only correct vertical placement and viewport fit. */
+/* Download hub: match the notification sheet's safe-area position,
+   keep the header visible, and constrain the scrollable content to the screen. */
 .download-hub-menu{
-  top:70px;
-  right:12px;
+  position:fixed;
+  z-index:150;
+  top:calc(env(safe-area-inset-top, 0px) + 66px);
+  right:10px;
   bottom:auto;
   left:auto;
-  width:min(354px,calc(100vw - 24px));
-  max-height:min(82dvh,760px);
+  width:min(470px,calc(100vw - 20px));
+  max-height:min(70dvh,620px);
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
   transform:none;
   transform-origin:top right;
 }
+.download-hub-head{
+  flex:0 0 auto;
+}
+.download-hub-options{
+  flex:1 1 auto;
+  min-height:0;
+  max-height:none;
+  overflow-x:hidden;
+  overflow-y:auto;
+  -webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;
+}
+.download-hub-status,
+.download-hub-library{
+  flex:0 0 auto;
+}
 @keyframes downloadHubMenuIn{
-  from{opacity:0;transform:translateY(-8px) scale(.99)}
+  from{opacity:0;transform:translateY(-6px) scale(.99)}
   to{opacity:1;transform:translateY(0) scale(1)}
 }
 @media(max-width:700px){
   .download-hub-menu{
-    top:66px;
+    top:calc(env(safe-area-inset-top, 0px) + 66px);
     right:10px;
     left:auto;
     width:calc(100vw - 20px);
-    max-height:82dvh;
+    max-height:min(70dvh,620px);
     transform:none;
   }
+  .download-hub-head{padding:13px 14px 11px}
+  .download-hub-options{padding:10px}
 }

@@ -102,7 +102,7 @@ export async function listLocalDocuments():Promise<LocalDocument[]>{
 export async function deleteLocalDocument(id:string):Promise<void>{
  const db=await openArchive();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DOCUMENTS,"readwrite");tx.objectStore(DOCUMENTS).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});db.close();
 }
-export type ReportSection={title:string;lines:string[]};
+export type ReportSection={title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}};
 export type ReportInput={title:string;subtitle:string;sport:string;period?:string;sections?:ReportSection[];ticketGroups?:Array<{sport:string;tickets:TicketSnapshot[]}>};
 export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)=>void):Promise<Blob>{
  onProgress(5);
@@ -178,6 +178,25 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    ensure(14);
    pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,8,1.5,1.5,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(9);pdf.setTextColor(...accent);pdf.text(section.title,m+3,y+5.5);y+=12;completed++;
+   if(section.chart?.items.length){
+    const items=section.chart.items.filter(item=>Number.isFinite(item.value)&&item.value>=0).slice(0,8);
+    const chartHeight=13+items.length*8;
+    ensure(chartHeight+3);
+    pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);pdf.setTextColor(...ink);pdf.text(section.chart.title,m+2,y+3);
+    y+=7;
+    const maxValue=Math.max(1,...items.map(item=>item.value));
+    for(const item of items){
+     pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);
+     pdf.text(pdf.splitTextToSize(item.label,47)[0]||"",m+2,y+3);
+     const barX=m+52,barW=W-2*m-100;
+     pdf.setFillColor(...soft);pdf.roundedRect(barX,y,barW,4,1,1,"F");
+     const ratio=Math.max(0,Math.min(1,item.value/maxValue));
+     pdf.setFillColor(...accent);if(ratio>0)pdf.roundedRect(barX,y,Math.max(1,barW*ratio),4,1,1,"F");
+     pdf.setFont("helvetica","bold");pdf.setTextColor(...ink);pdf.text(item.display??String(item.value),W-m-2,y+3,{align:"right"});
+     y+=8;
+    }
+    y+=3;
+   }
    for(const lineText of section.lines){
     const lines=pdf.splitTextToSize(String(lineText),W-2*m-8);
     const h=Math.max(5,lines.length*3.7+2);

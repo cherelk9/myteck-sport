@@ -102,7 +102,7 @@ export async function listLocalDocuments():Promise<LocalDocument[]>{
 export async function deleteLocalDocument(id:string):Promise<void>{
  const db=await openArchive();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DOCUMENTS,"readwrite");tx.objectStore(DOCUMENTS).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});db.close();
 }
-export type ReportSection={title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}};
+export type ReportSection={title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>};
 export type ReportInput={title:string;subtitle:string;sport:string;period?:string;sections?:ReportSection[];ticketGroups?:Array<{sport:string;period?:string;tickets:TicketSnapshot[]}>};
 export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)=>void):Promise<Blob>{
  onProgress(5);
@@ -198,6 +198,31 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
      pdf.setFont("helvetica","bold");pdf.setTextColor(...ink);pdf.text(item.display??String(item.value),W-m-4,rowY+3.4,{align:"right"});
     });
     y+=items.length*7+6;
+   }
+   for(const table of section.tables??[]){
+    if(!table.headers.length||!table.rows.length)continue;
+    const tableTitle=table.title||"Données détaillées";
+    if(y+15>bottom)addPage();
+    pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(tableTitle,m+1,y+4.5);y+=7;
+    const widths=table.headers.map((_,index)=>index===0?(W-2*m)*.42:(W-2*m)*.58/Math.max(1,table.headers.length-1));
+    const drawTableHeader=()=>{
+     pdf.setFillColor(...accent);pdf.roundedRect(m,y,W-2*m,7,1,1,"F");
+     let x=m;
+     table.headers.forEach((header,index)=>{pdf.setFont("helvetica","bold");pdf.setFontSize(5.6);pdf.setTextColor(255,255,255);pdf.text(pdf.splitTextToSize(header,widths[index]-4).slice(0,1),x+2,y+4.7);x+=widths[index];});
+     y+=7;
+    };
+    drawTableHeader();
+    table.rows.forEach((row,rowIndex)=>{
+     const cells=table.headers.map((_,index)=>pdf.splitTextToSize(String(row[index]??"—"),widths[index]-4).slice(0,2));
+     const rowH=Math.max(7,...cells.map(lines=>lines.length*2.5+3));
+     if(y+rowH>bottom){addPage();drawTableHeader();}
+     if(rowIndex%2===0)pdf.setFillColor(247,250,248);else pdf.setFillColor(255,255,255);
+     pdf.rect(m,y,W-2*m,rowH,"F");
+     let x=m;
+     cells.forEach((lines,index)=>{pdf.setFont("helvetica",index===0?"bold":"normal");pdf.setFontSize(5.7);pdf.setTextColor(...(index===0?accent:ink));pdf.text(lines,x+2,y+3.5);x+=widths[index];});
+     pdf.setDrawColor(...line);pdf.setLineWidth(.12);pdf.line(m,y+rowH,W-m,y+rowH);y+=rowH;
+    });
+    y+=4;
    }
    const labelW=48,valueW=W-2*m-labelW-12;
    for(const lineText of section.lines){

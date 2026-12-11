@@ -912,6 +912,7 @@ function App() {
             setAuthEmail(acceptedEmail);
             setAuthStatus("authenticated");
             setLoginError("");
+            void refreshOfflineAccessGrant(acceptedEmail);
             return;
           }
         }
@@ -945,6 +946,7 @@ function App() {
         const remoteEmail = (payload.email || "").trim().toLowerCase();
         if (!cancelled && payload.authenticated && remoteEmail === authEmail.trim().toLowerCase()) {
           saveOfflineSession(remoteEmail);
+          await refreshOfflineAccessGrant(remoteEmail);
           setAuthStatus("authenticated");
           setLoginError("");
         }

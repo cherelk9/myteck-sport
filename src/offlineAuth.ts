@@ -75,3 +75,20 @@ export async function hasOfflineCredentials(): Promise<boolean> {
     return count > 0;
   } catch { return false; }
 }
+
+const LOCAL_SESSION_KEY = "myteck-sport-local-session-v1";
+export function saveOfflineSession(emailInput: string): void {
+  const email = emailInput.trim().toLowerCase();
+  if (ALLOWED_EMAILS.has(email)) {
+    try { localStorage.setItem(LOCAL_SESSION_KEY, email); } catch { /* local session persistence may be disabled */ }
+  }
+}
+export function readOfflineSession(): string {
+  try {
+    const email = (localStorage.getItem(LOCAL_SESSION_KEY) || "").trim().toLowerCase();
+    return ALLOWED_EMAILS.has(email) ? email : "";
+  } catch { return ""; }
+}
+export function clearOfflineSession(): void {
+  try { localStorage.removeItem(LOCAL_SESSION_KEY); } catch { /* local storage may be disabled */ }
+}

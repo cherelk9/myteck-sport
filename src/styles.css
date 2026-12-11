@@ -1418,3 +1418,31 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 @keyframes downloadHubDone{0%{transform:scale(.9)}55%{transform:scale(1.08)}100%{transform:scale(1)}}
 @media(max-width:700px){.download-hub-button{width:36px;height:36px;min-width:36px}.download-hub-menu{position:fixed;top:50%;left:50%;right:auto;width:min(354px,calc(100vw - 28px));max-height:76dvh;transform:translate(-50%,-50%)}.download-hub-head{padding:14px 15px 12px}}
 @media(prefers-reduced-motion:reduce){.download-hub-button,.download-hub-menu,.download-hub-options>button{animation:none!important;transition:none!important}}
+
+
+/* Align download menu and its submenus with the notification panel.
+   Keep the existing palette; only correct vertical placement and viewport fit. */
+.download-hub-menu{
+  top:70px;
+  right:12px;
+  bottom:auto;
+  left:auto;
+  width:min(354px,calc(100vw - 24px));
+  max-height:min(82dvh,760px);
+  transform:none;
+  transform-origin:top right;
+}
+@keyframes downloadHubMenuIn{
+  from{opacity:0;transform:translateY(-8px) scale(.99)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+@media(max-width:700px){
+  .download-hub-menu{
+    top:66px;
+    right:10px;
+    left:auto;
+    width:calc(100vw - 20px);
+    max-height:82dvh;
+    transform:none;
+  }
+}

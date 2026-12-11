@@ -270,8 +270,10 @@ async function authenticatedEmail(request: Request, env: Env): Promise<string | 
   const session = await env.DB.prepare("SELECT s.email, s.expires_at AS expiresAt FROM auth_sessions s JOIN auth_users u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1")
     .bind(tokenHash, Date.now()).first<{ email: string; expiresAt: number }>();
   if (!session?.email) return null;
-  // Session verification is cached briefly at the edge. Logout still invalidates this key immediately.
-  const ttl = Math.max(1, Math.min(900, Math.floor((session.expiresAt - Date.now()) / 1000)));
+  // Keep a validated session in the edge cache until its own expiry. This lets
+  // an already-authenticated user stay signed in during a D1 quota/outage window.
+  // Logout still invalidates this key immediately.
+  const ttl = Math.max(1, Math.min(30 * 24 * 60 * 60, Math.floor((session.expiresAt - Date.now()) / 1000)));
   await env.CACHE.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
   return session.email;
 }
@@ -360,7 +362,10 @@ export default {
     if (url.pathname === "/api/auth/session" && request.method === "GET") {
       try {
         const email = await authenticatedEmail(request, env);
-        const configured = (await configuredAccountCount(env)) > 0;
+        // A valid session already proves that private-account setup succeeded.
+        // Do not make a second D1 read just to report "configured": that extra
+        // read made a valid cached session fail when the free D1 read quota ran out.
+        const configured = email ? true : (await configuredAccountCount(env)) > 0;
         return Response.json({ authenticated: Boolean(email), configured, email }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ authenticated: false, configured: false, error: "Service d'authentification indisponible." }, { status: 503, headers: JSON_HEADERS });

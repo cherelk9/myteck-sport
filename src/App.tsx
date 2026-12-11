@@ -1215,6 +1215,7 @@ export default function App() {
       setLoginPassword("");
       window.location.reload();
     } catch (error) {
+      if (error instanceof TypeError) allowOfflineFallback = true;
       try {
         const locallyVerified = allowOfflineFallback && await verifyOfflineCredential(loginEmail, loginPassword);
         if (locallyVerified) {

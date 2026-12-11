@@ -1400,7 +1400,7 @@ export default function App() {
       const sportName=(sport:string)=>SPORT_CATALOG.find(item=>item.slug===sport)?.name??sport;
       const selectedSport=activeDownloadSport==="all"?null:activeDownloadSport;
       let groups:Array<{sport:string;tickets:TicketSnapshot[]}>|undefined;
-      let sections:Array<{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}>|undefined;
+      let sections:Array<{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>}>|undefined;
       const sportLabel=selectedSport?sportName(selectedSport):"Tous les sports";
       const getHistorySection=(sport:string,payload:{matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})=>{
         const matches=Array.isArray(payload.matches)?payload.matches:[];
@@ -1414,15 +1414,16 @@ export default function App() {
             teams.set(key,row);
           }
         }
-        return {title:sportName(sport),lines:[
+        return {title:sportName(sport),tables:[
+          {title:"Performance par équipe",headers:["Équipe","MJ","V","N","D","BP","BC"],rows:[...teams.values()].sort((a,b)=>b.played-a.played).map(row=>[row.name,String(row.played),String(row.won),String(row.drawn),String(row.lost),String(row.scored),String(row.conceded)])},
+          {title:"Rencontres archivées",headers:["Date","Compétition","Rencontre","Score"],rows:matches.map(match=>[match.date,match.competition,match.home+" – "+match.away,match.homeScore+" – "+match.awayScore])}
+        ],lines:[
           "Source : "+(payload.provider||"Historique sportif chargé"),
           "Période couverte : "+(payload.from||"non précisée")+" → "+(payload.to||"non précisée"),
           "Durée couverte : "+(payload.coverageDays??"non précisée")+" jour(s)",
           "Rencontres terminées analysées : "+matches.length,
           "Équipes évaluées : "+teams.size,
-          ...[...teams.values()].sort((a,b)=>b.played-a.played).map(row=>"Équipe : "+row.name+" · "+row.played+" matchs · "+row.won+" V · "+row.drawn+" N · "+row.lost+" D · "+row.scored+" marqués · "+row.conceded+" encaissés · moyenne "+(row.played?(row.scored/row.played).toFixed(2):"0")+" par match"),
-          "Détail des rencontres :",
-          ...matches.map(match=>match.date+" · "+match.competition+" · "+match.home+" "+match.homeScore+"–"+match.awayScore+" "+match.away)
+          "Données détaillées présentées dans les tableaux ci-dessous."
         ]};
       };
       if(activeDownloadKind==="predictions"){
@@ -1473,7 +1474,7 @@ export default function App() {
           }catch{/* use saved model/history data below */}
         }
         if(selected.length){
-          sections=selected.map((row):{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}|null=>{
+          sections=selected.map((row):{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>}|null=>{
             const data=row.payload as MModelInsights;
             if(!data?.summary)return null;
             return {title:sportName(row.sport),chart:{title:"Repères visuels des performances",items:[
@@ -1485,7 +1486,11 @@ export default function App() {
               ...(data.summary.homeWinPct==null?[]:[{label:"Victoire domicile",value:Number(data.summary.homeWinPct),display:Number(data.summary.homeWinPct).toFixed(1)+" %"}]),
               ...(data.summary.drawPct==null?[]:[{label:"Match nul",value:Number(data.summary.drawPct),display:Number(data.summary.drawPct).toFixed(1)+" %"}]),
               ...(data.summary.awayWinPct==null?[]:[{label:"Victoire extérieur",value:Number(data.summary.awayWinPct),display:Number(data.summary.awayWinPct).toFixed(1)+" %"}])
-            ]},lines:[
+            ]},tables:[
+              {title:"Équipes les mieux évaluées",headers:["Équipe","Note M","Matchs"],rows:data.topTeams.map(team=>[team.name,String(team.rating),String(team.matches)])},
+              {title:"Répartition par compétition",headers:["Compétition","Matchs","Moyenne"],rows:data.competitions.map(comp=>[comp.name,String(comp.matches),String(comp.averageScorePerMatch)])},
+              {title:"Pronostics du modèle",headers:["Rencontre","1","N","2"],rows:data.predictions.map(pred=>[pred.game,String(pred.homePct)+"%",pred.drawPct==null?"—":String(pred.drawPct)+"%",String(pred.awayPct)+"%"])}
+            ],lines:[
               "Modèle : "+(data.modelName||"M Sports")+" · "+(data.modelVersion||"version disponible"),
               "Algorithme : "+(data.algorithm||"non précisé"),
               "Généré le : "+(data.generatedAt?new Date(data.generatedAt).toLocaleString("fr-FR"):"date non précisée"),
@@ -1496,11 +1501,9 @@ export default function App() {
               "Compétitions couvertes : "+(data.summary.competitions??0),
               ...(data.summary.averageScorePerMatch==null?[]:["Moyenne de buts/points : "+data.summary.averageScorePerMatch]),
               ...(data.validation?["Précision de validation : "+data.validation.accuracyPct+"%","Échantillon de validation : "+data.validation.sampleCount,"Score Brier : "+data.validation.brierScore]:[]),
-              ...data.topTeams.map(team=>"Équipe : "+team.name+" · note "+team.rating+" · "+team.matches+" matchs"),
-              ...data.competitions.map(comp=>"Compétition : "+comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch),
-              ...data.predictions.map(pred=>"Pronostic du modèle : "+pred.game+" · "+pred.favorite+" · domicile "+pred.homePct+"%"+(pred.drawPct==null?"":" · nul "+pred.drawPct+"%")+" · extérieur "+pred.awayPct+"% · "+pred.explanation)
+              "Les équipes, compétitions et pronostics sont détaillés dans les tableaux ci-dessous."
             ]};
-          }).filter((section):section is {title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}=>Boolean(section&&section.lines.length));
+          }).filter((section):section is {title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>}=>Boolean(section&&(section.lines.length||section.tables?.some(table=>table.rows.length))));
         }
         if(!sections?.length){
           const history=await listModelSnapshots("history");

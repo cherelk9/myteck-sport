@@ -179,7 +179,8 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    }
    y+=3;
   }
- }else{
+ }
+ {
   const sections=input.sections??[];let completed=0;const total=sections.reduce((sum,s)=>sum+s.lines.length+1,0)||1;
   for(const section of sections){
    if(y+13>bottom)addPage();

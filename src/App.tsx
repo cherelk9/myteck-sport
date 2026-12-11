@@ -1504,7 +1504,26 @@ export default function App() {
           }
           sections=historyRows.map(row=>getHistorySection(row.sport,row.payload as {matches?:Array<{date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number}>;provider?:string;from?:string;to?:string;coverageDays?:number})).filter(section=>section.lines.length>5);
         }
-        if(!sections?.length)throw new Error("Aucune statistique n’est encore enregistrée pour ce sport. Ouvre d’abord M Statistics ou la page Statistiques, puis réessaie.");
+        // Add the same period-specific prediction cards to the complete statistics report.
+        const predictionArchives=await listArchivedPredictions();
+        const predictionGroups=new Map<string,{sport:string;period:"today"|"3days"|"week";picks:TicketSnapshot["items"]}>();
+        for(const archive of predictionArchives.filter(item=>!selectedSport||item.sport===selectedSport)){
+          const period=archive.period==="3days"||archive.period==="week"?archive.period:"today";
+          const key=archive.sport+"::"+period;
+          const group=predictionGroups.get(key)??{sport:archive.sport,period,picks:[]};
+          const periodPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):(archive.picks??[]);
+          group.picks.push(...periodPicks);
+          predictionGroups.set(key,group);
+        }
+        const periodTicketGroups=[...predictionGroups.values()].map(group=>({
+          sport:sportName(group.sport),
+          period:group.period,
+          tickets:createCompleteTicketSnapshots([...new Map(group.picks.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick])).values()])
+            .filter(ticket=>ticket.id!=="all")
+            .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
+        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
+        if(periodTicketGroups.length)groups=periodTicketGroups;
+        if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");
       }else if(downloadKind==="bilan"){
         const historySnapshots=await listModelSnapshots("bilan");
         let rows=historySnapshots.filter(row=>!selectedSport||row.sport===selectedSport).flatMap(row=>Array.isArray(row.payload)?row.payload as typeof aiCenterHistory:[]);

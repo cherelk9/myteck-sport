@@ -1383,22 +1383,22 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .download-hub-button.is-downloading{animation:downloadHubPulse 1.2s ease-in-out infinite}
 .download-hub-button.is-done{background:var(--accent);color:#fff;animation:downloadHubDone .38s ease-out}
 .download-hub-button.is-done::before{background:var(--accent)}
-.download-hub-menu{position:absolute;z-index:150;top:calc(100% + 12px);right:0;width:min(354px,calc(100vw - 28px));max-height:min(72dvh,610px);display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(217,229,220,.95);border-radius:19px;background:rgba(255,255,255,.97);color:var(--ink);box-shadow:0 22px 65px rgba(20,43,29,.17),inset 0 1px 0 rgba(255,255,255,.95);backdrop-filter:blur(22px) saturate(155%);-webkit-backdrop-filter:blur(22px) saturate(155%);animation:downloadHubMenuIn .16s ease-out}
-.download-hub-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 17px 13px;border-bottom:1px solid #edf2ee;background:linear-gradient(135deg,#fff,#f7fbf8)}
+.download-hub-menu{position:fixed;z-index:150;top:50%;left:50%;right:auto;width:min(354px,calc(100vw - 32px));max-height:min(72dvh,610px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:19px;background:rgba(255,255,255,.97);color:var(--ink);box-shadow:20px 0 55px rgba(20,32,48,.14);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);transform:translate(-50%,-50%);transform-origin:center;animation:downloadHubMenuIn .2s cubic-bezier(.2,.75,.25,1) both}
+.download-hub-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 17px 13px;border-bottom:1px solid var(--line);background:rgba(247,248,250,.72)}
 .download-hub-head>div{display:grid;gap:4px}
 .download-hub-head span{color:var(--accent);font-size:8px;font-weight:900;letter-spacing:.14em}
 .download-hub-head b{color:#1b2d22;font:800 15px Manrope,sans-serif;letter-spacing:-.025em}
 .download-hub-head>button{width:29px;height:29px;display:grid;place-items:center;border:1px solid #e7eee9;border-radius:50%;background:#fff;color:#718076;font-size:19px;line-height:1}
-.download-hub-options{display:grid;gap:7px;padding:12px;overflow:auto;overscroll-behavior:contain}
-.download-hub-options>button:not(.download-hub-back){width:100%;min-height:58px;display:flex;align-items:center;gap:11px;padding:9px 11px;border:1px solid #e9efeb;border-radius:13px;background:#fff;color:var(--ink);text-align:left;cursor:pointer;transition:background .16s ease,border-color .16s ease,transform .16s ease}
-.download-hub-options>button:not(.download-hub-back):hover{border-color:#cfe1d5;background:#f5faf6;transform:translateY(-1px)}
-.download-hub-options>button>i{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;border-radius:11px;background:#edf5ef;color:var(--accent);font-size:16px;font-style:normal;font-weight:850}
+.download-hub-options{width:100%;min-width:0;box-sizing:border-box;display:grid;gap:7px;padding:12px;overflow:auto;overscroll-behavior:contain}
+.download-hub-options>button:not(.download-hub-back){width:100%;min-width:0;min-height:58px;box-sizing:border-box;display:flex;align-items:center;gap:11px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:rgba(255,255,255,.92);color:#455166;text-align:left;cursor:pointer;transition:background .18s ease,border-color .18s ease,transform .18s ease}
+.download-hub-options>button:not(.download-hub-back):hover{border-color:var(--line);background:var(--accent-soft);color:var(--accent);transform:translateY(-1px)}
+.download-hub-options>button>i{width:31px;height:31px;flex:0 0 31px;display:grid;place-items:center;border-radius:9px;background:#f0f3f5;color:#667286;font-size:15px;font-style:normal;font-weight:850}
 .download-hub-options>button>span{min-width:0;flex:1;display:grid;gap:3px}
-.download-hub-options>button>span>b{color:#24362a;font-size:11px;font-weight:850}
-.download-hub-options>button>span>small{color:#7c897f;font-size:9px;line-height:1.35}
+.download-hub-options>button>span>b{color:inherit;font-size:11px;font-weight:750}
+.download-hub-options>button>span>small{color:#8a94a3;font-size:9px;line-height:1.35}
 .download-hub-options>button>em{color:#9aa79e;font-size:20px;font-style:normal;line-height:1}
-.download-hub-options .download-hub-back{justify-self:start;margin:0 0 2px;padding:5px 8px;border:0;border-radius:8px;background:transparent;color:var(--accent);font-size:10px;font-weight:850;text-align:left}
-.download-hub-options .download-hub-back:hover{background:#edf5ef}
+.download-hub-options .download-hub-back{justify-self:start;width:auto;min-height:32px;margin:0 0 2px;padding:6px 9px;border:0;border-radius:9px;background:transparent;color:var(--accent);font-size:10px;font-weight:800;text-align:left;transition:background .18s ease}
+.download-hub-options .download-hub-back:hover{background:var(--accent-soft)}
 .download-hub-sports{grid-template-columns:1fr 1fr;gap:7px}
 .download-hub-sports .download-hub-back{grid-column:1/-1}
 .download-hub-sports>button:not(.download-hub-back){min-height:53px;padding:8px}
@@ -1406,15 +1406,15 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .download-hub-sports>button>span>b{font-size:10px}
 .download-hub-sports>button>span>small{font-size:8px}
 .download-sport-mark{font-size:12px!important}
-.download-hub-status{display:grid;grid-template-columns:1fr auto;gap:7px 10px;align-items:center;padding:11px 15px 2px;border-top:1px solid #edf2ee}
-.download-hub-progress{height:5px;overflow:hidden;border-radius:20px;background:#e8efe9}
-.download-hub-progress span{height:100%;display:block;border-radius:20px;background:linear-gradient(90deg,#176b52,#58a77b);transition:width .2s ease}
+.download-hub-status{display:grid;grid-template-columns:1fr auto;gap:7px 10px;align-items:center;padding:11px 15px 2px;border-top:1px solid var(--line)}
+.download-hub-progress{height:5px;overflow:hidden;border-radius:20px;background:#edf0f3}
+.download-hub-progress span{height:100%;display:block;border-radius:20px;background:var(--accent);transition:width .2s ease}
 .download-hub-status>b{color:var(--accent);font-size:10px}
 .download-hub-status>small{grid-column:1/-1;color:#77847b;font-size:9px;line-height:1.4}
 .download-hub-library{align-self:center;margin:2px 12px 12px;padding:8px 10px;border:0;border-radius:9px;background:transparent;color:#728077;font-size:9px;font-weight:750}
-.download-hub-library:hover{background:#f0f6f1;color:var(--accent)}
-@keyframes downloadHubMenuIn{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.download-hub-library:hover{background:var(--accent-soft);color:var(--accent)}
+@keyframes downloadHubMenuIn{from{opacity:0;transform:translate(-50%,-47%) scale(.985)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
 @keyframes downloadHubPulse{50%{box-shadow:0 0 0 5px rgba(23,107,82,.09)}}
 @keyframes downloadHubDone{0%{transform:scale(.9)}55%{transform:scale(1.08)}100%{transform:scale(1)}}
-@media(max-width:700px){.download-hub-button{width:36px;height:36px;min-width:36px}.download-hub-menu{top:calc(100% + 10px);right:-43px;width:min(354px,calc(100vw - 20px));max-height:76dvh}.download-hub-head{padding:14px 15px 12px}}
+@media(max-width:700px){.download-hub-button{width:36px;height:36px;min-width:36px}.download-hub-menu{position:fixed;top:50%;left:50%;right:auto;width:min(354px,calc(100vw - 28px));max-height:76dvh;transform:translate(-50%,-50%)}.download-hub-head{padding:14px 15px 12px}}
 @media(prefers-reduced-motion:reduce){.download-hub-button,.download-hub-menu,.download-hub-options>button{animation:none!important;transition:none!important}}

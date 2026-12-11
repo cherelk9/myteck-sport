@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineAccessGrant, clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -1372,6 +1372,7 @@ function App() {
 
   const logout = async () => {
     clearOfflineSession();
+    await clearOfflineAccessGrant().catch(() => undefined);
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch { /* cookie expires on server if the request reaches it */ }
     window.location.reload();
   };

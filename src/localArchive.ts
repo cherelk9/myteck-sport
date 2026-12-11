@@ -115,11 +115,17 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
  const addPage=()=>{footer();pdf.addPage();page++;header();y=32;};
  const periodName=(value?:string)=>value==="today"?"PRONOSTIC DU JOUR":value==="3days"?"PRONOSTIC · 3 JOURS":value==="week"?"PRONOSTIC DE LA SEMAINE":(value||"PRONOSTICS").toLocaleUpperCase("fr-FR");
  header();
- pdf.setFont("helvetica","bold");pdf.setFontSize(18);pdf.setTextColor(...ink);pdf.text(input.title,m,y);y+=7;
- pdf.setFont("helvetica","normal");pdf.setFontSize(7.5);pdf.setTextColor(...muted);
- const subtitleLines=pdf.splitTextToSize(input.subtitle,W-2*m);pdf.text(subtitleLines,m,y);y+=subtitleLines.length*3.6+2;
- const meta=[input.sport,input.period].filter(Boolean).join("  ·  ");
- if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=5;}
+ if(input.ticketGroups?.length){
+  const periodBadge=(input.period||"PRONOSTICS").split(" · ")[0];
+  pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,10,1.8,1.8,"F");
+  pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...accent);pdf.text(periodBadge,m+3,y+6.5);
+  y+=14;
+ }else{
+  pdf.setFont("helvetica","normal");pdf.setFontSize(7);pdf.setTextColor(...muted);
+  const subtitleLines=pdf.splitTextToSize(input.subtitle,W-2*m);pdf.text(subtitleLines,m,y);y+=subtitleLines.length*3.4+3;
+  const meta=[input.sport,input.period].filter(Boolean).join("  ·  ");
+  if(meta){pdf.setFont("helvetica","bold");pdf.setFontSize(6.2);pdf.setTextColor(...accent);pdf.text(pdf.splitTextToSize(meta,W-2*m),m,y);y+=5;}
+ }
  if(input.ticketGroups?.length){
   const groups=input.ticketGroups.filter(group=>group.tickets.length>0);
   let completed=0;const total=groups.reduce((n,g)=>n+g.tickets.reduce((sum,t)=>sum+t.items.length,0),0)||1;

@@ -1285,15 +1285,24 @@ function App() {
     // network request. Authenticate only against this device's saved verifier.
     if (!navigator.onLine) {
       try {
-        const locallyVerified = await verifyOfflineCredential(email, loginPassword);
-        if (locallyVerified) {
+        const grantedEmail = await findOfflineAccessGrantEmail(email);
+        if (grantedEmail === email) {
           setAuthEmail(email);
           saveOfflineSession(email);
           setLoginPassword("");
           setAuthStatus("offline-authenticated");
           setLoginError("");
         } else {
-          setLoginError("Aucun identifiant hors ligne valide n’est enregistré sur cet appareil pour ce compte. Reconnecte-toi une fois à Internet avec ce compte pour préparer l’accès local.");
+          const locallyVerified = await verifyOfflineCredential(email, loginPassword);
+          if (locallyVerified) {
+            setAuthEmail(email);
+            saveOfflineSession(email);
+            setLoginPassword("");
+            setAuthStatus("offline-authenticated");
+            setLoginError("");
+          } else {
+            setLoginError("Aucune autorisation hors ligne valide n’est encore synchronisée pour ce compte sur cet appareil. Connecte-toi une fois à Internet pour la récupérer automatiquement.");
+          }
         }
       } catch {
         setLoginError("Le stockage sécurisé local est inaccessible sur cet appareil. Réessaie dans le navigateur habituel, sans navigation privée.");
@@ -1331,6 +1340,15 @@ function App() {
         || /load failed|failed to fetch|networkerror|network request failed/i.test(error instanceof Error ? error.message : String(error));
       if (networkFailure) {
         try {
+          const grantedEmail = await findOfflineAccessGrantEmail(email);
+          if (grantedEmail === email) {
+            setAuthEmail(email);
+            saveOfflineSession(email);
+            setLoginPassword("");
+            setAuthStatus("offline-authenticated");
+            setLoginError("");
+            return;
+          }
           const locallyVerified = await verifyOfflineCredential(email, loginPassword);
           if (locallyVerified) {
             setAuthEmail(email);
@@ -1340,7 +1358,7 @@ function App() {
             setLoginError("");
             return;
           }
-          setLoginError("Internet est inaccessible et aucun identifiant hors ligne valide n’est enregistré sur cet appareil. Reconnecte-toi une fois en ligne avec ce compte pour activer l’accès automatique hors ligne.");
+          setLoginError("Aucune autorisation hors ligne valide n’est encore synchronisée pour ce compte sur cet appareil. Connecte-toi une fois en ligne pour la récupérer automatiquement.");
         } catch {
           setLoginError("Internet est inaccessible et le stockage sécurisé local ne peut pas être lu. Réessaie dans le navigateur où tu as déjà utilisé MYTECK SPORT.");
         }

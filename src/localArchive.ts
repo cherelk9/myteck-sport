@@ -18,7 +18,7 @@ export type PredictionArchive = {
   picks:TicketPick[];tickets:TicketSnapshot[];
 };
 export type ModelSnapshot = {id:string;sport:string;kind:"statistics"|"bilan"|"analysis"|"history"|"predictions"|"overview"|"ratings"|"model-status";savedAt:string;payload:unknown};
-export type LocalDocument = {id:string;name:string;kind:"predictions"|"statistics"|"bilan"|"analysis";sport:string;createdAt:string;blob:Blob;size:number};
+export type LocalDocument = {id:string;name:string;kind:"predictions"|"statistics"|"combined"|"basic-statistics"|"bilan"|"analysis";sport:string;createdAt:string;blob:Blob;size:number};
 function openArchive():Promise<IDBDatabase>{
   if(!("indexedDB" in window))return Promise.reject(new Error("Le stockage local n’est pas disponible sur cet appareil."));
   return new Promise((resolve,reject)=>{

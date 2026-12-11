@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { OFFLINE_TTL_MS, firstSeenExpiry, formatAge } from "./offlineDb";
 
 describe("MYTECK SPORT offline data policy", () => {
-  it("keeps local records for exactly 48 hours", () => {
-    expect(OFFLINE_TTL_MS).toBe(48 * 60 * 60 * 1000);
+  it("keeps local snapshots until the user clears browser storage", () => {
+    expect(OFFLINE_TTL_MS).toBe(Number.MAX_SAFE_INTEGER);
   });
 
-  it("does not extend a record lifetime when live scores refresh", () => {
-    const firstExpiry = Date.now() + OFFLINE_TTL_MS;
-    expect(firstSeenExpiry(firstExpiry, Date.now() + 60_000)).toBe(firstExpiry);
-    expect(firstSeenExpiry(undefined, 1234)).toBe(1234 + OFFLINE_TTL_MS);
+  it("never expires a snapshot during a refresh or after a new save", () => {
+    const previousExpiry = Date.now() + 48 * 60 * 60 * 1000;
+    expect(firstSeenExpiry(previousExpiry, Date.now() + 60_000)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(firstSeenExpiry(undefined, 1234)).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it("shows a readable age for stored snapshots", () => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { hasOfflineCredentials, saveOfflineCredential, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineSession, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -865,18 +865,39 @@ export default function App() {
         const payload = await response.json() as { authenticated?: boolean; configured?: boolean; email?: string };
         if (!response.ok) throw new Error("Auth status unavailable");
         if (cancelled) return;
-        if (payload.authenticated) { setAuthEmail(payload.email || ""); setAuthStatus("authenticated"); }
-        else setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
+        if (payload.authenticated) {
+          const acceptedEmail = (payload.email || "").trim().toLowerCase();
+          if (acceptedEmail) saveOfflineSession(acceptedEmail);
+          setAuthEmail(acceptedEmail);
+          setAuthStatus("authenticated");
+          setLoginError("");
+        } else {
+          const [trustedLocalEmail, localReady] = await Promise.all([Promise.resolve(readOfflineSession()), hasOfflineCredentials()]);
+          if (localReady && trustedLocalEmail) {
+            // Keep the locally verified workspace open; a missing remote cookie is not a reason to erase local access.
+            setAuthEmail(trustedLocalEmail);
+            setAuthStatus("offline-authenticated");
+            if (navigator.onLine) setLoginError("Connexion rétablie : confirme ton identité avec ton mot de passe pour réactiver la session serveur. Tes archives locales restent accessibles.");
+          } else {
+            setAuthStatus(payload.configured ? "anonymous" : "unconfigured");
+          }
+        }
       })
       .catch(async () => {
         if (cancelled) return;
-        const localReady = await hasOfflineCredentials();
+        const [localReady, trustedLocalEmail] = await Promise.all([hasOfflineCredentials(), Promise.resolve(readOfflineSession())]);
         if (cancelled) return;
-        setAuthStatus(localReady ? "anonymous" : "unavailable");
-        if (localReady) setLoginError("Service distant indisponible. Tu peux utiliser la vérification locale de cet appareil.");
+        if (localReady && trustedLocalEmail) {
+          setAuthEmail(trustedLocalEmail);
+          setAuthStatus("offline-authenticated");
+          setLoginError("Mode local activé : tes archives restent accessibles. Les opérations serveur reprendront après vérification en ligne.");
+        } else {
+          setAuthStatus(localReady ? "anonymous" : "unavailable");
+          if (localReady) setLoginError("Service distant indisponible. Tu peux utiliser la vérification locale de cet appareil.");
+        }
       });
     return () => { cancelled = true; };
-  }, [authRetry]);
+  }, [authRetry, reconnectNonce]);
 
   useEffect(() => {
     if (authStatus === "loading" || authStatus === "anonymous" || authStatus === "unavailable") return;
@@ -1209,7 +1230,7 @@ export default function App() {
       }
       if (!payload.authenticated) throw new Error(payload.error || "Connexion refusée.");
       const acceptedEmail = payload.email || loginEmail.trim();
-      try { await saveOfflineCredential(acceptedEmail, loginPassword); }
+      try { await saveOfflineCredential(acceptedEmail, loginPassword); saveOfflineSession(acceptedEmail); }
       catch (storageError) { console.warn("Local offline sign-in could not be prepared", storageError); }
       setAuthEmail(acceptedEmail);
       setLoginPassword("");
@@ -1220,6 +1241,7 @@ export default function App() {
         const locallyVerified = allowOfflineFallback && await verifyOfflineCredential(loginEmail, loginPassword);
         if (locallyVerified) {
           setAuthEmail(loginEmail.trim().toLowerCase());
+          saveOfflineSession(loginEmail.trim().toLowerCase());
           setLoginPassword("");
           setAuthStatus("offline-authenticated");
           setLoginError("");
@@ -1231,6 +1253,7 @@ export default function App() {
   };
 
   const logout = async () => {
+    clearOfflineSession();
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch { /* cookie expires on server if the request reaches it */ }
     window.location.reload();
   };
@@ -1395,18 +1418,26 @@ export default function App() {
       if(downloadKind==="predictions"){
         const archives=await listArchivedPredictions();
         const selected=archives.filter(item=>!selectedSport||item.sport===selectedSport);
-        if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostics pour charger et enregistrer les tickets.");
-        const picksBySport=new Map<string,TicketSnapshot["items"]>();
+        if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostic IA et laisse charger les tickets.");
+        const picksBySportPeriod=new Map<string,{sport:string;period:"today"|"3days"|"week";picks:TicketSnapshot["items"]}>();
         for(const archive of selected){
-          const current=picksBySport.get(archive.sport)??[];
+          const period=archive.period==="3days"||archive.period==="week"?archive.period:"today";
+          const key=archive.sport+"::"+period;
+          const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,picks:[]};
           const archivedPicks=Array.isArray(archive.picks)?archive.picks:[];
           const ticketPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):[];
-          current.push(...(archivedPicks.length?archivedPicks:ticketPicks));
-          picksBySport.set(archive.sport,current);
+          group.picks.push(...(archivedPicks.length?archivedPicks:ticketPicks));
+          picksBySportPeriod.set(key,group);
         }
-        groups=[...picksBySport.entries()].map(([sport,picks])=>({sport:sportName(sport),tickets:createCompleteTicketSnapshots(picks)}));
-        const completeCount=groups.reduce((sum,group)=>sum+(group.tickets.find(ticket=>ticket.id==="all")?.items.length??0),0);
-        if(!completeCount)throw new Error("L’archive contient des tickets, mais aucun pronostic exploitable. Recharge les pronostics IA et réessaie.");
+        groups=[...picksBySportPeriod.values()].map(group=>({
+          sport:sportName(group.sport),
+          period:group.period,
+          // Four profiles, matching the four horizontally swipeable cards in the app.
+          tickets:createCompleteTicketSnapshots(group.picks)
+            .filter(ticket=>ticket.id!=="all")
+            .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
+        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
+        if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
       }else if(downloadKind==="statistics"){
 
         const snapshots=await listModelSnapshots("statistics");
@@ -1923,7 +1954,7 @@ export default function App() {
           <button type="submit">Enregistrer mon profil</button>{profileSaved && <span className="profile-saved">Profil enregistré sur cet appareil ✓</span>}
         </form>}
         {profileSaved && <span className="profile-saved profile-saved-outside">Profil enregistré sur cet appareil ✓</span>}
-        <div className="profile-security-note">{authStatus === "offline-authenticated" ? "Session locale vérifiée sur cet appareil : " + authEmail + ". Les données archivées restent disponibles ; les actions nécessitant le serveur sont suspendues." : authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
+        <div className="profile-security-note">{authStatus === "offline-authenticated" ? "Session locale vérifiée sur cet appareil : " + authEmail + ". Les archives restent accessibles. " + (online ? "Internet est rétabli, mais le serveur n’a pas confirmé de session active : reconnecte-toi avec ton mot de passe pour réactiver les fonctions serveur." : "Les actions nécessitant le serveur sont suspendues jusqu’au retour du réseau.") : authStatus === "authenticated" ? "Session privée active : " + authEmail + ". Seuls les comptes enregistrés dans la base d’authentification peuvent ouvrir cet espace." : "Le contrôle d’accès privé sera activé dès que les deux comptes auront été enregistrés. Aucun mot de passe n’est stocké dans le code source."}</div>{authStatus === "offline-authenticated" && online && <button className="profile-logout" onClick={()=>{clearOfflineSession();setAuthStatus("anonymous");setLoginError("Saisis ton mot de passe pour confirmer ton identité auprès du serveur.");}}>Confirmer mon identité en ligne</button>}{authStatus !== "offline-authenticated" && authStatus === "authenticated" && <button className="profile-logout" onClick={()=>void logout()}>Se déconnecter</button>}
       </section>}
       {activePage === "news" && <section className="news-page section" id="news">
         <div className="news-hero"><div className="eyebrow">ACTUALITÉS SPORTIVES · SOURCES ÉDITORIALES</div><h1>Le sport <span>en mouvement.</span></h1><p>Informations, blessures et actualités publiées par les médias. Chaque article conserve son lien et sa source d'origine.</p></div>

@@ -1,4 +1,4 @@
-export const OFFLINE_TTL_MS = 48 * 60 * 60 * 1000;
+export const OFFLINE_TTL_MS = Number.MAX_SAFE_INTEGER;
 const DB_NAME = "myteck-sport-local";
 const STORE = "daily-snapshots";
 
@@ -16,8 +16,8 @@ export interface DaySnapshot<T> {
   payload: { matches: T[]; events: T[]; [key: string]: unknown };
   savedAt: number;
 }
-export function firstSeenExpiry(existingExpiry: number | undefined, now: number): number {
-  return existingExpiry ?? now + OFFLINE_TTL_MS;
+export function firstSeenExpiry(existingExpiry: number | undefined, _now: number): number {
+  return Math.max(existingExpiry ?? 0, OFFLINE_TTL_MS);
 }
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -40,8 +40,8 @@ function itemKey(item: Record<string, unknown>, sport: string, day: string, buck
 }
 
 /**
- * Store each fixture independently. Its 48-hour expiry is fixed on first
- * observation, so refreshing live scores never makes old records immortal.
+ * Store each fixture independently and keep it on this device indefinitely.
+ * A record is only removed when the user clears this app's browser storage.
  */
 export async function saveDaySnapshot<T>(sport: string, day: string, payload: { matches?: T[]; events?: T[]; [key: string]: unknown }): Promise<void> {
   if (!("indexedDB" in window)) return;
@@ -58,7 +58,7 @@ export async function saveDaySnapshot<T>(sport: string, day: string, payload: { 
       records.push({
         key: itemKey(record, sport, day, bucket, index),
         sport, day, bucket, item, metadata,
-        savedAt: now, expiresAt: now + OFFLINE_TTL_MS
+        savedAt: now, expiresAt: Number.MAX_SAFE_INTEGER
       });
     });
   }
@@ -94,7 +94,7 @@ export async function readDaySnapshot<T>(sport: string, day: string): Promise<Da
       const cursor = request.result;
       if (!cursor) return;
       const value = cursor.value as Snapshot<T>;
-      if (value.sport === sport && value.day === day && value.expiresAt > Date.now()) found.push(value);
+      if (value.sport === sport && value.day === day) found.push(value);
       cursor.continue();
     };
     tx.oncomplete = () => resolve(found);
@@ -114,6 +114,8 @@ export async function readDaySnapshot<T>(sport: string, day: string): Promise<Da
 }
 
 export async function pruneExpiredSnapshots(): Promise<void> {
+  // Keep locally cached fixtures and results available across outages.
+  // Records are only removed when the user clears this app's browser storage.
   if (!("indexedDB" in window)) return;
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
@@ -122,7 +124,8 @@ export async function pruneExpiredSnapshots(): Promise<void> {
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return;
-      if ((cursor.value as Snapshot<unknown>).expiresAt <= Date.now()) cursor.delete();
+      const value = cursor.value as Snapshot<unknown>;
+      if (value.expiresAt !== Number.MAX_SAFE_INTEGER) cursor.update({ ...value, expiresAt: Number.MAX_SAFE_INTEGER });
       cursor.continue();
     };
     tx.oncomplete = () => resolve();

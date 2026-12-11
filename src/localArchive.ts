@@ -133,7 +133,7 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    const color=ticketAccent(ticket.id),pad=4,inner=w-2*pad;
    const itemRows=ticket.items.length?ticket.items:[];
    const estimated=itemRows.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,inner-2);const detail=[pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  ");const details=pdf.splitTextToSize(detail,inner-2);const metrics=["M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%"),"Cote réelle "+(pick.bookmakerOdds==null?"—":"x"+Number(pick.bookmakerOdds).toFixed(2)), "Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2))].join("   ·   ");const metricLines=pdf.splitTextToSize(metrics,inner-2);return sum+Math.max(10,3+title.length*2.55+details.length*2.25+metricLines.length*2.2+2);},0);
-   const headerH=24,totalsH=17,emptyH=itemRows.length?0:18,cardH=headerH+estimated+totalsH+emptyH+5;
+   const headerH=22,totalsH=15,emptyH=itemRows.length?0:16,cardH=headerH+estimated+totalsH+emptyH+5;
    pdf.setFillColor(255,255,255);pdf.setDrawColor(...line);pdf.setLineWidth(.35);pdf.roundedRect(x,top,w,cardH,2,2,"FD");
    pdf.setFillColor(...color);pdf.roundedRect(x,top,w,2.2,1,1,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(6);pdf.setTextColor(...color);pdf.text(ticket.tag.toLocaleUpperCase("fr-FR"),x+pad,top+7);
@@ -148,7 +148,7 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     const title=pdf.splitTextToSize((index+1)+". "+pick.game,inner-2);
     const detail=pdf.splitTextToSize([pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  "),inner-2);
     const metrics=pdf.splitTextToSize("M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+"%")+"   ·   Cote réelle "+(pick.bookmakerOdds==null?"—":"x"+Number(pick.bookmakerOdds).toFixed(2))+"   ·   Cote juste "+(pick.fairOdds==null?"—":"x"+Number(pick.fairOdds).toFixed(2)),inner-2);
-    const rowH=Math.max(10,3+title.length*2.55+detail.length*2.25+metrics.length*2.2+2);
+    const rowH=Math.max(8.5,2.2+title.length*2.1+detail.length*1.9+metrics.length*1.8+1);
     if(index%2===0){pdf.setFillColor(247,250,248);pdf.rect(x+1.2,cy,w-2.4,rowH,"F");}
     pdf.setFont("helvetica","bold");pdf.setFontSize(5.6);pdf.setTextColor(...ink);pdf.text(title,x+pad,cy+3);
     let ty=cy+3+title.length*2.55;
@@ -171,7 +171,7 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    if(y+12>bottom)addPage();drawGroupHeading(group);
    for(let index=0;index<tickets.length;index+=2){
     const pair=tickets.slice(index,index+2),colW=(W-2*m-gap)/2;
-    const estimate=(ticket:TicketSnapshot)=>24+ticket.items.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,colW-12);const detail=pdf.splitTextToSize([pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  "),colW-12);const metrics=pdf.splitTextToSize("M "+(pick.modelProbabilityPct??"—")+"% · Réelle "+(pick.bookmakerOdds??"—")+" · Juste "+(pick.fairOdds??"—"),colW-12);return sum+Math.max(10,5+title.length*2.55+detail.length*2.25+metrics.length*2.2);},0)+17;
+    const estimate=(ticket:TicketSnapshot)=>22+ticket.items.reduce((sum,pick)=>{const title=pdf.splitTextToSize(pick.game,colW-12);const detail=pdf.splitTextToSize([pick.competition,[pick.market,pick.selection].filter(Boolean).join(" · ")].filter(Boolean).join("  |  "),colW-12);const metrics=pdf.splitTextToSize("M "+(pick.modelProbabilityPct??"—")+"% · Réelle "+(pick.bookmakerOdds??"—")+" · Juste "+(pick.fairOdds??"—"),colW-12);return sum+Math.max(8.5,2.2+title.length*2.1+detail.length*1.9+metrics.length*1.8+1);},0)+20;
     const cardH=Math.max(...pair.map(estimate));
     if(y+cardH>bottom){addPage();drawGroupHeading(group);}
     const top=y;pair.forEach((ticket,column)=>drawCard(ticket,m+column*(colW+gap),top,colW));

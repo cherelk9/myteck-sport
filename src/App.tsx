@@ -1429,26 +1429,34 @@ export default function App() {
         const archives=await listArchivedPredictions();
         const selected=archives.filter(item=>(!selectedSport||item.sport===selectedSport)&&item.period===activeDownloadPeriod);
         if(!selected.length)throw new Error("Aucun pronostic IA archivé pour cette sélection. Ouvre d’abord la page Pronostic IA et laisse charger les tickets.");
-        const picksBySportPeriod=new Map<string,{sport:string;period:"today"|"3days"|"week";picks:TicketSnapshot["items"]}>();
+        const periodStart=Date.now();
+        const periodEnd=activeDownloadPeriod==="today"?(()=>{const end=new Date();end.setHours(24,0,0,0);return end.getTime();})():periodStart+(activeDownloadPeriod==="3days"?3:7)*86400000;
+        const isInsideSelectedPeriod=(pick:TicketSnapshot["items"][number])=>{const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN;return Number.isFinite(stamp)&&stamp>=periodStart&&stamp<periodEnd;};
+        const picksBySportPeriod=new Map<string,{sport:string;period:"today"|"3days"|"week";tickets:Map<string,TicketSnapshot> }>();
         for(const archive of selected){
           const period=archive.period==="3days"||archive.period==="week"?archive.period:"today";
           const key=archive.sport+"::"+period;
-          const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,picks:[]};
-          const archivedPicks=Array.isArray(archive.picks)?archive.picks:[];
-          const hasSavedPeriodTickets=Array.isArray(archive.tickets);
-          const ticketPicks=hasSavedPeriodTickets?archive.tickets.flatMap(ticket=>ticket.items??[]):archivedPicks;
-          // Saved ticket snapshots are already filtered to the selected period in the app.
-          group.picks.push(...ticketPicks);
+          const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,tickets:new Map<string,TicketSnapshot>()};
+          if(Array.isArray(archive.tickets)&&archive.tickets.length){
+            for(const ticket of archive.tickets){
+              const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
+              const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
+              for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);
+              group.tickets.set(ticket.id,{...previous,items:[...merged.values()]});
+            }
+          }else{
+            const fallback=createCompleteTicketSnapshots((archive.picks??[]).filter(isInsideSelectedPeriod)).filter(ticket=>ticket.id!=="all");
+            for(const ticket of fallback)group.tickets.set(ticket.id,ticket);
+          }
           picksBySportPeriod.set(key,group);
         }
         groups=[...picksBySportPeriod.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
-          // Four profiles, matching the four horizontally swipeable cards in the app.
-          tickets:createCompleteTicketSnapshots([...new Map(group.picks.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick])).values()])
-            .filter(ticket=>ticket.id!=="all")
+          // Preserve the exact four ticket profiles saved by the app, including empty profiles.
+          tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
+        })).filter(group=>group.tickets.length===4);
         if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
       }else if(activeDownloadKind==="statistics"||activeDownloadKind==="combined"||activeDownloadKind==="basic-statistics"){
 
@@ -1515,22 +1523,28 @@ export default function App() {
         // Include prediction cards only when explicitly requested as a combined report.
         if(activeDownloadKind==="combined"){
         const predictionArchives=await listArchivedPredictions();
-        const predictionGroups=new Map<string,{sport:string;period:"today"|"3days"|"week";picks:TicketSnapshot["items"]}>();
+        const periodStart=Date.now();
+        const periodEnd=activeDownloadPeriod==="today"?(()=>{const end=new Date();end.setHours(24,0,0,0);return end.getTime();})():periodStart+(activeDownloadPeriod==="3days"?3:7)*86400000;
+        const isInsideSelectedPeriod=(pick:TicketSnapshot["items"][number])=>{const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN;return Number.isFinite(stamp)&&stamp>=periodStart&&stamp<periodEnd;};
+        const predictionGroups=new Map<string,{sport:string;period:"today"|"3days"|"week";tickets:Map<string,TicketSnapshot>}>();
         for(const archive of predictionArchives.filter(item=>(!selectedSport||item.sport===selectedSport)&&item.period===activeDownloadPeriod)){
-          const period=archive.period==="3days"||archive.period==="week"?archive.period:"today";
+          const period=archive.period;
           const key=archive.sport+"::"+period;
-          const group=predictionGroups.get(key)??{sport:archive.sport,period,picks:[]};
-          const periodPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):(archive.picks??[]);
-          group.picks.push(...periodPicks);
+          const group=predictionGroups.get(key)??{sport:archive.sport,period,tickets:new Map<string,TicketSnapshot>()};
+          for(const ticket of archive.tickets??[]){
+            const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
+            const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
+            for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);
+            group.tickets.set(ticket.id,{...previous,items:[...merged.values()]});
+          }
           predictionGroups.set(key,group);
         }
         const periodTicketGroups=[...predictionGroups.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
-          tickets:createCompleteTicketSnapshots([...new Map(group.picks.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick])).values()])
-            .filter(ticket=>ticket.id!=="all")
+          tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
+        })).filter(group=>group.tickets.length===4);
         if(periodTicketGroups.length)groups=periodTicketGroups;
         }
         if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");
@@ -1577,9 +1591,10 @@ export default function App() {
           return {title:sportName(row.sport),lines:["Date : "+data.date,"Source : "+data.provider,"Rencontres analysées : "+data.matchCount,"Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),...String(data.analysis||"").split(/\n+/).filter(Boolean)]};
         });
       }
-      const title=activeDownloadKind==="predictions"?"Pronostics IA":activeDownloadKind==="statistics"?"Statistiques IA":activeDownloadKind==="combined"?"Pronostics et statistiques":activeDownloadKind==="basic-statistics"?"Statistiques simples":activeDownloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports";
+      const periodLabel=activeDownloadPeriod==="today"?"du jour":activeDownloadPeriod==="3days"?"des 3 jours":"de la semaine";
+      const title=activeDownloadKind==="predictions"?"Pronostics IA "+periodLabel:activeDownloadKind==="statistics"?"Statistiques IA":activeDownloadKind==="combined"?"Pronostics et statistiques "+periodLabel:activeDownloadKind==="basic-statistics"?"Statistiques simples":activeDownloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports";
       if(!groups&&(!sections||!sections.some(section=>section.lines.length)))throw new Error("Aucune donnée réelle disponible pour ce document.");
-      const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · résultats, indicateurs et historiques réellement disponibles.",sport:sportLabel,period:"Données archivées et actualisées · "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
+      const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · résultats, indicateurs et historiques réellement disponibles.",sport:sportLabel,period:activeDownloadKind==="predictions"||activeDownloadKind==="combined"?"PÉRIODE SÉLECTIONNÉE : PRONOSTICS "+(activeDownloadPeriod==="today"?"DU JOUR":activeDownloadPeriod==="3days"?"DES 3 JOURS":"DE LA SEMAINE")+" · Généré le "+new Date().toLocaleString("fr-FR"):"Statistiques disponibles · Généré le "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
       const filename=title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"")+"_"+(activeDownloadSport==="all"?"Tous_Sports":activeDownloadSport)+"_"+new Date().toISOString().slice(0,10)+".pdf";
       const document:LocalDocument={id:crypto.randomUUID(),name:filename,kind:activeDownloadKind,sport:activeDownloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
       await saveLocalDocument(document);await refreshLocalArchive();setDownloadMessage("Document prêt. Enregistrement ou partage du PDF…");await deliverPdf(blob,filename);setDownloadMessage("PDF prêt et conservé dans Mes documents sur cet appareil.");setDownloadDone(true);window.setTimeout(()=>setDownloadDone(false),1450);

@@ -62,6 +62,21 @@ export async function verifyOfflineCredential(emailInput: string, password: stri
   for (let index = 0; index < left.length; index++) difference |= left[index] ^ right[index];
   return difference === 0;
 }
+export async function hasOfflineCredential(emailInput: string): Promise<boolean> {
+  const email = emailInput.trim().toLowerCase();
+  if (!ALLOWED_EMAILS.has(email)) return false;
+  try {
+    const db = await openDb();
+    const exists = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const request = tx.objectStore(STORE).get(email);
+      request.onsuccess = () => resolve(Boolean(request.result));
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return exists;
+  } catch { return false; }
+}
 export async function hasOfflineCredentials(): Promise<boolean> {
   try {
     const db = await openDb();

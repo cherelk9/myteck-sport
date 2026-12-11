@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineSession, hasOfflineCredential, hasOfflineCredentials, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -872,7 +872,8 @@ export default function App() {
           setAuthStatus("authenticated");
           setLoginError("");
         } else {
-          const [trustedLocalEmail, localReady] = await Promise.all([Promise.resolve(readOfflineSession()), hasOfflineCredentials()]);
+          const trustedLocalEmail = readOfflineSession();
+          const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : false;
           if (localReady && trustedLocalEmail) {
             // Keep the locally verified workspace open; a missing remote cookie is not a reason to erase local access.
             setAuthEmail(trustedLocalEmail);
@@ -885,7 +886,8 @@ export default function App() {
       })
       .catch(async () => {
         if (cancelled) return;
-        const [localReady, trustedLocalEmail] = await Promise.all([hasOfflineCredentials(), Promise.resolve(readOfflineSession())]);
+        const trustedLocalEmail = readOfflineSession();
+        const localReady = trustedLocalEmail ? await hasOfflineCredential(trustedLocalEmail) : await hasOfflineCredentials();
         if (cancelled) return;
         if (localReady && trustedLocalEmail) {
           setAuthEmail(trustedLocalEmail);
@@ -1367,7 +1369,7 @@ export default function App() {
       const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
       try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
-      void archivePredictions(picksSport,"all",next.picks,next.watchlist).catch(error=>console.warn("Local prediction archive unavailable",error));
+      void archivePredictions(picksSport,"all",next.picks,next.watchlist,aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
     } finally { setPicksLoading(false); }
@@ -1425,15 +1427,17 @@ export default function App() {
           const key=archive.sport+"::"+period;
           const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,picks:[]};
           const archivedPicks=Array.isArray(archive.picks)?archive.picks:[];
-          const ticketPicks=Array.isArray(archive.tickets)?archive.tickets.flatMap(ticket=>ticket.items??[]):[];
-          group.picks.push(...(archivedPicks.length?archivedPicks:ticketPicks));
+          const hasSavedPeriodTickets=Array.isArray(archive.tickets);
+          const ticketPicks=hasSavedPeriodTickets?archive.tickets.flatMap(ticket=>ticket.items??[]):archivedPicks;
+          // Saved ticket snapshots are already filtered to the selected period in the app.
+          group.picks.push(...ticketPicks);
           picksBySportPeriod.set(key,group);
         }
         groups=[...picksBySportPeriod.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
           // Four profiles, matching the four horizontally swipeable cards in the app.
-          tickets:createCompleteTicketSnapshots(group.picks)
+          tickets:createCompleteTicketSnapshots([...new Map(group.picks.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick])).values()])
             .filter(ticket=>ticket.id!=="all")
             .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
         })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));

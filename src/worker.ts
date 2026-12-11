@@ -367,6 +367,21 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/auth/offline-grant" && request.method === "POST") {
+      try {
+        // Issue a local authorization only to a currently authenticated, active account.
+        // It contains no password or password hash and expires after 30 days.
+        const email = await authenticatedEmail(request, env);
+        if (!email) return Response.json({ error: "Une session en ligne valide est nécessaire pour préparer l'accès hors ligne." }, { status: 401, headers: JSON_HEADERS });
+        const issuedAt = Date.now();
+        const expiresAt = issuedAt + 30 * 24 * 60 * 60 * 1000;
+        const ticket = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+        return Response.json({ granted: true, email, ticket, issuedAt, expiresAt }, { headers: { ...JSON_HEADERS, "Cache-Control": "no-store" } });
+      } catch {
+        return Response.json({ error: "Préparation de l'accès hors ligne momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/auth/setup" && request.method === "POST") {
       let setupStage = "account-check";
       try {

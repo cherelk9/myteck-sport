@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
-import { clearOfflineSession, findOfflineCredentialEmail, readOfflineSession, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
+import { clearOfflineAccessGrant, clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
@@ -258,6 +258,17 @@ function dateKey(offset = 0, timestamp = Date.now()) {
   const now = new Date(timestamp);
   now.setDate(now.getDate() + offset);
   return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+}
+async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
+  const email = emailInput.trim().toLowerCase();
+  try {
+    const response = await fetch("/api/auth/offline-grant", { method: "POST", cache: "no-store" });
+    if (!response.ok) return false;
+    const payload = await response.json() as { granted?: boolean; email?: string; ticket?: string; expiresAt?: number };
+    if (!payload.granted || payload.email?.trim().toLowerCase() !== email || !payload.ticket || !payload.expiresAt) return false;
+    await saveOfflineAccessGrant(email, payload.ticket, payload.expiresAt);
+    return true;
+  } catch { return false; }
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
@@ -865,7 +876,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const restoreLocalAccess = async () => {
-      const localEmail = await findOfflineCredentialEmail(readOfflineSession());
+      const localEmail = await findOfflineAccessGrantEmail(readOfflineSession()) || await findOfflineCredentialEmail(readOfflineSession());
       if (cancelled) return Boolean(localEmail);
       if (localEmail) {
         setAuthEmail(localEmail);
@@ -901,6 +912,7 @@ export default function App() {
             setAuthEmail(acceptedEmail);
             setAuthStatus("authenticated");
             setLoginError("");
+            void refreshOfflineAccessGrant(acceptedEmail);
             return;
           }
         }
@@ -934,6 +946,7 @@ export default function App() {
         const remoteEmail = (payload.email || "").trim().toLowerCase();
         if (!cancelled && payload.authenticated && remoteEmail === authEmail.trim().toLowerCase()) {
           saveOfflineSession(remoteEmail);
+          await refreshOfflineAccessGrant(remoteEmail);
           setAuthStatus("authenticated");
           setLoginError("");
         }
@@ -1272,15 +1285,24 @@ export default function App() {
     // network request. Authenticate only against this device's saved verifier.
     if (!navigator.onLine) {
       try {
-        const locallyVerified = await verifyOfflineCredential(email, loginPassword);
-        if (locallyVerified) {
+        const grantedEmail = await findOfflineAccessGrantEmail(email);
+        if (grantedEmail === email) {
           setAuthEmail(email);
           saveOfflineSession(email);
           setLoginPassword("");
           setAuthStatus("offline-authenticated");
           setLoginError("");
         } else {
-          setLoginError("Aucun identifiant hors ligne valide n’est enregistré sur cet appareil pour ce compte. Reconnecte-toi une fois à Internet avec ce compte pour préparer l’accès local.");
+          const locallyVerified = await verifyOfflineCredential(email, loginPassword);
+          if (locallyVerified) {
+            setAuthEmail(email);
+            saveOfflineSession(email);
+            setLoginPassword("");
+            setAuthStatus("offline-authenticated");
+            setLoginError("");
+          } else {
+            setLoginError("Aucune autorisation hors ligne valide n’est encore synchronisée pour ce compte sur cet appareil. Connecte-toi une fois à Internet pour la récupérer automatiquement.");
+          }
         }
       } catch {
         setLoginError("Le stockage sécurisé local est inaccessible sur cet appareil. Réessaie dans le navigateur habituel, sans navigation privée.");
@@ -1303,12 +1325,10 @@ export default function App() {
           : "Adresse e-mail ou mot de passe incorrect."));
       }
       const acceptedEmail = (payload.email || email).trim().toLowerCase();
-      try {
-        await saveOfflineCredential(acceptedEmail, loginPassword);
-        saveOfflineSession(acceptedEmail);
-      } catch (storageError) {
-        console.warn("Local offline sign-in could not be prepared", storageError);
-      }
+      saveOfflineSession(acceptedEmail);
+      // The authenticated server session provisions a local grant; no password hash is copied.
+      const grantSaved = await refreshOfflineAccessGrant(acceptedEmail);
+      if (!grantSaved) console.warn("Offline access grant could not be synchronized yet.");
       setAuthEmail(acceptedEmail);
       setLoginPassword("");
       setAuthStatus("authenticated");
@@ -1320,6 +1340,15 @@ export default function App() {
         || /load failed|failed to fetch|networkerror|network request failed/i.test(error instanceof Error ? error.message : String(error));
       if (networkFailure) {
         try {
+          const grantedEmail = await findOfflineAccessGrantEmail(email);
+          if (grantedEmail === email) {
+            setAuthEmail(email);
+            saveOfflineSession(email);
+            setLoginPassword("");
+            setAuthStatus("offline-authenticated");
+            setLoginError("");
+            return;
+          }
           const locallyVerified = await verifyOfflineCredential(email, loginPassword);
           if (locallyVerified) {
             setAuthEmail(email);
@@ -1329,7 +1358,7 @@ export default function App() {
             setLoginError("");
             return;
           }
-          setLoginError("Internet est inaccessible et aucun identifiant hors ligne valide n’est enregistré sur cet appareil. Reconnecte-toi une fois en ligne avec ce compte pour activer l’accès automatique hors ligne.");
+          setLoginError("Aucune autorisation hors ligne valide n’est encore synchronisée pour ce compte sur cet appareil. Connecte-toi une fois en ligne pour la récupérer automatiquement.");
         } catch {
           setLoginError("Internet est inaccessible et le stockage sécurisé local ne peut pas être lu. Réessaie dans le navigateur où tu as déjà utilisé MYTECK SPORT.");
         }
@@ -1343,6 +1372,7 @@ export default function App() {
 
   const logout = async () => {
     clearOfflineSession();
+    await clearOfflineAccessGrant().catch(() => undefined);
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch { /* cookie expires on server if the request reaches it */ }
     window.location.reload();
   };

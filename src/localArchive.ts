@@ -113,7 +113,6 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
  const footer=()=>{pdf.setDrawColor(...line);pdf.setLineWidth(.25);pdf.line(m,H-11,W-m,H-11);pdf.setFont("helvetica","normal");pdf.setFontSize(6);pdf.setTextColor(...muted);pdf.text("MYTECK SPORT · Données disponibles au moment de la génération",m,H-6);pdf.text("Page "+page,W-m,H-6,{align:"right"});};
  const header=()=>{pdf.setFillColor(...paper);pdf.rect(0,0,W,25,"F");pdf.setFont("helvetica","bold");pdf.setFontSize(12);pdf.setTextColor(...accent);pdf.text("MYTECK SPORT",m,11);pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...ink);pdf.text(input.title.toLocaleUpperCase("fr-FR"),m,18);pdf.setFont("helvetica","normal");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text(new Date().toLocaleString("fr-FR"),W-m,11,{align:"right"});pdf.setDrawColor(...line);pdf.line(m,23,W-m,23);};
  const addPage=()=>{footer();pdf.addPage();page++;header();y=32;};
- const periodName=(value?:string)=>value==="today"?"PRONOSTIC DU JOUR":value==="3days"?"PRONOSTIC · 3 JOURS":value==="week"?"PRONOSTIC DE LA SEMAINE":(value||"PRONOSTICS").toLocaleUpperCase("fr-FR");
  header();
  if(input.ticketGroups?.length){
   const periodBadge=(input.period||"PRONOSTICS").split(" · ")[0];
@@ -133,7 +132,7 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
   const drawGroupHeading=(group:{sport:string;period?:string})=>{
    pdf.setFillColor(...soft);pdf.roundedRect(m,y,W-2*m,9,1.8,1.8,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(8);pdf.setTextColor(...accent);pdf.text(group.sport.toLocaleUpperCase("fr-FR"),m+3,y+5.8);
-   pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...muted);pdf.text(periodName(group.period),W-m-3,y+5.8,{align:"right"});y+=12;
+   pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...muted);pdf.text("4 PROFILS",W-m-3,y+5.8,{align:"right"});y+=12;
   };
   const compactRows=(ticket:TicketSnapshot,w:number)=>{
    const pad=3,inner=w-2*pad;

@@ -1582,7 +1582,7 @@ export default function App() {
       const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · résultats, indicateurs et historiques réellement disponibles.",sport:sportLabel,period:"Données archivées et actualisées · "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
       const filename=title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/gi,"_").replace(/^_|_$/g,"")+"_"+(activeDownloadSport==="all"?"Tous_Sports":downloadSport)+"_"+new Date().toISOString().slice(0,10)+".pdf";
       const document:LocalDocument={id:crypto.randomUUID(),name:filename,kind:downloadKind,sport:downloadSport,createdAt:new Date().toISOString(),blob,size:blob.size};
-      await saveLocalDocument(document);await refreshLocalArchive();setDownloadMessage("Document prêt. Enregistrement ou partage du PDF…");await deliverPdf(blob,filename);setDownloadMessage("PDF prêt et conservé dans Mes documents sur cet appareil.");setDownloadDone(true);window.setTimeout(()=>setDownloadDone(false),1450);setDownloadDone(true);window.setTimeout(()=>setDownloadDone(false),1450);
+      await saveLocalDocument(document);await refreshLocalArchive();setDownloadMessage("Document prêt. Enregistrement ou partage du PDF…");await deliverPdf(blob,filename);setDownloadMessage("PDF prêt et conservé dans Mes documents sur cet appareil.");setDownloadDone(true);window.setTimeout(()=>setDownloadDone(false),1450);
     }catch(error){setDownloadMessage(error instanceof Error?error.message:"La génération du document a échoué.");}
     finally{window.setTimeout(()=>setDownloadProgress(null),900);}
   };

@@ -40,8 +40,8 @@ function itemKey(item: Record<string, unknown>, sport: string, day: string, buck
 }
 
 /**
- * Store each fixture independently. Its 48-hour expiry is fixed on first
- * observation, so refreshing live scores never makes old records immortal.
+ * Store each fixture independently and keep it on this device indefinitely.
+ * A record is only removed when the user clears this app's browser storage.
  */
 export async function saveDaySnapshot<T>(sport: string, day: string, payload: { matches?: T[]; events?: T[]; [key: string]: unknown }): Promise<void> {
   if (!("indexedDB" in window)) return;

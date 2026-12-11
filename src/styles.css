@@ -1426,7 +1426,7 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
   position:fixed;
   z-index:150;
   top:calc(env(safe-area-inset-top, 0px) + 66px);
-  right:4px;
+  right:max(10px,calc(env(safe-area-inset-right, 0px) + 10px));
   bottom:auto;
   left:auto;
   width:min(470px,calc(100vw - 20px));

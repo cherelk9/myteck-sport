@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -1725,7 +1726,7 @@ export default function App() {
           </button>
           <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
           <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
-          {downloadMenuOpen && <section className="download-hub-menu" role="dialog" aria-label="Centre de téléchargement">
+          {downloadMenuOpen && createPortal(<section className="download-hub-menu" role="dialog" aria-label="Centre de téléchargement">
             <div className="download-hub-head"><div><span>MYTECK SPORT</span><b>{downloadStage==="kind"?"Centre de téléchargement":downloadStage==="sport"?"Choisir une discipline":"Choisir une période"}</b></div><button type="button" aria-label="Fermer" onClick={()=>setDownloadMenuOpen(false)}>×</button></div>
             {downloadStage==="kind" && <div className="download-hub-options">
               <button type="button" onClick={()=>{setDownloadKind("predictions");setDownloadStage("sport");}}><i>✦</i><span><b>Pronostics IA</b><small>Tickets et sélections par période</small></span><em>›</em></button>
@@ -1737,7 +1738,7 @@ export default function App() {
             {downloadStage==="period" && <div className="download-hub-options"><button type="button" className="download-hub-back" onClick={()=>setDownloadStage("sport")}>‹ Retour</button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"today"})}><i>1</i><span><b>Aujourd'hui</b><small>Pronostics du jour</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"3days"})}><i>3</i><span><b>3 jours</b><small>Pronostics sur trois jours</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"week"})}><i>7</i><span><b>7 jours</b><small>Pronostics de la semaine</small></span><em>›</em></button></div>}
             {downloadProgress!==null && <div className="download-hub-status"><div className="download-hub-progress"><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b><small>{downloadMessage||"Préparation du PDF…"}</small></div>}
             <button type="button" className="download-hub-library" onClick={()=>{setDownloadMenuOpen(false);setActivePage("downloads");void refreshLocalArchive();}}>Voir mes documents enregistrés ↗</button>
-          </section>}
+          </section>, document.body)}
         </div>
       </header>
       {(() => {

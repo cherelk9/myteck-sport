@@ -1422,7 +1422,7 @@ export default function App() {
           }catch{/* use saved model/history data below */}
         }
         if(selected.length){
-          sections=selected.map(row=>{
+          sections=selected.map((row):{title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}|null=>{
             const data=row.payload as MModelInsights;
             if(!data?.summary)return null;
             return {title:sportName(row.sport),chart:{title:"Repères visuels des performances",items:[
@@ -1449,7 +1449,7 @@ export default function App() {
               ...data.competitions.map(comp=>"Compétition : "+comp.name+" · "+comp.matches+" matchs · moyenne "+comp.averageScorePerMatch),
               ...data.predictions.map(pred=>"Pronostic du modèle : "+pred.game+" · "+pred.favorite+" · domicile "+pred.homePct+"%"+(pred.drawPct==null?"":" · nul "+pred.drawPct+"%")+" · extérieur "+pred.awayPct+"% · "+pred.explanation)
             ]};
-          }).filter((section):section is {title:string;lines:string[]}=>Boolean(section&&section.lines.length));
+          }).filter((section):section is {title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>}}=>Boolean(section&&section.lines.length));
         }
         if(!sections?.length){
           const history=await listModelSnapshots("history");

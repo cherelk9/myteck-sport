@@ -1316,12 +1316,10 @@ function App() {
           : "Adresse e-mail ou mot de passe incorrect."));
       }
       const acceptedEmail = (payload.email || email).trim().toLowerCase();
-      try {
-        await saveOfflineCredential(acceptedEmail, loginPassword);
-        saveOfflineSession(acceptedEmail);
-      } catch (storageError) {
-        console.warn("Local offline sign-in could not be prepared", storageError);
-      }
+      saveOfflineSession(acceptedEmail);
+      // The authenticated server session provisions a local grant; no password hash is copied.
+      const grantSaved = await refreshOfflineAccessGrant(acceptedEmail);
+      if (!grantSaved) console.warn("Offline access grant could not be synchronized yet.");
       setAuthEmail(acceptedEmail);
       setLoginPassword("");
       setAuthStatus("authenticated");

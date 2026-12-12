@@ -275,7 +275,7 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
           (SELECT COUNT(*)::integer FROM fixtures WHERE lower(status) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND home_score IS NOT NULL AND away_score IS NOT NULL) AS "fixtureCount",
           (SELECT COUNT(*)::integer FROM m_sports_training_fixtures) AS "trainingFixtureCount"`,
     sql`WITH counts AS (
-        SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || date(starts_at))::integer AS "sampleCount",
+        SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || starts_at::date::text)::integer AS "sampleCount",
           MIN(starts_at) AS "firstMatchAt", MAX(starts_at) AS "lastMatchAt"
         FROM m_sports_training_fixtures GROUP BY sport
       ), team_rows AS (

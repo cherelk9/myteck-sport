@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
+import { neonPromotionDecision } from "./neonSportsLearning";
 import { teamIdentity } from "./analysis";
 
 describe("M Sports training data integrity", () => {
@@ -148,5 +150,76 @@ describe("M Basketball margin-of-victory Elo", () => {
 
   it("returns a neutral multiplier when the score margin is zero", () => {
     expect(marginOfVictoryMultiplier(100, 100, 0)).toBe(1);
+  });
+});
+
+
+describe("cross-sport Bayesian stability and outcome spaces", () => {
+  it("shrinks low-sample ratings toward neutral and trusts mature ratings more", async () => {
+    const { bayesianShrinkRating } = await import("./mSportsLearning");
+    expect(bayesianShrinkRating(1900, 0, 8)).toBe(1500);
+    expect(bayesianShrinkRating(1900, 8, 8)).toBe(1700);
+    expect(bayesianShrinkRating(1900, 80, 8)).toBeGreaterThan(1830);
+  });
+
+  it("keeps probability calibration normalized and neutral at temperature one", async () => {
+    const { calibrateProbabilities } = await import("./mSportsLearning");
+    expect(calibrateProbabilities([0.2, 0.3, 0.5], 1)).toEqual([0.2, 0.3, 0.5]);
+    const softened = calibrateProbabilities([0.02, 0.08, 0.9], 1.5);
+    expect(softened.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 10);
+    expect(softened[2]).toBeLessThan(0.9);
+  });
+
+  it("models regulation-time draws for hockey and format-dependent draws for cricket", () => {
+    expect(eloOutcomeProbabilities(1500, 1500, "hockey")).toHaveLength(3);
+    expect(eloOutcomeProbabilities(1500, 1500, "cricket")).toHaveLength(3);
+    expect(eloOutcomeProbabilities(1500, 1500, "motorsport")).toHaveLength(2);
+  });
+});
+
+
+describe("all eight dedicated sport learners", () => {
+  it("trains isolated ratings and validation diagnostics for every registered discipline", () => {
+    for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+      const allowsDraw = SPORT_MODEL_REGISTRY[sport].drawBase > 0;
+      const fixtures: LearningFixture[] = Array.from({ length: 40 }, (_, index) => {
+        const draw = allowsDraw && index % 9 === 0;
+        return {
+          id: sport + "-fixture-" + index, sport,
+          home: sport + " Alpha", away: sport + " Beta",
+          homeScore: draw ? 2 : 3 + (index % 3), awayScore: draw ? 2 : 1 + (index % 2),
+          startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+        };
+      });
+      const trained = trainEloModel(fixtures);
+      expect(trained.sampleCount, sport).toBe(40);
+      expect(trained.ratings.length, sport).toBe(2);
+      expect(trained.ratings.every(row => row.sport === sport), sport).toBe(true);
+      expect(trained.validationBySport[sport]?.sampleCount, sport).toBe(8);
+    }
+  });
+
+  it("retains tied final scores only for sports with a valid draw outcome", () => {
+    for (const [sport, profile] of Object.entries(SPORT_MODEL_REGISTRY)) {
+      const tied: LearningFixture = {
+        id: "tie-" + sport, sport, home: "Alpha", away: "Beta",
+        homeScore: 1, awayScore: 1, startsAt: "2025-01-01T12:00:00.000Z"
+      };
+      expect(trainEloModel([tied]).sampleCount, sport).toBe(profile.drawBase > 0 ? 1 : 0);
+    }
+  });
+});
+
+
+describe("Neon model promotion safety", () => {
+  it("promotes an existing model only after a large holdout beats the baseline", () => {
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.48})).toBe("promote");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:99,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.48})).toBe("reject");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:49,baselineAccuracyPct:51,brierScore:0.48})).toBe("reject");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.75})).toBe("reject");
+  });
+
+  it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
+    expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });
 });

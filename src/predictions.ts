@@ -1,6 +1,6 @@
 import {recentForm} from "./analysis";
 import {contextualRatingAdjustment,weatherDrawAdjustment,type MatchContext} from "./mSportsContext";
-import {eloOutcomeProbabilities} from "./mSportsLearning";
+import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities} from "./mSportsLearning";
 import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
 import { getSportModelProfile } from "./mSportsModels";
 export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
@@ -22,8 +22,8 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const adj=elo
   ? contextualRatingAdjustment(c)
   : contextualRatingAdjustment({...c,homeRecentForm:undefined,awayRecentForm:undefined});
- const modelHomeRating=elo?hr!+adj:(hs-as)*250+adj,modelAwayRating=elo?ar!:0;
- const baseOutcomes=eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
+ const modelHomeRating=elo?bayesianShrinkRating(hr!+adj,hm,profile.priorMatches):(hs-as)*250+adj,modelAwayRating=elo?bayesianShrinkRating(ar!,am,profile.priorMatches):0;
+ const baseOutcomes=calibrateProbabilities(eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport),profile.calibrationTemperature);
  let calibratedOutcomes=baseOutcomes;
  if(baseOutcomes.length===3){
   const drawRate=Math.max(.05,Math.min(.48,baseOutcomes[1]+weatherDrawAdjustment(c.weather)));

@@ -28,6 +28,23 @@ export type EloTrainingResult = {
   featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
 };
 const START_RATING = 1500;
+/** Bayesian shrinkage toward a neutral rating prevents tiny samples from producing extreme Elo gaps. */
+export function bayesianShrinkRating(rating: number, matches: number, priorMatches = 8, priorRating = START_RATING): number {
+  if (!Number.isFinite(rating) || !Number.isFinite(matches) || matches <= 0) return priorRating;
+  const prior = Math.max(0, Number.isFinite(priorMatches) ? priorMatches : 8);
+  const weight = matches / (matches + prior);
+  return priorRating + (rating - priorRating) * weight;
+}
+
+/** Temperature scaling preserves the outcome space while making overconfident distributions softer. */
+export function calibrateProbabilities(probabilities: number[], temperature = 1): number[] {
+  if (!probabilities.length || probabilities.some(value => !Number.isFinite(value) || value < 0) ||
+      !Number.isFinite(temperature) || temperature <= 0) return [];
+  const powered = probabilities.map(value => Math.pow(Math.max(value, 1e-12), 1 / temperature));
+  const total = powered.reduce((sum, value) => sum + value, 0);
+  return total > 0 ? powered.map(value => value / total) : [];
+}
+
 
 export function parseOpenFootballSeason(season: string, league: string, payload: unknown): OpenFootballTrainingFixture[] {
   if (!payload || typeof payload !== "object") return [];
@@ -87,7 +104,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     if (!getSportModelProfile(f.sport) || !f.home?.trim() || !f.away?.trim() || !Number.isFinite(at) ||
       !Number.isFinite(f.homeScore) || !Number.isFinite(f.awayScore) ||
       f.homeScore < 0 || f.awayScore < 0 || teamIdentity(f.home) === teamIdentity(f.away) ||
-      (!["football", "rugby"].includes(f.sport) && f.homeScore === f.awayScore)) return false;
+      (!(getSportModelProfile(f.sport)?.drawBase ?? 0) && f.homeScore === f.awayScore)) return false;
     // Cross-provider imports can contain the same event under different IDs or reversed team order.
     const teams = [teamIdentity(f.home), teamIdentity(f.away)].sort();
     const kickoff = new Date(at).toISOString();
@@ -179,7 +196,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     names.set(homeKey, names.get(homeKey) ?? fixture.home);
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
     const profile = getSportModelProfile(fixture.sport)!;
-    const probs = eloOutcomeProbabilities(homeRating + adjustment, awayRating, fixture.sport);
+    const probs = calibrateProbabilities(eloOutcomeProbabilities(
+      bayesianShrinkRating(homeRating + adjustment, counts.get(homeKey) ?? 0, profile.priorMatches),
+      bayesianShrinkRating(awayRating, counts.get(awayKey) ?? 0, profile.priorMatches), fixture.sport
+    ), profile.calibrationTemperature);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
       : fixture.homeScore > fixture.awayScore ? 0 : 1;

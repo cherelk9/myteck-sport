@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
+import { getLatestNeonTrainingRun, loadNeonRatings, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -309,7 +310,9 @@ export default {
       await env.CACHE.put(lockKey, "1", { expirationTtl: 15 * 60 });
       try {
         await runMSportsTraining(env, undefined, false);
-        const latest = await env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<Record<string, unknown>>();
+        const latest = env.NEON_DATABASE_URL
+          ? await getLatestNeonTrainingRun(env.NEON_DATABASE_URL)
+          : await env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<Record<string, unknown>>();
         return Response.json({ training: latest ?? null, message: "Entraînement terminé sur les résultats historiques enregistrés. Les métriques de validation permettent de mesurer l'évolution." }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Manual M Sports training failed", error);
@@ -1372,8 +1375,13 @@ export default {
       try {
         const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v3:"+(sport||"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const rows=SPORTS[sport]?await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all():await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
-        const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:rows.results??[],fetchedAt:new Date().toISOString()});
+        const rows=env.NEON_DATABASE_URL && sport
+          ? await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1000)
+          : SPORTS[sport]
+            ? await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all()
+            : await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
+        const ratingRows = Array.isArray(rows) ? rows : rows.results ?? [];
+        const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:ratingRows,fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
@@ -2636,7 +2644,147 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
   return imported;
 }
 
+
+/**
+ * Neon-first model refresh. All historical fixtures, ratings, diagnostics and
+ * training runs are read/written in Neon. No D1 query is executed on this path.
+ */
+async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistoricalFixture[]> {
+  const currentYear = new Date().getUTCFullYear();
+  const currentSeason = new Date().getUTCMonth() >= 6
+    ? currentYear + "-" + String(currentYear + 1).slice(-2)
+    : (currentYear - 1) + "-" + String(currentYear).slice(-2);
+  const seasons = [currentSeason, "2025-26", "2024-25", "2023-24", "2022-23", "2021-22", "2020-21", "2019-20", "2018-19", "2017-18", "2016-17", "2015-16", "2014-15"];
+  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1", "pt.1", "nl.1", "sco.1", "be.1", "tr.1", "uefa.cl"];
+  const fixtures: NeonHistoricalFixture[] = [];
+  let processedSeasons = 0;
+  for (const season of seasons) {
+    const seasonKey = "m-sports:neon-openfootball:imported:" + season;
+    if (await env.CACHE.get(seasonKey)) continue;
+    let successfulFiles = 0;
+    for (const league of leagues) {
+      try {
+        const dataKey = "m-sports:neon-openfootball:data:" + season + ":" + league;
+        let payload: unknown = null;
+        const cached = await env.CACHE.get(dataKey);
+        if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
+        if (!payload) {
+          const response = await fetchWithTimeout(
+            "https://raw.githubusercontent.com/openfootball/football.json/master/" + season + "/" + league + ".json",
+            { headers: { Accept: "application/json", "User-Agent": "MYTECK-SPORT/1.0 (open sports research)" } },
+            8000
+          );
+          if (!response.ok) continue;
+          const raw = await response.text();
+          try { payload = JSON.parse(raw); } catch { continue; }
+          await env.CACHE.put(dataKey, raw, { expirationTtl: 180 * 86400 }).catch(() => undefined);
+        }
+        const rows = parseOpenFootballSeason(season, league, payload);
+        fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
+        successfulFiles += 1;
+      } catch (error) {
+        console.warn("Neon OpenFootball import failed", season, league, String(error));
+      }
+    }
+    if (successfulFiles > 0) {
+      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: 365 * 86400 }).catch(() => undefined);
+      processedSeasons += 1;
+    }
+    if (processedSeasons >= 2) break;
+  }
+  return fixtures;
+}
+
+function toNeonTrainingFixtures(sport: string, matches: FeedMatch[], source: string): NeonHistoricalFixture[] {
+  const rows: NeonHistoricalFixture[] = [];
+  const parseScore = (value: unknown): number | null => {
+    const match = String(value ?? "").trim().match(/^-?\d+(?:\/\d+)?/);
+    if (!match) return null;
+    const parsed = Number(match[0].split("/")[0]);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  };
+  for (const match of matches) {
+    const status = feedStatus(match);
+    if (!isFinishedMatch({ status }) || /cancel|postpon|abandon|walkover|retired|no.?result/i.test(status)) continue;
+    const teams = feedTeams(match);
+    if (teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
+    let homeScore = parseScore(match.home_score ?? match.home_goals ?? match.homeScore ?? match.intHomeScore);
+    let awayScore = parseScore(match.away_score ?? match.away_goals ?? match.awayScore ?? match.intAwayScore);
+    if (homeScore === null || awayScore === null) {
+      const score = feedScore(match).match(/^(-?\d+(?:\/\d+)?)\s*[–-]\s*(-?\d+(?:\/\d+)?)$/);
+      if (score) {
+        homeScore = Number(score[1].split("/")[0]);
+        awayScore = Number(score[2].split("/")[0]);
+      }
+    }
+    if (homeScore === null || awayScore === null) continue;
+    // ESPN racing scoreboards publish finishing positions; lower place is better.
+    // Invert the rank comparison so the shared Elo learner rewards the higher finisher.
+    if (sport === "motorsport" && homeScore > 0 && awayScore > 0 && homeScore <= 20 && awayScore <= 20) {
+      [homeScore, awayScore] = [awayScore, homeScore];
+    }
+    const startValue = match.start_time ?? match.date ?? match.dateEvent ?? match.date_utc ?? match.kickoff_utc;
+    const timestamp = typeof startValue === "number"
+      ? (startValue < 1e12 ? startValue * 1000 : startValue)
+      : Date.parse(String(startValue ?? ""));
+    if (!Number.isFinite(timestamp)) continue;
+    const startsAt = new Date(timestamp).toISOString();
+    const competition = feedText(match.competition ?? match.league, sport);
+    const providerId = feedText(match.id ?? match.match_id ?? match.fixture_id ?? match.event_id, "");
+    const fixtureId = providerId
+      ? sport + ":" + source + ":" + providerId
+      : sport + ":" + startsAt.slice(0, 10) + ":" + teamIdentity(teams.home) + ":" + teamIdentity(teams.away);
+    rows.push({
+      id: fixtureId, sport, home: teams.home, away: teams.away, homeScore, awayScore,
+      startsAt, competition, source: feedText(match.provider, source)
+    });
+  }
+  return rows;
+}
+
+async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
+  if (!env.NEON_DATABASE_URL) throw new Error("NEON_DATABASE_URL is not configured");
+  const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
+  const selectedSport = syncSport && trainingSports.includes(syncSport) ? syncSport : "football";
+  const startedAt = new Date().toISOString();
+  const runId = crypto.randomUUID();
+  const incoming: NeonHistoricalFixture[] = [];
+  let sourceLabel = "Neon historical archive";
+  if (refreshHistory) {
+    const now = new Date();
+    const to = now.toISOString().slice(0, 10);
+    const from = new Date(now.getTime() - 13 * 86400000).toISOString().slice(0, 10);
+    try {
+      let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
+      let source = "SportScore-" + selectedSport;
+      if (!matches.length && ESPN_FEEDS[selectedSport]) {
+        matches = await fetchEspnMatches(selectedSport, from + "-" + to);
+        source = "ESPN-" + selectedSport;
+      }
+      incoming.push(...toNeonTrainingFixtures(selectedSport, matches, source));
+      if (matches.length) sourceLabel = source;
+    } catch (error) {
+      console.warn("Neon sport history ingestion failed", selectedSport, String(error));
+    }
+    if (selectedSport === "football") {
+      incoming.push(...await importOpenFootballHistoryToNeon(env));
+      sourceLabel = "OpenFootball CC0 + SportScore/ESPN";
+    }
+  }
+  const result = await trainAndPublishNeonSportModel(
+    env.NEON_DATABASE_URL, selectedSport, incoming, sourceLabel, runId, startedAt
+  );
+  console.log("Neon M Sports training", selectedSport, result.status, result.sampleCount, result.validationCount);
+  await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
+  await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
+  await env.CACHE.delete("m-sports:status:v1:" + selectedSport).catch(() => undefined);
+}
+
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
+  if (env.NEON_DATABASE_URL) {
+    await runNeonMSportsTraining(env, syncSport, refreshHistory);
+    return;
+  }
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
@@ -2921,7 +3069,7 @@ export class SportsScheduler extends DurableObject<Env> {
       const dedicatedModelsRetryKey = "m-sports:training:dedicated-models-v1-retry";
       // One-time historical bootstrap for older deployments.
       if (!(await this.env.CACHE.get(nativeBootstrapKey)) || !(await this.env.CACHE.get(expandedHistoryBootstrapKey))) {
-        await runMSportsTraining(this.env, undefined, false);
+        await runMSportsTraining(this.env, undefined, Boolean(this.env.NEON_DATABASE_URL));
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         await this.env.CACHE.put(expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
@@ -2931,7 +3079,9 @@ export class SportsScheduler extends DurableObject<Env> {
       // unavailable; never erase the previous ratings on an unsuccessful run.
       if (!(await this.env.CACHE.get(dedicatedModelsBootstrapKey)) && !(await this.env.CACHE.get(dedicatedModelsRetryKey))) {
         await runMSportsTraining(this.env, undefined, false);
-        const latestTraining = await this.env.DB.prepare("SELECT status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<{status:string}>();
+        const latestTraining = this.env.NEON_DATABASE_URL
+          ? await getLatestNeonTrainingRun(this.env.NEON_DATABASE_URL)
+          : await this.env.DB.prepare("SELECT status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<{status:string}>();
         if (latestTraining?.status === "completed") {
           await this.env.CACHE.put(dedicatedModelsBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         } else {

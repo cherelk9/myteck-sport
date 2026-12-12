@@ -2489,17 +2489,49 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
           // Keep the original Site API result (empty) and let other providers run.
         }
       }
-      return events.map((event) => {
+      return events.flatMap((event) => {
         const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];
         const competition = competitions[0] ?? {};
         const competitors = Array.isArray(competition.competitors) ? competition.competitors as Array<Record<string, unknown>> : [];
+        const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
+        const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
+        if (sport === "motorsport") {
+          // A race is a multi-driver classification, not a two-team match.
+          // Expand the official finishing order into pairwise driver comparisons.
+          const ranked = competitors.map((item) => {
+            const team = item.team && typeof item.team === "object" ? item.team as Record<string, unknown> : {};
+            const athlete = item.athlete && typeof item.athlete === "object" ? item.athlete as Record<string, unknown> : {};
+            const position = Number(item.order ?? item.position ?? item.score);
+            return {
+              id: feedText(item.id ?? team.id ?? athlete.id, ""),
+              name: feedText(team.displayName ?? team.name ?? athlete.displayName ?? athlete.fullName ?? item.displayName, ""),
+              position,
+              status: feedText(item.status ?? item.displayStatus, "")
+            };
+          }).filter(row => row.id && row.name && Number.isInteger(row.position) && row.position > 0 &&
+            !/dnf|dns|dsq|disqual|withdraw|retired/i.test(row.status));
+          const pairings: FeedMatch[] = [];
+          for (let i = 0; i < ranked.length; i += 1) {
+            for (let j = i + 1; j < ranked.length; j += 1) {
+              const first = ranked[i], second = ranked[j];
+              if (first.position === second.position) continue;
+              pairings.push({
+                id: String(event.id) + ":" + first.id + ":" + second.id,
+                home_team: first.name, away_team: second.name,
+                home_score: first.position, away_score: second.position,
+                competition: leagueName, competition_id: league,
+                status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
+                start_time: feedText(event.date, ""), provider: "ESPN"
+              });
+            }
+          }
+          return pairings;
+        }
         const home = competitors.find((item) => item.homeAway === "home") ?? {};
         const away = competitors.find((item) => item.homeAway === "away") ?? {};
         const homeTeam = home.team && typeof home.team === "object" ? home.team as Record<string, unknown> : {};
         const awayTeam = away.team && typeof away.team === "object" ? away.team as Record<string, unknown> : {};
-        const status = competition.status && typeof competition.status === "object" ? competition.status as Record<string, unknown> : {};
-        const statusType = status.type && typeof status.type === "object" ? status.type as Record<string, unknown> : {};
-        return {
+        return [{
           id: event.id,
           home_team: feedText(homeTeam.displayName ?? homeTeam.name, "Équipe à confirmer"),
           away_team: feedText(awayTeam.displayName ?? awayTeam.name, "Équipe à confirmer"),
@@ -2514,7 +2546,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
           status: feedText(statusType.detail ?? statusType.description ?? statusType.name, "scheduled"),
           start_time: feedText(event.date, ""),
           provider: "ESPN"
-        };
+        }];
       });
     } catch {
       return [];

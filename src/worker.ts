@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
-import { getLatestNeonTrainingRun, loadNeonRatings, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
+import { getLatestNeonTrainingRun, loadNeonModelState, loadNeonRatings, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -490,8 +490,9 @@ export default {
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
-        const rows = await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>();
-        const state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, row.state_value]));
+        const state = env.NEON_DATABASE_URL
+          ? await loadNeonModelState(env.NEON_DATABASE_URL)
+          : Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
         const models = Object.entries(SPORT_MODEL_REGISTRY).map(([sport, profile]) => {
@@ -651,8 +652,10 @@ export default {
         }
         const modelProfile = getSportModelProfile(matchData.sport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
-        const ratings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-        let ratingRows = ratings.results ?? [];
+        const ratings = env.NEON_DATABASE_URL
+          ? await loadNeonRatings(env.NEON_DATABASE_URL, matchData.sport, 1500)
+          : await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
+        let ratingRows = Array.isArray(ratings) ? ratings.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})) : ratings.results ?? [];
         const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
         let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
         // Consult Neon only for missing D1 ratings. It is a best-effort fallback:

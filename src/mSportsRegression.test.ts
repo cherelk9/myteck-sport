@@ -150,3 +150,27 @@ describe("M Basketball margin-of-victory Elo", () => {
     expect(marginOfVictoryMultiplier(100, 100, 0)).toBe(1);
   });
 });
+
+
+describe("cross-sport Bayesian stability and outcome spaces", () => {
+  it("shrinks low-sample ratings toward neutral and trusts mature ratings more", async () => {
+    const { bayesianShrinkRating } = await import("./mSportsLearning");
+    expect(bayesianShrinkRating(1900, 0, 8)).toBe(1500);
+    expect(bayesianShrinkRating(1900, 8, 8)).toBe(1700);
+    expect(bayesianShrinkRating(1900, 80, 8)).toBeGreaterThan(1850);
+  });
+
+  it("keeps probability calibration normalized and neutral at temperature one", async () => {
+    const { calibrateProbabilities } = await import("./mSportsLearning");
+    expect(calibrateProbabilities([0.2, 0.3, 0.5], 1)).toEqual([0.2, 0.3, 0.5]);
+    const softened = calibrateProbabilities([0.02, 0.08, 0.9], 1.5);
+    expect(softened.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 10);
+    expect(softened[2]).toBeLessThan(0.9);
+  });
+
+  it("models regulation-time draws for hockey and format-dependent draws for cricket", () => {
+    expect(eloOutcomeProbabilities(1500, 1500, "hockey")).toHaveLength(3);
+    expect(eloOutcomeProbabilities(1500, 1500, "cricket")).toHaveLength(3);
+    expect(eloOutcomeProbabilities(1500, 1500, "motorsport")).toHaveLength(2);
+  });
+});

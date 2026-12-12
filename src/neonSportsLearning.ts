@@ -87,6 +87,15 @@ export async function trainAndPublishNeonSportModel(
         source = EXCLUDED.source, updated_at = EXCLUDED.updated_at`;
   }
 
+  // Close the live feedback loop from application predictions to verified Neon results.
+  // A feedback failure must never block the independent historical Elo training run.
+  try {
+    const feedback = await settleNeonPredictionFeedback(databaseUrl, sport);
+    if (feedback.newlySettled > 0) console.log("M Sports Neon prediction feedback", sport, feedback.newlySettled, feedback.accuracyPct, feedback.brierScore);
+  } catch (feedbackError) {
+    console.warn("M Sports Neon prediction feedback settlement unavailable", sport, String(feedbackError));
+  }
+
   const historicalRows = await sql`SELECT fixture_key AS id, sport, home_team AS home,
       away_team AS away, home_score AS "homeScore", away_score AS "awayScore",
       starts_at AS "startsAt"
@@ -247,6 +256,156 @@ export async function trainAndPublishNeonSportModel(
     brierScore: validationReady ? trained.brierScore : null,
     status: provisional ? "provisional" : "completed", trainedAt: completedAt
   };
+}
+
+
+export type NeonPredictionFeedbackRow = {
+  id: string;
+  predictionKey: string;
+  sport: string;
+  league: string;
+  game: string;
+  gameTimeUtc: string;
+  market: string;
+  selection: string;
+  modelProbabilityPct: number;
+  fairOdds: number | null;
+  confidence: string;
+  verdict: string;
+  modelVersion: string;
+  bookmakerOdds: number | null;
+  bookmakerName: string | null;
+  bookmakerMarket: string | null;
+  bookmakerProbabilityPct: number | null;
+  valueEdgePct: number | null;
+  expectedValuePct: number | null;
+  oddsProvider: string | null;
+  oddsUpdatedAt: string | null;
+};
+
+/** Mirror predictions emitted by the live application to Neon without reading D1. */
+export async function mirrorNeonPredictions(
+  databaseUrl: string,
+  predictions: NeonPredictionFeedbackRow[]
+): Promise<number> {
+  if (!databaseUrl || !predictions.length) return 0;
+  const sql = neon(databaseUrl);
+  let written = 0;
+  for (let offset = 0; offset < predictions.length; offset += 100) {
+    const batch = predictions.slice(offset, offset + 100).map((p) => ({
+      id: p.id, prediction_key: p.predictionKey, sport: p.sport, league: p.league,
+      game: p.game, game_time_utc: p.gameTimeUtc, market: p.market, selection: p.selection,
+      model_probability_pct: p.modelProbabilityPct, fair_odds: p.fairOdds,
+      confidence: p.confidence, verdict: p.verdict, provider: "M Sports local",
+      model_version: p.modelVersion, bookmaker_odds: p.bookmakerOdds,
+      bookmaker_name: p.bookmakerName, bookmaker_market: p.bookmakerMarket,
+      bookmaker_probability_pct: p.bookmakerProbabilityPct, value_edge_pct: p.valueEdgePct,
+      expected_value_pct: p.expectedValuePct, odds_provider: p.oddsProvider,
+      odds_updated_at: p.oddsUpdatedAt
+    }));
+    const rows = await sql`INSERT INTO ai_predictions
+      (id, prediction_key, sport, league, game, game_time_utc, market, selection,
+       model_probability_pct, fair_odds, confidence, verdict, provider, model_version,
+       bookmaker_odds, bookmaker_name, bookmaker_market, bookmaker_probability_pct,
+       value_edge_pct, expected_value_pct, odds_provider, odds_updated_at)
+      SELECT x.id, x.prediction_key, x.sport, x.league, x.game, x.game_time_utc, x.market,
+        x.selection, x.model_probability_pct, x.fair_odds, x.confidence, x.verdict,
+        x.provider, x.model_version, x.bookmaker_odds, x.bookmaker_name, x.bookmaker_market,
+        x.bookmaker_probability_pct, x.value_edge_pct, x.expected_value_pct,
+        x.odds_provider, x.odds_updated_at
+      FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS x(
+        id text, prediction_key text, sport text, league text, game text, game_time_utc text,
+        market text, selection text, model_probability_pct double precision, fair_odds double precision,
+        confidence text, verdict text, provider text, model_version text, bookmaker_odds double precision,
+        bookmaker_name text, bookmaker_market text, bookmaker_probability_pct double precision,
+        value_edge_pct double precision, expected_value_pct double precision, odds_provider text,
+        odds_updated_at text
+      )
+      ON CONFLICT (prediction_key) DO UPDATE SET
+        model_probability_pct = EXCLUDED.model_probability_pct,
+        bookmaker_odds = COALESCE(EXCLUDED.bookmaker_odds, ai_predictions.bookmaker_odds),
+        bookmaker_name = COALESCE(EXCLUDED.bookmaker_name, ai_predictions.bookmaker_name),
+        bookmaker_market = COALESCE(EXCLUDED.bookmaker_market, ai_predictions.bookmaker_market),
+        bookmaker_probability_pct = COALESCE(EXCLUDED.bookmaker_probability_pct, ai_predictions.bookmaker_probability_pct),
+        value_edge_pct = COALESCE(EXCLUDED.value_edge_pct, ai_predictions.value_edge_pct),
+        expected_value_pct = COALESCE(EXCLUDED.expected_value_pct, ai_predictions.expected_value_pct),
+        odds_provider = COALESCE(EXCLUDED.odds_provider, ai_predictions.odds_provider),
+        odds_updated_at = COALESCE(EXCLUDED.odds_updated_at, ai_predictions.odds_updated_at)
+      RETURNING id`;
+    written += rows.length;
+  }
+  return written;
+}
+
+/**
+ * Settle mirrored M Sports picks against completed fixtures already imported into
+ * Neon, then persist outcome/error diagnostics. No D1 reads or writes occur here.
+ */
+export async function settleNeonPredictionFeedback(databaseUrl: string, sport: string): Promise<{
+  newlySettled: number;
+  evaluatedCount: number;
+  accuracyPct: number | null;
+  brierScore: number | null;
+}> {
+  if (!databaseUrl) return { newlySettled: 0, evaluatedCount: 0, accuracyPct: null, brierScore: null };
+  const sql = neon(databaseUrl);
+  const updated = await sql`UPDATE ai_predictions p
+    SET actual_outcome = CASE
+          WHEN f.home_score > f.away_score THEN 'home'
+          WHEN f.home_score < f.away_score THEN 'away'
+          ELSE 'draw' END,
+        actual_home_score = f.home_score,
+        actual_away_score = f.away_score,
+        prediction_result = CASE
+          WHEN lower(trim(p.selection)) IN ('home','1') OR lower(trim(p.selection)) = lower(trim(f.home_team))
+            OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.home_team)) || '%'
+            THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
+          WHEN lower(trim(p.selection)) IN ('away','2') OR lower(trim(p.selection)) = lower(trim(f.away_team))
+            OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.away_team)) || '%'
+            THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
+          WHEN lower(trim(p.selection)) IN ('draw','tie','x','match nul')
+            THEN CASE WHEN f.home_score = f.away_score THEN 'won' ELSE 'lost' END
+          ELSE 'unrated' END,
+        result_status = 'settled',
+        evaluated_at = CURRENT_TIMESTAMP
+    FROM m_sports_training_fixtures f
+    WHERE p.sport = ${sport}
+      AND p.result_status = 'pending'
+      AND p.game_time_utc IS NOT NULL
+      AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
+      AND p.game ILIKE '%' || f.home_team || '%'
+      AND p.game ILIKE '%' || f.away_team || '%'
+      AND f.sport = p.sport
+    RETURNING p.id`;
+  const rows = await sql`SELECT model_probability_pct, prediction_result
+    FROM ai_predictions
+    WHERE sport = ${sport} AND result_status = 'settled'
+      AND prediction_result IN ('won','lost')
+      AND model_probability_pct IS NOT NULL
+    ORDER BY evaluated_at DESC NULLS LAST LIMIT 2000`;
+  const count = rows.length;
+  let accuracyPct: number | null = null;
+  let brierScore: number | null = null;
+  if (count) {
+    const wins = rows.filter((r: Record<string, unknown>) => r.prediction_result === "won").length;
+    accuracyPct = Number((wins / count * 100).toFixed(2));
+    brierScore = Number((rows.reduce((sum: number, r: Record<string, unknown>) => {
+      const probability = Math.max(0, Math.min(1, Number(r.model_probability_pct) / 100));
+      const actual = r.prediction_result === "won" ? 1 : 0;
+      return sum + (probability - actual) ** 2;
+    }, 0) / count).toFixed(5));
+  }
+  const updatedAt = new Date().toISOString();
+  const state = [
+    ["prediction_feedback_count_" + sport, String(count)],
+    ["prediction_feedback_accuracy_pct_" + sport, accuracyPct === null ? "" : String(accuracyPct)],
+    ["prediction_feedback_brier_score_" + sport, brierScore === null ? "" : String(brierScore)],
+    ["prediction_feedback_updated_at_" + sport, updatedAt]
+  ];
+  await sql.transaction(state.map(([key, value]) => sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
+    VALUES (${key}, ${value}, ${updatedAt})
+    ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`));
+  return { newlySettled: updated.length, evaluatedCount: count, accuracyPct, brierScore };
 }
 
 /** Latest run lookup used by the manual training endpoint without querying D1. */

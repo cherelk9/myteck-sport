@@ -2829,7 +2829,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
   const incoming: NeonHistoricalFixture[] = [];
-  let sourceLabel = "Neon historical archive";
+  let sourceLabel = selectedSport + " · Neon historical archive";
   if (refreshHistory) {
     const now = new Date();
     const to = now.toISOString().slice(0, 10);
@@ -2846,13 +2846,13 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
         }
       }
       incoming.push(...toNeonTrainingFixtures(selectedSport, matches, source));
-      if (matches.length) sourceLabel = source;
+      if (matches.length) sourceLabel = selectedSport + " · " + source;
     } catch (error) {
       console.warn("Neon sport history ingestion failed", selectedSport, String(error));
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));
-      sourceLabel = "OpenFootball CC0 + SportScore/ESPN";
+      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN";
     }
   }
   const result = await trainAndPublishNeonSportModel(

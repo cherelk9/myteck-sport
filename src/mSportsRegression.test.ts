@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
+import { neonPromotionDecision } from "./neonSportsLearning";
 import { teamIdentity } from "./analysis";
 
 describe("M Sports training data integrity", () => {
@@ -206,5 +207,19 @@ describe("all eight dedicated sport learners", () => {
       };
       expect(trainEloModel([tied]).sampleCount, sport).toBe(profile.drawBase > 0 ? 1 : 0);
     }
+  });
+});
+
+
+describe("Neon model promotion safety", () => {
+  it("promotes an existing model only after a large holdout beats the baseline", () => {
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.48})).toBe("promote");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:99,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.48})).toBe("reject");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:49,baselineAccuracyPct:51,brierScore:0.48})).toBe("reject");
+    expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.75})).toBe("reject");
+  });
+
+  it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
+    expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });
 });

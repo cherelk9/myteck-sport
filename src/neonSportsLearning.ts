@@ -211,3 +211,14 @@ export async function getLatestNeonTrainingRun(databaseUrl: string, sport?: stri
       FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1`;
   return (rows[0] as Record<string, unknown> | undefined) ?? null;
 }
+
+
+/** Reads the active ratings for one discipline from Neon, never D1. */
+export async function loadNeonRatings(databaseUrl: string, sport: string, limit = 1000): Promise<Array<{ sport: string; team: string; rating: number; matches: number }>> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+  return await sql`SELECT sport, team_name AS team, rating, matches
+    FROM m_sports_team_ratings WHERE sport = ${sport}
+    ORDER BY matches DESC LIMIT ${boundedLimit}` as Array<{ sport: string; team: string; rating: number; matches: number }>;
+}

@@ -486,7 +486,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v2";
+      const modelHealthCacheKey = "api:model-health:v3";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -1378,7 +1378,7 @@ export default {
 
     if (url.pathname === "/api/intelligence/ratings" && request.method === "GET") {
       try {
-        const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v3:"+(sport||"all"),cached=await env.CACHE.get(key);
+        const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v4:"+(sport||"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
         const rows=env.NEON_DATABASE_URL && sport
           ? await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1000)
@@ -1435,7 +1435,7 @@ export default {
       const allSports = requestedSport === "all";
       const selectedSport = requestedSport && !allSports ? requestedSport : "";
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
-      const statusCacheKey = "m-sports:status:v1:" + (requestedSport || "football");
+      const statusCacheKey = "m-sports:status:v2:" + (requestedSport || "football");
       const cachedStatus = await env.CACHE.get(statusCacheKey);
       if (cachedStatus) return new Response(cachedStatus, { headers: JSON_HEADERS });
       try {
@@ -2872,9 +2872,9 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     env.NEON_DATABASE_URL, selectedSport, incoming, sourceLabel, runId, startedAt
   );
   console.log("Neon M Sports training", selectedSport, result.status, result.sampleCount, result.validationCount);
-  await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
+  await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
-  await env.CACHE.delete("m-sports:status:v1:" + selectedSport).catch(() => undefined);
+  await env.CACHE.delete("m-sports:status:v2:" + selectedSport).catch(() => undefined);
 }
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
@@ -3023,7 +3023,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId)
     ];
     await env.DB.batch(publishStatements);
-    await env.CACHE.delete("m-sports:ratings:v3:" + selectedSport).catch(() => undefined);
+    await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
     await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
     // Neon is an optional, non-blocking archive. D1 remains the sole runtime source
     // for predictions; a Neon outage or free-tier limit must never fail training.

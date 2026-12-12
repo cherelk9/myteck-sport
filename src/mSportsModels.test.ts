@@ -14,7 +14,9 @@ describe("isolated sport model registry", () => {
   it("keeps draw markets specific to sports where draws are valid", () => {
     expect(getSportModelProfile("football")?.drawBase).toBeGreaterThan(0);
     expect(getSportModelProfile("rugby")?.drawBase).toBeGreaterThan(0);
-    for (const sport of ["basketball", "tennis", "baseball", "cricket", "hockey"]) {
+    expect(getSportModelProfile("hockey")?.drawBase).toBeGreaterThan(0);
+    expect(getSportModelProfile("cricket")?.drawBase).toBeGreaterThan(0);
+    for (const sport of ["basketball", "tennis", "baseball", "motorsport"]) {
       expect(getSportModelProfile(sport)?.drawBase).toBe(0);
     }
   });

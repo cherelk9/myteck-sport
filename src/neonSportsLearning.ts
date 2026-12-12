@@ -223,11 +223,12 @@ export async function trainAndPublishNeonSportModel(
     VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
       ${trained.trainCount}, ${trained.validationCount},
       ${validationReady ? trained.accuracyPct : null},
-      ${validationReady ? trained.brierScore : null}, 'completed', NULL)
+      ${validationReady ? trained.brierScore : null}, ${provisional ? "provisional" : "completed"},
+      ${provisional ? "Provisional bootstrap; no previous active ratings existed." : null})
     ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
       sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
       validation_count = EXCLUDED.validation_count, accuracy_pct = EXCLUDED.accuracy_pct,
-      brier_score = EXCLUDED.brier_score, status = EXCLUDED.status, error_message = NULL`);
+      brier_score = EXCLUDED.brier_score, status = EXCLUDED.status, error_message = EXCLUDED.error_message`);
   await sql.transaction(statements);
 
   return {

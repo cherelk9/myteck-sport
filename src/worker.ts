@@ -496,12 +496,14 @@ export default {
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
         const models = Object.entries(SPORT_MODEL_REGISTRY).map(([sport, profile]) => {
-          const validation = validationBySport[sport];
-          const validationSampleCount = Number(validation?.sampleCount ?? 0);
-          const validationReady = hasReliableValidationSample(validationSampleCount);
+          const versionMatches = state["model_version_" + sport] === profile.id + " " + profile.version;
+          const validation = versionMatches ? validationBySport[sport] : undefined;
+          const validationSampleCount = versionMatches ? Number(validation?.sampleCount ?? 0) : 0;
+          const validationReady = versionMatches && hasReliableValidationSample(validationSampleCount);
           return {
             sport, modelName: profile.name, modelId: profile.id, version: profile.version,
-            algorithm: profile.algorithm, trainedAt: state["trained_at_" + sport] || null,
+            algorithm: profile.algorithm, trainedAt: versionMatches ? state["trained_at_" + sport] || null : null,
+            trainingStatus: versionMatches ? state["training_status_" + sport] || "provisional" : "needs_validation",
             validationSampleCount, validationReady,
             accuracyPct: validationReady ? validation?.accuracyPct ?? null : null,
             brierScore: validationReady ? validation?.brierScore ?? null : null,
@@ -1441,26 +1443,35 @@ export default {
           const overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL, selectedSport, allSports);
           const state = overview.state;
           const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
-          const validationBySport = (() => { try { return JSON.parse(state.validation_by_sport || "{}"); } catch { return {}; } })();
+          const validationBySport = (() => {
+            try {
+              const parsed = JSON.parse(state.validation_by_sport || "{}") as Record<string, unknown>;
+              if (selectedSport && state["model_version_" + selectedSport] !== profile?.id + " " + profile?.version) {
+                delete parsed[selectedSport];
+              }
+              return parsed;
+            } catch { return {}; }
+          })();
+          const versionMatches = !selectedSport || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
           const latestRun = overview.latestRun;
           const recentRuns = overview.recentRuns;
-          const sampleCount = allSports ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
-          const trainCount = allSports ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
-          const validationCount = allSports ? null : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
-          const accuracyValue = allSports ? null : keyFor("accuracy_pct");
-          const brierValue = allSports ? null : keyFor("brier_score");
-          const trainedAt = allSports ? null : keyFor("trained_at") || latestRun?.completedAt || null;
+          const sampleCount = allSports || !versionMatches ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
+          const trainCount = allSports || !versionMatches ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
+          const validationCount = allSports || !versionMatches ? 0 : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
+          const accuracyValue = allSports || !versionMatches ? null : keyFor("accuracy_pct");
+          const brierValue = allSports || !versionMatches ? null : keyFor("brier_score");
+          const trainedAt = allSports || !versionMatches ? null : keyFor("trained_at") || latestRun?.completedAt || null;
           const statusBody = {
             sport: allSports ? "all" : selectedSport || "football",
             model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
             modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
             modelVersion: profile?.version || (allSports ? "multi" : "1.2.0"),
             algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique"),
-            status: allSports ? "multisport" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
+            status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
             sampleCount, trainCount, validationCount,
             accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
-            baselineAccuracyPct: allSports || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
-            balancedAccuracyPct: allSports || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
+            baselineAccuracyPct: allSports || !versionMatches || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
+            balancedAccuracyPct: allSports || !versionMatches || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
             validationBySport,
             brierScore: brierValue ? Number(brierValue) : allSports ? null : latestRun?.brierScore ?? null,
             teamCount: overview.teamCount,
@@ -1471,8 +1482,8 @@ export default {
             lastAttemptAt: allSports ? null : keyFor("last_attempt_at") || latestRun?.startedAt || null,
             lastError: !allSports && keyFor("last_error") ? "Une erreur technique a été enregistrée pour ce modèle." : null,
             latestRun, recentRuns, trainingDataBySport: overview.trainingDataBySport,
-            contextualSamples: allSports ? null : Number(keyFor("contextual_samples") || 0),
-            featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
+            contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
+            featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
             activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
             bookmakerOdds: { provider: env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },

@@ -2792,11 +2792,12 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     try {
       let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
       let source = "SportScore-" + selectedSport;
-      if (ESPN_FEEDS[selectedSport] && (!matches.length || selectedSport === "motorsport")) {
+      if (ESPN_FEEDS[selectedSport]) {
         const espnMatches = await fetchEspnMatches(selectedSport, from + "-" + to);
-        if (espnMatches.length > matches.length) {
-          matches = espnMatches;
-          source = "ESPN-" + selectedSport;
+        if (espnMatches.length) {
+          // Merge free public feeds; the chronological learner deduplicates cross-provider copies.
+          matches = [...matches, ...espnMatches];
+          source = "SportScore+ESPN-" + selectedSport;
         }
       }
       incoming.push(...toNeonTrainingFixtures(selectedSport, matches, source));

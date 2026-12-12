@@ -2789,9 +2789,12 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     try {
       let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
       let source = "SportScore-" + selectedSport;
-      if (!matches.length && ESPN_FEEDS[selectedSport]) {
-        matches = await fetchEspnMatches(selectedSport, from + "-" + to);
-        source = "ESPN-" + selectedSport;
+      if (ESPN_FEEDS[selectedSport] && (!matches.length || selectedSport === "motorsport")) {
+        const espnMatches = await fetchEspnMatches(selectedSport, from + "-" + to);
+        if (espnMatches.length > matches.length) {
+          matches = espnMatches;
+          source = "ESPN-" + selectedSport;
+        }
       }
       incoming.push(...toNeonTrainingFixtures(selectedSport, matches, source));
       if (matches.length) sourceLabel = source;

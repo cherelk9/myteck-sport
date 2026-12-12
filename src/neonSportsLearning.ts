@@ -136,16 +136,24 @@ export async function trainAndPublishNeonSportModel(
       validationCount: trained.validationCount, accuracyPct: null, brierScore: null,
       status: "not_promoted", trainedAt: completedAt
     };
-    await sql`INSERT INTO m_sports_training_runs
-      (id, started_at, completed_at, source, sample_count, train_count, validation_count,
-       accuracy_pct, brier_score, status, error_message)
-      VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
-       ${trained.trainCount}, ${trained.validationCount}, NULL, NULL, 'not_promoted',
-       'Candidate did not beat the independent validation promotion gate; active ratings were preserved.')
-      ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
-       sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
-       validation_count = EXCLUDED.validation_count, status = EXCLUDED.status,
-       error_message = EXCLUDED.error_message`;
+    await sql.transaction([
+      sql`INSERT INTO m_sports_training_runs
+        (id, started_at, completed_at, source, sample_count, train_count, validation_count,
+         accuracy_pct, brier_score, status, error_message)
+        VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
+         ${trained.trainCount}, ${trained.validationCount}, NULL, NULL, 'not_promoted',
+         'Candidate did not beat the independent validation promotion gate; active ratings were preserved.')
+        ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
+         sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
+         validation_count = EXCLUDED.validation_count, status = EXCLUDED.status,
+         error_message = EXCLUDED.error_message`,
+      sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
+        VALUES (${"training_status_" + sport}, 'needs_validation', ${completedAt})
+        ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`,
+      sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
+        VALUES (${"last_attempt_at_" + sport}, ${startedAt}, ${completedAt})
+        ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`
+    ]);
     return summary;
   }
   const provisional = promotion === "provisional";

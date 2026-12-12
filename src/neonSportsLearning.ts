@@ -222,3 +222,12 @@ export async function loadNeonRatings(databaseUrl: string, sport: string, limit 
     FROM m_sports_team_ratings WHERE sport = ${sport}
     ORDER BY matches DESC LIMIT ${boundedLimit}` as Array<{ sport: string; team: string; rating: number; matches: number }>;
 }
+
+
+/** Reads model metadata from Neon for health/status pages without D1 queries. */
+export async function loadNeonModelState(databaseUrl: string): Promise<Record<string, string>> {
+  if (!databaseUrl) return {};
+  const sql = neon(databaseUrl);
+  const rows = await sql`SELECT state_key, state_value FROM m_sports_model_state`;
+  return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+}

@@ -7,6 +7,24 @@ export type NeonHistoricalFixture = LearningFixture & {
   source: string;
 };
 
+export type NeonPromotionDecision = "promote" | "provisional" | "reject";
+
+/** Never replace an existing model unless independent validation beats a simple baseline. */
+export function neonPromotionDecision(input: {
+  hasExistingRatings: boolean;
+  validationCount: number;
+  accuracyPct: number | null;
+  baselineAccuracyPct: number | null;
+  brierScore: number | null;
+}): NeonPromotionDecision {
+  const validated = input.validationCount >= VALIDATION_MINIMUM_SAMPLE_COUNT &&
+    input.accuracyPct !== null && input.baselineAccuracyPct !== null &&
+    input.accuracyPct > input.baselineAccuracyPct &&
+    input.brierScore !== null && input.brierScore < 0.7;
+  if (validated) return "promote";
+  return input.hasExistingRatings ? "reject" : "provisional";
+}
+
 export type NeonTrainingSummary = {
   id: string;
   sport: string;
@@ -15,7 +33,7 @@ export type NeonTrainingSummary = {
   validationCount: number;
   accuracyPct: number | null;
   brierScore: number | null;
-  status: "completed" | "insufficient_data";
+  status: "completed" | "insufficient_data" | "provisional" | "not_promoted";
   trainedAt: string;
 };
 
@@ -98,12 +116,40 @@ export async function trainAndPublishNeonSportModel(
     return summary;
   }
 
-  const validationReady = trained.validationCount >= VALIDATION_MINIMUM_SAMPLE_COUNT;
-  const [previousValidationRows, sourceRows] = await Promise.all([
+  const [previousValidationRows, sourceRows, existingRatingRows] = await Promise.all([
     sql`SELECT state_value FROM m_sports_model_state WHERE state_key = 'validation_by_sport' LIMIT 1`,
     sql`SELECT source, COUNT(*)::integer AS total FROM m_sports_training_fixtures
-      WHERE sport = ${sport} GROUP BY source ORDER BY total DESC`
+      WHERE sport = ${sport} GROUP BY source ORDER BY total DESC`,
+    sql`SELECT COUNT(*)::integer AS total FROM m_sports_team_ratings WHERE sport = ${sport}`
   ]);
+  const hasExistingRatings = Number(existingRatingRows[0]?.total ?? 0) > 0;
+  const promotion = neonPromotionDecision({
+    hasExistingRatings,
+    validationCount: trained.validationCount,
+    accuracyPct: trained.accuracyPct,
+    baselineAccuracyPct: trained.baselineAccuracyPct,
+    brierScore: trained.brierScore
+  });
+  if (promotion === "reject") {
+    const summary: NeonTrainingSummary = {
+      id: runId, sport, sampleCount: trained.sampleCount, trainCount: trained.trainCount,
+      validationCount: trained.validationCount, accuracyPct: null, brierScore: null,
+      status: "not_promoted", trainedAt: completedAt
+    };
+    await sql`INSERT INTO m_sports_training_runs
+      (id, started_at, completed_at, source, sample_count, train_count, validation_count,
+       accuracy_pct, brier_score, status, error_message)
+      VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
+       ${trained.trainCount}, ${trained.validationCount}, NULL, NULL, 'not_promoted',
+       'Candidate did not beat the independent validation promotion gate; active ratings were preserved.')
+      ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
+       sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
+       validation_count = EXCLUDED.validation_count, status = EXCLUDED.status,
+       error_message = EXCLUDED.error_message`;
+    return summary;
+  }
+  const provisional = promotion === "provisional";
+  const validationReady = promotion === "promote";
   let validationBySport: Record<string, unknown> = {};
   try {
     const raw = previousValidationRows[0]?.state_value;
@@ -145,8 +191,8 @@ export async function trainAndPublishNeonSportModel(
     ["contextual_samples_" + sport, String(trained.contextualSamples)],
     ["feature_coverage", JSON.stringify(trained.featureCoverage)],
     ["feature_coverage_" + sport, JSON.stringify(trained.featureCoverage)],
-    ["training_status", "trained"],
-    ["training_status_" + sport, "trained"],
+    ["training_status", provisional ? "provisional" : "trained"],
+    ["training_status_" + sport, provisional ? "provisional" : "trained"],
     ["data_sources", dataSources],
     ["data_sources_" + sport, dataSources]
   ];
@@ -189,7 +235,7 @@ export async function trainAndPublishNeonSportModel(
     validationCount: trained.validationCount,
     accuracyPct: validationReady ? trained.accuracyPct : null,
     brierScore: validationReady ? trained.brierScore : null,
-    status: "completed", trainedAt: completedAt
+    status: provisional ? "provisional" : "completed", trainedAt: completedAt
   };
 }
 

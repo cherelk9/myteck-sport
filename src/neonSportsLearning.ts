@@ -157,7 +157,7 @@ export async function trainAndPublishNeonSportModel(
   } catch {
     validationBySport = {};
   }
-  Object.assign(validationBySport, trained.validationBySport);
+  if (promotion === "promote") Object.assign(validationBySport, trained.validationBySport);
   const dataSources = (sourceRows as Array<{ source: string; total: number }>).map(row => row.source + " (" + row.total + ")").join(" · ") || sourceLabel;
   const metrics = trained.validationBySport[sport];
   const state: Array<[string, string]> = [

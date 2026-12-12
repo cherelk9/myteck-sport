@@ -87,6 +87,15 @@ export async function trainAndPublishNeonSportModel(
         source = EXCLUDED.source, updated_at = EXCLUDED.updated_at`;
   }
 
+  // Close the live feedback loop from application predictions to verified Neon results.
+  // A feedback failure must never block the independent historical Elo training run.
+  try {
+    const feedback = await settleNeonPredictionFeedback(databaseUrl, sport);
+    if (feedback.newlySettled > 0) console.log("M Sports Neon prediction feedback", sport, feedback.newlySettled, feedback.accuracyPct, feedback.brierScore);
+  } catch (feedbackError) {
+    console.warn("M Sports Neon prediction feedback settlement unavailable", sport, String(feedbackError));
+  }
+
   const historicalRows = await sql`SELECT fixture_key AS id, sport, home_team AS home,
       away_team AS away, home_score AS "homeScore", away_score AS "awayScore",
       starts_at AS "startsAt"

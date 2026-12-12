@@ -3166,7 +3166,7 @@ export class SportsScheduler extends DurableObject<Env> {
         const latestTraining = this.env.NEON_DATABASE_URL
           ? await getLatestNeonTrainingRun(this.env.NEON_DATABASE_URL)
           : await this.env.DB.prepare("SELECT status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<{status:string}>();
-        if (latestTraining?.status === "completed") {
+        if (latestTraining?.status === "completed" || latestTraining?.status === "provisional") {
           await this.env.CACHE.put(dedicatedModelsBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         } else {
           await this.env.CACHE.put(dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });

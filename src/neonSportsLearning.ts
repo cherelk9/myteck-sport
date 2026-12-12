@@ -231,3 +231,73 @@ export async function loadNeonModelState(databaseUrl: string): Promise<Record<st
   const rows = await sql`SELECT state_key, state_value FROM m_sports_model_state`;
   return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
 }
+
+
+export type NeonTrainingOverview = {
+  state: Record<string, string>;
+  latestRun: Record<string, unknown> | null;
+  recentRuns: Array<Record<string, unknown>>;
+  teamCount: number;
+  fixtureCount: number;
+  trainingFixtureCount: number;
+  trainingDataBySport: Array<Record<string, unknown>>;
+};
+
+/** Compact training-lab snapshot sourced entirely from Neon. */
+export async function getNeonTrainingOverview(databaseUrl: string, sport?: string, allSports = false): Promise<NeonTrainingOverview> {
+  const sql = neon(databaseUrl);
+  const filter = sport || "";
+  const [stateRows, latestRows, recentRows, countsRows, coverageRows] = await Promise.all([
+    sql`SELECT state_key, state_value FROM m_sports_model_state`,
+    allSports ? Promise.resolve([]) : filter
+      ? sql`SELECT id, started_at AS "startedAt", completed_at AS "completedAt", sample_count AS "sampleCount",
+          train_count AS "trainCount", validation_count AS "validationCount", accuracy_pct AS "accuracyPct",
+          brier_score AS "brierScore", status FROM m_sports_training_runs
+        WHERE source LIKE ${filter + " ·%"} ORDER BY started_at DESC LIMIT 1`
+      : sql`SELECT id, started_at AS "startedAt", completed_at AS "completedAt", sample_count AS "sampleCount",
+          train_count AS "trainCount", validation_count AS "validationCount", accuracy_pct AS "accuracyPct",
+          brier_score AS "brierScore", status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1`,
+    allSports ? Promise.resolve([]) : filter
+      ? sql`SELECT id, started_at AS "startedAt", completed_at AS "completedAt", sample_count AS "sampleCount",
+          train_count AS "trainCount", validation_count AS "validationCount", accuracy_pct AS "accuracyPct",
+          brier_score AS "brierScore", status FROM m_sports_training_runs
+        WHERE source LIKE ${filter + " ·%"} ORDER BY started_at DESC LIMIT 10`
+      : sql`SELECT id, started_at AS "startedAt", completed_at AS "completedAt", sample_count AS "sampleCount",
+          train_count AS "trainCount", validation_count AS "validationCount", accuracy_pct AS "accuracyPct",
+          brier_score AS "brierScore", status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 10`,
+    filter
+      ? sql`SELECT
+          (SELECT COUNT(*)::integer FROM m_sports_team_ratings WHERE sport = ${filter}) AS "teamCount",
+          (SELECT COUNT(*)::integer FROM fixtures WHERE sport_id = ${filter} AND lower(status) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND home_score IS NOT NULL AND away_score IS NOT NULL) AS "fixtureCount",
+          (SELECT COUNT(*)::integer FROM m_sports_training_fixtures WHERE sport = ${filter}) AS "trainingFixtureCount"`
+      : sql`SELECT
+          (SELECT COUNT(*)::integer FROM m_sports_team_ratings) AS "teamCount",
+          (SELECT COUNT(*)::integer FROM fixtures WHERE lower(status) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND home_score IS NOT NULL AND away_score IS NOT NULL) AS "fixtureCount",
+          (SELECT COUNT(*)::integer FROM m_sports_training_fixtures) AS "trainingFixtureCount"`,
+    sql`WITH counts AS (
+        SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || date(starts_at))::integer AS "sampleCount",
+          MIN(starts_at) AS "firstMatchAt", MAX(starts_at) AS "lastMatchAt"
+        FROM m_sports_training_fixtures GROUP BY sport
+      ), team_rows AS (
+        SELECT sport, lower(home_team) AS team FROM m_sports_training_fixtures
+        UNION SELECT sport, lower(away_team) AS team FROM m_sports_training_fixtures
+      ), team_counts AS (
+        SELECT sport, COUNT(*)::integer AS teams FROM team_rows GROUP BY sport
+      )
+      SELECT counts.sport, counts."sampleCount", COALESCE(team_counts.teams, 0) AS teams,
+        counts."firstMatchAt", counts."lastMatchAt"
+      FROM counts LEFT JOIN team_counts ON team_counts.sport = counts.sport
+      ORDER BY counts."sampleCount" DESC`
+  ]);
+  const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+  const counts = countsRows[0] as Record<string, unknown> | undefined;
+  return {
+    state,
+    latestRun: (latestRows[0] as Record<string, unknown> | undefined) ?? null,
+    recentRuns: recentRows as Array<Record<string, unknown>>,
+    teamCount: Number(counts?.teamCount ?? 0),
+    fixtureCount: Number(counts?.fixtureCount ?? 0),
+    trainingFixtureCount: Number(counts?.trainingFixtureCount ?? 0),
+    trainingDataBySport: coverageRows as Array<Record<string, unknown>>
+  };
+}

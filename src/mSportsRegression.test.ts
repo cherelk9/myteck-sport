@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
+import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
 import { teamIdentity } from "./analysis";
 
 describe("M Sports training data integrity", () => {
@@ -172,5 +173,38 @@ describe("cross-sport Bayesian stability and outcome spaces", () => {
     expect(eloOutcomeProbabilities(1500, 1500, "hockey")).toHaveLength(3);
     expect(eloOutcomeProbabilities(1500, 1500, "cricket")).toHaveLength(3);
     expect(eloOutcomeProbabilities(1500, 1500, "motorsport")).toHaveLength(2);
+  });
+});
+
+
+describe("all eight dedicated sport learners", () => {
+  it("trains isolated ratings and validation diagnostics for every registered discipline", () => {
+    for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+      const allowsDraw = SPORT_MODEL_REGISTRY[sport].drawBase > 0;
+      const fixtures: LearningFixture[] = Array.from({ length: 40 }, (_, index) => {
+        const draw = allowsDraw && index % 9 === 0;
+        return {
+          id: sport + "-fixture-" + index, sport,
+          home: sport + " Alpha", away: sport + " Beta",
+          homeScore: draw ? 2 : 3 + (index % 3), awayScore: draw ? 2 : 1 + (index % 2),
+          startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+        };
+      });
+      const trained = trainEloModel(fixtures);
+      expect(trained.sampleCount, sport).toBe(40);
+      expect(trained.ratings.length, sport).toBe(2);
+      expect(trained.ratings.every(row => row.sport === sport), sport).toBe(true);
+      expect(trained.validationBySport[sport]?.sampleCount, sport).toBe(8);
+    }
+  });
+
+  it("retains tied final scores only for sports with a valid draw outcome", () => {
+    for (const [sport, profile] of Object.entries(SPORT_MODEL_REGISTRY)) {
+      const tied: LearningFixture = {
+        id: "tie-" + sport, sport, home: "Alpha", away: "Beta",
+        homeScore: 1, awayScore: 1, startsAt: "2025-01-01T12:00:00.000Z"
+      };
+      expect(trainEloModel([tied]).sampleCount, sport).toBe(profile.drawBase > 0 ? 1 : 0);
+    }
   });
 });

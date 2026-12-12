@@ -2858,6 +2858,25 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
           source = "SportScore+ESPN-" + selectedSport;
         }
       }
+
+      // Fill gaps for the API-Sports disciplines without scanning D1. Keep this
+      // fallback bounded to the latest seven days and call it only when the
+      // public SportScore/ESPN feeds supplied fewer than 20 completed fixtures.
+      // This caps the optional multi-day API usage at seven requests per sport/day.
+      if (matches.length < 20 && env.API_SPORTS_KEY) {
+        const recentFrom = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+        try {
+          const apiMatches = selectedSport === "football"
+            ? await fetchApiSportsFootball(env, recentFrom, to)
+            : await fetchApiSportsGames(env, selectedSport, recentFrom, to);
+          if (apiMatches.length) {
+            matches = [...matches, ...apiMatches];
+            source += "+API-SPORTS";
+          }
+        } catch (error) {
+          console.warn("Neon API-Sports history fallback unavailable", selectedSport, String(error));
+        }
+      }
       incoming.push(...toNeonTrainingFixtures(selectedSport, matches, source));
       if (matches.length) sourceLabel = selectedSport + " · " + source;
     } catch (error) {

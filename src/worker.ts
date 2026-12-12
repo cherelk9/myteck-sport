@@ -1446,8 +1446,10 @@ export default {
           const validationBySport = (() => {
             try {
               const parsed = JSON.parse(state.validation_by_sport || "{}") as Record<string, unknown>;
-              if (selectedSport && state["model_version_" + selectedSport] !== profile?.id + " " + profile?.version) {
-                delete parsed[selectedSport];
+              for (const [sportKey, sportProfile] of Object.entries(SPORT_MODEL_REGISTRY)) {
+                if (state["model_version_" + sportKey] !== sportProfile.id + " " + sportProfile.version) {
+                  delete parsed[sportKey];
+                }
               }
               return parsed;
             } catch { return {}; }

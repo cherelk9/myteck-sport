@@ -3010,7 +3010,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
       return 0;
     });
     const to = now.toISOString().slice(0, 10);
-    const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+    const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
     // Each scheduled run trains exactly one discipline. A bootstrap without an
     // explicit sport starts with football; the hourly scheduler cycles the rest.
     const selectedSport = syncSport && trainingSports.includes(syncSport) ? syncSport : "football";
@@ -3285,10 +3285,9 @@ export class SportsScheduler extends DurableObject<Env> {
         await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         await this.env.CACHE.put(expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
-      // The dedicated sport profiles change Elo calibration. Rebuild the ratings
-      // once from the complete local archive so production never mixes old and new
-      // rating scales. Retry after a cooldown if the training archive is temporarily
-      // unavailable; never erase the previous ratings on an unsuccessful run.
+      // Rebuild the ratings for each registered sport from its own complete archive.
+      // Retry after a cooldown if the training archive is temporarily unavailable;
+      // never erase the previous ratings on an unsuccessful run.
       if (!(await this.env.CACHE.get(dedicatedModelsBootstrapKey)) && !(await this.env.CACHE.get(dedicatedModelsRetryKey))) {
         await runMSportsTraining(this.env, undefined, false);
         const latestTraining = this.env.NEON_DATABASE_URL
@@ -3301,16 +3300,15 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
       const minute = now.getUTCMinutes();
-      const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+      const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
       // Do not poll D1 every minute for an optional training request. The
       // scheduled learning cycle below is the source of truth for automatic work.
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
       else if (minute === 6 && now.getUTCHours() % 3 === 0) {
-        // Train one sport every three hours. The eight dedicated profiles are
-        // each refreshed once per day, cutting repeated full-history D1 scans
-        // by about 3x while retaining a daily learning cycle.
+        // Train one sport every three hours. The rotation covers every registered
+        // discipline; new/provisional models stay low-confidence until validated.
         const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
         const dayKey = now.toISOString().slice(0, 10);
         const learningKey = "m-sports:training:daily:" + dayKey + ":" + sport;

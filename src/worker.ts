@@ -1411,7 +1411,7 @@ export default {
           const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
           coverageFrom = fallbackStart.toISOString().slice(0, 10);
           const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
-          const scheduleDates = selectedSport === "all" ? dates.slice(0, 1) : dates;
+          const scheduleDates = dates;
           const daily = await Promise.all(scheduleDates.map(async (date) => {
             try {
               const response = await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
@@ -1978,15 +1978,15 @@ export default {
         readNeon: () => listUpcomingNeonFixtures(env.NEON_DATABASE_URL!, sport, from + "T00:00:00.000Z", 500),
         readD1: async () => {
           const rows = await env.DB.prepare(
-            "SELECT f.id, f.provider_fixture_id AS providerFixtureId, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 500"
-          ).bind(sport, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;providerFixtureId?:string}>();
+            "SELECT f.id,f.competition_id AS competition_id,f.provider,f.provider_fixture_id AS providerFixtureId,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.home_score,f.away_score,h.name AS home_team,h.logo_url AS home_team_logo,a.name AS away_team,a.logo_url AS away_team_logo,c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id=f.home_team_id LEFT JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 500"
+          ).bind(sport, from + "T00:00:00", nextDay + "T00:00:00").all<{id:string;competition_id:string|null;provider:string;providerFixtureId:string|null;sport:string;start_time:string;status:string;home_score:number|null;away_score:number|null;home_team:string;home_team_logo?:string|null;away_team:string;away_team_logo?:string|null;competition:string|null}>();
           return rows.results ?? [];
         },
         hasUsableData: rows => rows.length > 0
       })));
       for (const group of savedGroups) {
         for (const row of group.data) {
-          const kickoff = feedText(row.start_time ?? row.startsAt ?? row.dateEvent ?? row.date, "").slice(0, 10);
+          const kickoff = feedText(row.start_time, "").slice(0, 10);
           if (kickoff < from || kickoff >= nextDay) continue;
           internalMatches.push({ ...row, id: row.providerFixtureId ?? row.id, source: group.source === "neon" ? "Neon · calendrier interne" : "D1 · calendrier de secours" });
         }
@@ -2147,8 +2147,8 @@ export default {
           readNeon: () => listUpcomingNeonFixtures(env.NEON_DATABASE_URL!, sport, date + "T00:00:00.000Z", 500),
           readD1: async () => {
             const stored = await env.DB.prepare(
-              "SELECT f.id,f.starts_at AS start_time,f.status,f.home_score,f.away_score,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,h.logo_url AS home_team_logo,a.name AS away_team,a.logo_url AS away_team_logo,c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id=f.home_team_id LEFT JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 100"
-            ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch & {providerFixtureId?:string}>();
+              "SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,f.home_score,f.away_score,h.name AS home_team,h.logo_url AS home_team_logo,a.name AS away_team,a.logo_url AS away_team_logo,c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id=f.home_team_id LEFT JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 100"
+            ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_score:number|null;away_score:number|null;home_team:string;home_team_logo?:string|null;away_team:string;away_team_logo?:string|null;competition:string|null}>();
             return stored.results ?? [];
           },
           hasUsableData: rows => rows.length > 0

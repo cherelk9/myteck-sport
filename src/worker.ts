@@ -51,7 +51,7 @@ function evaluateBookmakerOdds(markets: OddsMarketInput[], home: string, away: s
   for (const market of markets) {
     // This model output is a match-result probability. Never compare it with
     // totals, spreads, team totals or other unrelated bookmaker markets.
-    if (!/(^h2h$|head to head|match winner|1x2|moneyline|match result)/i.test(market.market)) continue;
+    if (!/(^h2h$|^head to head$|^match winner$|^1x2$|^full.?time result$|^match result$)/i.test(market.market) || /(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(market.market)) continue;
     const prices: Partial<Record<OddsSide, number>> = {};
     for (const value of market.values) {
       const side = resolveOddsSide(value.label, home, away);
@@ -83,7 +83,7 @@ function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
   const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers as Array<Record<string, unknown>> : [];
   return bookmakers.flatMap(bookmaker => {
     const bets = Array.isArray(bookmaker.bets) ? bookmaker.bets as Array<Record<string, unknown>> : [];
-    return bets.filter(bet => /match winner|1x2|full.?time result|winner/i.test(String(bet.name ?? ""))).map(bet => ({
+    return bets.filter(bet => /^(match winner|1x2|full.?time result|match result)$/i.test(String(bet.name ?? "").trim())).map(bet => ({
       bookmaker: String(bookmaker.name ?? "Bookmaker"),
       market: String(bet.name ?? "1X2"),
       updatedAt: String(bet.updated_at ?? row.updated_at ?? new Date().toISOString()),

@@ -387,8 +387,13 @@ export default function App() {
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
-  const [picks, setPicks] = useState<Array<{ game: string; competition?: string; gameTimeUtc: string | null; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean }>>([]);
+  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean }>>([]);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
+  const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
+  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;providerFixtureId?:string|null;fixtureProvider?:string}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
+  const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
+  const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksError, setPicksError] = useState("");
   const [pickAiAnswers, setPickAiAnswers] = useState<Record<string,string>>({});
@@ -1457,6 +1462,33 @@ export default function App() {
       setPickAiError((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Analyse M Sports indisponible." }));
     } finally {
       setPickAiLoading(null);
+    }
+  };
+
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string}) => {
+    const teams = match.game.split(" – ");
+    const homeTeam = match.homeTeam || teams[0] || "";
+    const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "";
+    const selected = { ...match, sport: match.sport || picksSport, homeTeam, awayTeam };
+    setBookmakerDetailMatch(selected);
+    setBookmakerDetail(null);
+    setBookmakerDetailError("");
+    setBookmakerDetailLoading(true);
+    try {
+      const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam });
+      if (selected.gameTimeUtc) params.set("startsAt", selected.gameTimeUtc);
+      if (selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
+        params.set("fixture", selected.providerFixtureId);
+      }
+      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store" });
+      const payload = await response.json() as NonNullable<typeof bookmakerDetail> & {error?:string};
+      if (!response.ok && response.status !== 503) throw new Error(payload.error || payload.message || "Cotes indisponibles.");
+      setBookmakerDetail(payload);
+      if (!payload.available) setBookmakerDetailError(payload.message || "Aucun marché réel n'est disponible pour cette rencontre.");
+    } catch (error) {
+      setBookmakerDetailError(error instanceof Error ? error.message : "Impossible de charger les cotes.");
+    } finally {
+      setBookmakerDetailLoading(false);
     }
   };
 

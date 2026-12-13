@@ -263,3 +263,30 @@ describe("Neon model promotion safety", () => {
     expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });
 });
+
+
+describe("sport-specific score direction", () => {
+  it("learns lower time/position as a better result for cycling", () => {
+    const fixtures: LearningFixture[] = Array.from({ length: 30 }, (_, index) => ({
+      id: "cycling-" + index,
+      sport: "cycling",
+      home: "Rider Alpha",
+      away: "Rider Beta",
+      homeScore: 1,
+      awayScore: 2,
+      startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+    }));
+    const trained = trainEloModel(fixtures);
+    const home = trained.ratings.find(row => row.team === "Rider Alpha");
+    const away = trained.ratings.find(row => row.team === "Rider Beta");
+    expect(trained.sampleCount).toBe(30);
+    expect(home).toBeDefined();
+    expect(away).toBeDefined();
+    expect(home!.rating).toBeGreaterThan(away!.rating);
+  });
+
+  it("keeps every catalogue sport backed by a dedicated isolated profile", () => {
+    const catalogueSports = ["football","basketball","tennis","cricket","rugby","volleyball","handball","baseball","motorsport","boxing","mma","cycling","athletics","swimming","golf","hockey","table-tennis","badminton","esports","ski"];
+    for (const sport of catalogueSports) expect(SPORT_MODEL_REGISTRY[sport], sport).toBeDefined();
+  });
+});

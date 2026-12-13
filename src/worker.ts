@@ -1558,7 +1558,12 @@ export default {
         // The Odds API exposes a broad upcoming-event feed. Request common markets
         // across supported sports; API-Football supplies the full football market
         // catalogue when its fixture identifier is available.
-        const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h,spreads,totals&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+        let response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h,spreads,totals&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+        // Some sport/region combinations do not expose spreads or totals on
+        // the free feed. Retry the widely supported head-to-head market only.
+        if (response.status === 422) {
+          response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+        }
         if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
         const payload = await response.json() as Array<Record<string, unknown>>;
         const event = (Array.isArray(payload) ? payload : []).find(item => oddsApiEventMatches(item, home, away, startsAt));

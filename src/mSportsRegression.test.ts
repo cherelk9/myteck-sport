@@ -219,6 +219,24 @@ describe("Neon model promotion safety", () => {
     expect(neonPromotionDecision({hasExistingRatings:true,validationCount:120,accuracyPct:62,baselineAccuracyPct:51,brierScore:0.75})).toBe("reject");
   });
 
+  it("does not replace a stronger published reference with a weaker candidate", () => {
+    expect(neonPromotionDecision({
+      hasExistingRatings:true,validationCount:120,accuracyPct:51.04,baselineAccuracyPct:45.01,brierScore:0.6005,
+      previousAccuracyPct:52.51,previousBrierScore:0.5905
+    })).toBe("reject");
+  });
+
+  it("promotes only when a candidate beats baseline and does not regress against the published model", () => {
+    expect(neonPromotionDecision({
+      hasExistingRatings:true,validationCount:120,accuracyPct:63,baselineAccuracyPct:51,brierScore:0.47,
+      previousAccuracyPct:62,previousBrierScore:0.48
+    })).toBe("promote");
+    expect(neonPromotionDecision({
+      hasExistingRatings:true,validationCount:120,accuracyPct:63,baselineAccuracyPct:51,brierScore:0.49,
+      previousAccuracyPct:62,previousBrierScore:0.48
+    })).toBe("reject");
+  });
+
   it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
     expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });

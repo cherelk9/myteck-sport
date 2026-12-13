@@ -1026,7 +1026,6 @@ export default {
           sport,fixtureSource:fixtureRead.source,modelSource:modelRead.source,
           fixtureReason:fixtureRead.reason,modelReason:modelRead.reason
         });
-        const fixtures={results:fixtureRows};
         const ratingFor=(name:string)=> ratingRows.find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
         const term=legacyTerms[league];

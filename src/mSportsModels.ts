@@ -14,6 +14,8 @@ export type SportModelProfile = {
   drawBase: number;
   drawCap: number;
   drawDecay: number;
+  /** Whether lower recorded scores/positions represent the stronger result. */
+  scoreDirection?: "higher" | "lower";
 };
 
 // Each discipline owns an isolated model identity and sport-specific Elo calibration.
@@ -66,7 +68,83 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
     algorithm: "Elo chronologique adaptatif · duel relatif de pilotes et classement, sans marché nul",
     version: "1.1.0", homeAdvantage: 0, kFactor: 20, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
     drawBase: 0, drawCap: 0, drawDecay: 650
-  }
+  },
+
+  // General Elo profiles keep every catalogue discipline in the training cycle.
+  // These remain provisional until enough sport-specific historical results exist.
+  handball: {
+    sport: "handball", id: "m-handball", name: "M Handball",
+    algorithm: "Elo multisport provisoire · victoire/défaite · calibration neutre",
+    version: "1.0.0", homeAdvantage: 35, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  volleyball: {
+    sport: "volleyball", id: "m-volleyball", name: "M Volleyball",
+    algorithm: "Elo multisport provisoire · victoire/défaite · calibration neutre",
+    version: "1.0.0", homeAdvantage: 25, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  boxing: {
+    sport: "boxing", id: "m-boxing", name: "M Boxing",
+    algorithm: "Elo individuel provisoire · victoire/défaite · validation requise",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  mma: {
+    sport: "mma", id: "m-mma", name: "M MMA",
+    algorithm: "Elo individuel provisoire · victoire/défaite · validation requise",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  cycling: {
+    sport: "cycling", id: "m-cycling", name: "M Cycling",
+    algorithm: "Elo individuel provisoire · classement/temps (plus bas = meilleur)",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 22, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "lower"
+  },
+  athletics: {
+    sport: "athletics", id: "m-athletics", name: "M Athletics",
+    algorithm: "Elo individuel provisoire · temps/mesure (plus bas = meilleur lorsque applicable)",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 22, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "lower"
+  },
+  swimming: {
+    sport: "swimming", id: "m-swimming", name: "M Swimming",
+    algorithm: "Elo individuel provisoire · temps (plus bas = meilleur)",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 22, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "lower"
+  },
+  golf: {
+    sport: "golf", id: "m-golf", name: "M Golf",
+    algorithm: "Elo individuel provisoire · coups (plus bas = meilleur)",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 20, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "lower"
+  },
+  "table-tennis": {
+    sport: "table-tennis", id: "m-table-tennis", name: "M Table Tennis",
+    algorithm: "Elo individuel provisoire · sets remportés · validation requise",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  badminton: {
+    sport: "badminton", id: "m-badminton", name: "M Badminton",
+    algorithm: "Elo individuel provisoire · sets remportés · validation requise",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  esports: {
+    sport: "esports", id: "m-esports", name: "M Esports",
+    algorithm: "Elo provisoire par jeu/compétition · victoire/défaite",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 24, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "higher"
+  },
+  ski: {
+    sport: "ski", id: "m-ski", name: "M Winter Sports",
+    algorithm: "Elo individuel provisoire · temps/classement (plus bas = meilleur)",
+    version: "1.0.0", homeAdvantage: 0, kFactor: 22, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650, scoreDirection: "lower"
+  },
+
 };
 
 export function getSportModelProfile(sport: string): SportModelProfile | null {

@@ -55,6 +55,28 @@ describe("Neon-first model failover", () => {
     expect(result.source).toBe("d1");
   });
 
+  it("returns to Neon automatically when the circuit cooldown has expired", async () => {
+    const { cache } = makeCache({ "model:football": String(Date.now() - 1) });
+    const readNeon = vi.fn(async () => ["neon-restored"]);
+    const result = await readModelWithFailover({
+      neonConfigured: true, cache, circuitKey: "model:football",
+      readNeon, readD1: async () => ["legacy"], hasUsableData: rows => rows.length > 0
+    });
+    expect(readNeon).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ data: ["neon-restored"], source: "neon", degraded: false, reason: null });
+    expect(cache.delete).toHaveBeenCalledWith("model:football");
+  });
+
+  it("keeps using Neon when D1 is unavailable", async () => {
+    const { cache } = makeCache();
+    const result = await readModelWithFailover({
+      neonConfigured: true, cache, circuitKey: "model:football",
+      readNeon: async () => ["neon"], readD1: async () => { throw new Error("D1 unavailable"); },
+      hasUsableData: rows => rows.length > 0
+    });
+    expect(result.source).toBe("neon");
+  });
+
   it("does not mask permission or schema errors with D1 fallback", async () => {
     const { cache } = makeCache();
     const readD1 = vi.fn(async () => ["legacy"]);
@@ -67,7 +89,9 @@ describe("Neon-first model failover", () => {
   });
 
   it("classifies common quota, rate-limit and transport failures", () => {
-    expect(classifyNeonAvailabilityError(new Error("SQLSTATE 53000 quota exceeded")).reason).toBe("neon_quota_or_suspended");
+    const quota = classifyNeonAvailabilityError(new Error("SQLSTATE 53000 quota exceeded"));
+    expect(quota.reason).toBe("neon_quota_or_suspended");
+    expect(quota.cooldownSeconds).toBe(6 * 60 * 60);
     expect(classifyNeonAvailabilityError(new Error("HTTP 429 rate limit")).reason).toBe("neon_rate_limited");
     expect(classifyNeonAvailabilityError(new Error("fetch failed: ETIMEDOUT")).reason).toBe("neon_transport_unavailable");
     expect(classifyNeonAvailabilityError(new Error("relation does not exist")).available).toBe(true);

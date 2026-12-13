@@ -1956,12 +1956,13 @@ export default {
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
+      const internalMatches: Array<FeedMatch & { sport: string; source: string }> = [];
       let thesportsdbRequestCount = 0;
+      const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
       // For the all-sports view, distribute one free TheSportsDB request per
       // discipline for the first day; internal Neon/D1 calendars cover the
       // remaining date range. A single selected sport may query all 7 days.
       const maxTheSportsDbRequests = selectedSport === "all" ? selectedSports.length : Math.min(8, dates.length);
-      const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
       for (const sport of selectedSports) {
         let matches: FeedMatch[] = [];
         let source = "";
@@ -2021,11 +2022,11 @@ export default {
         for (const row of group.data) {
           const kickoff = feedText(row.start_time ?? row.startsAt ?? row.dateEvent ?? row.date, "").slice(0, 10);
           if (kickoff < from || kickoff >= nextDay) continue;
-          allMatches.push({ ...row, id: row.providerFixtureId ?? row.id, source: group.source === "neon" ? "Neon · calendrier interne" : "D1 · calendrier de secours" });
+          internalMatches.push({ ...row, id: row.providerFixtureId ?? row.id, source: group.source === "neon" ? "Neon · calendrier interne" : "D1 · calendrier de secours" });
         }
       }
       const seen = new Set<string>();
-      const unique = allMatches.filter((match) => {
+      const unique = [...internalMatches, ...allMatches].filter((match) => {
         const teams = feedTeams(match);
         const kickoff = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "");
         const key = [match.sport, teams.home, teams.away, kickoff.slice(0, 16)].join("|").toLowerCase();

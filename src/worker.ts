@@ -1838,13 +1838,18 @@ export default {
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
         if (view === "picks") {
-          if (env.NEON_DATABASE_URL) {
-            const predictions = await listNeonAiPredictions(env.NEON_DATABASE_URL, sport, new Date().toISOString());
-            return Response.json({ predictions, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
-          }
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
-            .bind(new Date().toISOString(), sport, sport).all();
-          return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
+          const predictionRead = await readModelWithFailover({
+            neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+            circuitKey: "m-sports:neon-ai-predictions:v1:" + sport,
+            readNeon: () => listNeonAiPredictions(env.NEON_DATABASE_URL!, sport, new Date().toISOString()),
+            readD1: async () => {
+              const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+                .bind(new Date().toISOString(), sport, sport).all();
+              return (rows.results ?? []).map(({provider: _provider, ...row}) => row);
+            },
+            hasUsableData: rows => rows.length > 0
+          });
+          return Response.json({ predictions: predictionRead.data, sport, view, storage: predictionRead.source }, { headers: JSON_HEADERS });
         }
         if (view === "history") {
           if (env.NEON_DATABASE_URL) {

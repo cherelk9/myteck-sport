@@ -7,6 +7,29 @@ export type NeonHistoricalFixture = LearningFixture & {
   source: string;
 };
 
+export type NeonTrainingFixtureRow = {
+  id: string; sport: string; startsAt: string; homeScore: number; awayScore: number;
+  home: string; away: string; competition: string | null;
+};
+
+/** Read the internal historical archive used by the Neon model engine. */
+export async function listNeonTrainingFixtureResults(
+  databaseUrl: string, sport: string, limit = 3000, days = 365
+): Promise<NeonTrainingFixtureRow[]> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(3000, Math.floor(limit)));
+  const boundedDays = Math.max(1, Math.min(3650, Math.floor(days)));
+  const since = new Date(Date.now() - boundedDays * 86400000).toISOString();
+  return await sql`SELECT fixture_key AS id, sport, starts_at AS "startsAt",
+      home_score AS "homeScore", away_score AS "awayScore",
+      home_team AS home, away_team AS away, competition
+    FROM m_sports_training_fixtures
+    WHERE sport = ${sport} AND home_score IS NOT NULL AND away_score IS NOT NULL
+      AND starts_at >= ${since}
+    ORDER BY starts_at DESC LIMIT ${boundedLimit}` as NeonTrainingFixtureRow[];
+}
+
 export type NeonPromotionDecision = "promote" | "provisional" | "reject";
 
 /** Never replace an existing model unless independent validation beats baseline and does not regress against the published reference. */

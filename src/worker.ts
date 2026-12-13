@@ -9,7 +9,7 @@ import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { readModelWithFailover } from "./modelFailover";
-import { listUpcomingNeonFixtures } from "./neonFixtureStore";
+import { listCompletedNeonTrainingFixtures, listUpcomingNeonFixtures } from "./neonFixtureStore";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -2917,6 +2917,19 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   const runId = crypto.randomUUID();
   const incoming: NeonHistoricalFixture[] = [];
   let sourceLabel = selectedSport + " · Neon historical archive";
+  // First reuse the application's own completed scores already stored in Neon.
+  // External providers below are supplementary and only add missing recent events.
+  try {
+    const internalResults = await listCompletedNeonTrainingFixtures(env.NEON_DATABASE_URL, selectedSport, 5000);
+    incoming.push(...internalResults.map(row => ({
+      id: row.id, sport: row.sport, competition: row.competition,
+      home: row.home, away: row.away, homeScore: row.homeScore,
+      awayScore: row.awayScore, startsAt: row.startsAt, source: row.source
+    })));
+    if (internalResults.length) sourceLabel = selectedSport + " · données internes Neon";
+  } catch (error) {
+    console.warn("Internal Neon score catalogue unavailable; keeping existing training archive", selectedSport, String(error));
+  }
   if (refreshHistory) {
     const now = new Date();
     const to = now.toISOString().slice(0, 10);
@@ -2955,13 +2968,13 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
         }
       }
       incoming.push(...normalizedHistory);
-      if (normalizedHistory.length) sourceLabel = selectedSport + " · " + source;
+      if (normalizedHistory.length) sourceLabel = selectedSport + " · données internes Neon + " + source;
     } catch (error) {
       console.warn("Neon sport history ingestion failed", selectedSport, String(error));
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));
-      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN";
+      sourceLabel = selectedSport + " · données internes Neon + OpenFootball CC0 + SportScore/ESPN";
     }
   }
   const result = await trainAndPublishNeonSportModel(

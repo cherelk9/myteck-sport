@@ -1701,8 +1701,17 @@ export default {
       const cachedStatus = await env.CACHE.get(statusCacheKey);
       if (cachedStatus) return new Response(cachedStatus, { headers: JSON_HEADERS });
       try {
-        if (env.NEON_DATABASE_URL) {
-          const overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL, selectedSport, allSports);
+        const overviewRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+          circuitKey: "m-sports:neon-overview:v1:" + (requestedSport || "football"),
+          readNeon: () => getNeonTrainingOverview(env.NEON_DATABASE_URL!, selectedSport, allSports),
+          readD1: async () => null as unknown as Awaited<ReturnType<typeof getNeonTrainingOverview>>,
+          hasUsableData: overview => selectedSport
+            ? overview.teamCount > 0 || overview.trainingFixtureCount > 0 || Boolean(overview.state["model_version_" + selectedSport])
+            : overview.teamCount > 0 || overview.trainingFixtureCount > 0 || Object.keys(overview.state).length > 0
+        });
+        if (overviewRead.source === "neon") {
+          const overview = overviewRead.data;
           const state = overview.state;
           const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
           const validationBySport = (() => {

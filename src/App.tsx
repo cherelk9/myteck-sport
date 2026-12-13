@@ -12,7 +12,7 @@ import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
-const DAILY_AI_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "rugby", "baseball", "hockey", "motorsport"]);
+const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 // Keep every discipline in the catalogue visible. A sport without enough
 // verified model data is shown in the tracked-match list, never silently omitted.
 const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
@@ -2171,7 +2171,7 @@ export default function App() {
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M Sports</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
-        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>AUTO</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>MODÈLE</b> : <small>À connecter</small>}</button>)}</div>
         <div className="daily-analysis-content">
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}

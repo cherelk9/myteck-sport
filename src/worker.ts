@@ -503,9 +503,14 @@ export default {
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
-        const state = env.NEON_DATABASE_URL
-          ? await loadNeonModelState(env.NEON_DATABASE_URL)
-          : Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
+        const stateRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+          circuitKey: "m-sports:neon-state:v1:all",
+          readNeon: () => loadNeonModelState(env.NEON_DATABASE_URL!),
+          readD1: async () => Object.fromEntries(((await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row=>[row.state_key,row.state_value])),
+          hasUsableData: state => Object.keys(state).length > 0
+        });
+        const state = stateRead.data;
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
         const models = Object.entries(SPORT_MODEL_REGISTRY).map(([sport, profile]) => {

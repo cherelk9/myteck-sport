@@ -15,7 +15,7 @@ La session 24 h réduit les connexions répétées, mais elle ne réduit pas à 
 
 ## Audit du Worker
 
-Le dernier inventaire de src/worker.ts identifie environ 111 occurrences d'accès directs à env.DB. Elles couvrent :
+Le dernier inventaire de src/worker.ts identifie 105 appels directs à env.DB. Elles couvrent :
 - Authentification : auth_users, auth_sessions, auth_setup_tokens, auth_login_attempts.
 - Push : push_subscriptions.
 - Métier : sports, competitions, teams, fixtures, fixture_events, sport_notifications, sport_daily_analyses.

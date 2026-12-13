@@ -2422,7 +2422,7 @@ async function generateDailyAnalyses(env: Env) {
   }
 }
 
-type NewsArticle = { title: string; link: string; description: string; source: string; publishedAt: string; image?: string; video?: string };
+type NewsArticle = { title: string; link: string; description: string; source: string; sourceUrl?: string; publishedAt: string; image?: string; video?: string };
 function decodeXml(value: string): string {
   return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
@@ -2440,12 +2440,15 @@ function parseNewsRss(xml: string): NewsArticle[] {
     const image = block.match(/<(?:media:content|media:thumbnail)[^>]*url=["']([^"']+)["']/i)?.[1];
     const mediaContent = block.match(/<media:content[^>]*>/i)?.[0] ?? "";
     const video = /(?:type|medium)=["']video["']/i.test(mediaContent) ? mediaContent.match(/url=["']([^"']+)["']/i)?.[1] : undefined;
-    const source = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] ?? "";
+    const sourceTag = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+    const source = sourceTag?.[1] ?? "";
+    const sourceUrl = sourceTag?.[0].match(/url=["']([^"']+)["']/i)?.[1];
     return {
       title: rssTag(block, "title"),
       link: rssTag(block, "link"),
       description: rssTag(block, "description"),
       source: decodeXml(source) || "Source éditoriale",
+      ...(sourceUrl ? { sourceUrl: decodeXml(sourceUrl) } : {}),
       publishedAt: rssTag(block, "pubDate"),
       ...(image && !video ? { image } : {}),
       ...(video ? { video } : {})
@@ -2453,6 +2456,34 @@ function parseNewsRss(xml: string): NewsArticle[] {
   }).filter((article) => article.title && article.link.startsWith("http"));
 }
 
+const OFFICIAL_SPORT_DOMAINS: Record<string, string[]> = {
+  football: ["fifa.com","uefa.com","cafonline.com","premierleague.com","laliga.com","bundesliga.com","ligue1.com","legaseriea.it"],
+  basketball: ["nba.com","wnba.com","fiba.basketball","euroleaguebasketball.net"],
+  tennis: ["atptour.com","wtatennis.com","itftennis.com"],
+  cricket: ["icc-cricket.com"],
+  rugby: ["world.rugby","sixnationsrugby.com","rugbyworldcup.com"],
+  volleyball: ["volleyballworld.com","fivb.com"],
+  handball: ["ihf.info","eurohandball.com"],
+  baseball: ["mlb.com"],
+  motorsport: ["formula1.com","motogp.com","fia.com"],
+  boxing: ["worldboxing.org","wbcboxing.com","wbaboxing.com"],
+  mma: ["ufc.com","pflmma.com"],
+  cycling: ["uci.org","letour.fr"],
+  athletics: ["worldathletics.org"],
+  swimming: ["worldaquatics.com"],
+  golf: ["pgatour.com","lpga.com"],
+  hockey: ["nhl.com","iihf.com"],
+  "table-tennis": ["ittf.com"],
+  badminton: ["bwfbadminton.com"],
+  esports: ["esportsworldcup.com"],
+  ski: ["fis-ski.com"]
+};
+function isOfficialSportSource(sport: string, url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return (OFFICIAL_SPORT_DOMAINS[sport] ?? []).some(domain => host === domain || host.endsWith("." + domain));
+  } catch { return false; }
+}
 const SPORTS_NEWS_TERMS = /\b(sport|sports|football|soccer|basket|basketball|nba|wnba|tennis|cricket|rugby|volley|handball|baseball|mlb|hockey|nhl|f1|formula 1|formule 1|motorsport|boxe|boxing|mma|ufc|cyclisme|cycling|athletisme|athlétisme|natation|golf|badminton|esport|e-sport|ski|match|matches|joueur|joueurs|player|players|club|equipe|équipe|team|transfert|transfers|blessure|injury|championnat|competition|compétition|ligue|league|coupe|cup|champions league|ligue des champions|can|afcon|world cup|coupe du monde|lions indomptables|real madrid|barcelone|barcelona|real madrid|juventus|inter milan|ac milan|atletico madrid|borussia dortmund|tottenham|man utd|man united|newcastle|napoli|roma|ajax|porto|benfica|galatasaray|fenerbahce|al hilal|al nassr|inter miami|manchester|arsenal|chelsea|liverpool|psg|paris saint-germain|bayern|mbappe|mbappé|messi|ronaldo|haaland|vinicius|lebron|curry|djokovic|alcaraz|osimhen|salah|guardiola|ancelotti)\b/i;
 const SPORTS_NEWS_STOP_WORDS = new Set(["actualite","actualites","information","informations","news","sport","sports","latest","dernieres","dernier","les","des","pour","avec","sur","dans","the","and","for","from","une","un","du","de","la","le","et","vs","contre"]);
 function isSportsNewsQuery(query: string): boolean {
@@ -2609,6 +2640,17 @@ async function syncNewsEvents(env: Env) {
       const feed = await fetchWithTimeout("https://news.google.com/rss/search?q=" + encodeURIComponent(item.query) + "&hl=fr&gl=CM&ceid=CM:fr", { headers: { Accept: "application/rss+xml, application/xml, text/xml" } });
       if (!feed.ok) continue;
       const xml = await feed.text();
+      const officialArticles = parseNewsRss(xml)
+        .filter(article => article.sourceUrl && isOfficialSportSource(item.sport, article.sourceUrl))
+        .slice(0, 12);
+      if (officialArticles.length) {
+        const contextKey = "m-sports:official-news:v1:" + item.sport;
+        const previous = await env.CACHE.get(contextKey);
+        let prior: NewsArticle[] = [];
+        try { prior = previous ? JSON.parse(previous) as NewsArticle[] : []; } catch { prior = []; }
+        const merged = filterAndDedupeSportsNews([...officialArticles, ...prior], "").slice(0, 24);
+        await env.CACHE.put(contextKey, JSON.stringify(merged), { expirationTtl: 24 * 60 * 60 }).catch(() => undefined);
+      }
       const articles = parseNewsRss(xml).filter((article) =>
         /injur|bless|absent|suspend|transf|signing|signed|out for|will miss|surgery|return|comeback|record|champion|qualif|retire|coach.*(leave|fire|quit)/i.test(article.title + " " + article.description)
       ).slice(0, 3);

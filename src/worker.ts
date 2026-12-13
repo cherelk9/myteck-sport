@@ -595,9 +595,38 @@ export default {
         const localSport = SPORTS[sport] ? sport : "";
         const modelProfile = getSportModelProfile(localSport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour cette discipline. Sélectionne un sport pris en charge." }, { status: 400, headers: JSON_HEADERS });
-        const localRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
+        const [ratingRead, metadataRead] = await Promise.all([
+          readModelWithFailover({
+            neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+            circuitKey: "m-sports:neon-ratings:v1:" + localSport,
+            readNeon: async () => (await loadNeonRatings(env.NEON_DATABASE_URL!, localSport, 1000)).map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})),
+            readD1: async () => {
+              const rows = await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
+              return rows.results ?? [];
+            },
+            hasUsableData: rows => rows.length > 0
+          }),
+          readModelWithFailover({
+            neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+            circuitKey: "m-sports:neon-state:v1:" + localSport,
+            readNeon: async () => {
+              const overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL!, localSport, false);
+              return { state: overview.state, trainingCount: overview.trainingFixtureCount };
+            },
+            readD1: async () => {
+              const [stateRows, trainingCount] = await Promise.all([
+                env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>(),
+                env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport=?").bind(localSport).first<{total:number}>()
+              ]);
+              return { state: Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value])), trainingCount: Number(trainingCount?.total ?? 0) };
+            },
+            hasUsableData: data => Object.keys(data.state).length > 0 || data.trainingCount > 0
+          })
+        ]);
+        const localRows = ratingRead.data;
+        const modelState = metadataRead.data.state;
         const questionKey = teamIdentity(question);
-        const namedTeams = (localRows.results ?? []).map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
+        const namedTeams = localRows.map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
           .filter(row => row.key.length >= 4 && row.position >= 0).sort((a,b)=>a.position-b.position);
         const localIntent = /\b(top|meilleur|meilleure|fort|forte|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques|analyse|comparer|comparaison|contre|vs|match)\b/i.test(question);
         if (localIntent && (namedTeams.length > 0 || /top|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques/i.test(question))) {
@@ -611,15 +640,12 @@ export default {
           } else if (namedTeams.length) {
             answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par "+modelProfile.name+" à partir des résultats terminés enregistrés.";
           } else {
-            const top = (localRows.results ?? []).slice(0,10);
-            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')").all<{state_key:string;state_value:string}>();
-            const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
+            const top = localRows.slice(0,10);
             let validationBySport: Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}> = {};
-            try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+            try { validationBySport = JSON.parse(modelState.validation_by_sport || "{}"); } catch { validationBySport = {}; }
             const rawValidation = validationBySport[localSport];
             const validation = rawValidation && hasReliableValidationSample(rawValidation.sampleCount) ? rawValidation : null;
-            const trainingCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
-            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+(trainingCount?.total ?? 0)+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+metadataRead.data.trainingCount+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(modelState["trained_at_"+localSport]||modelState.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }

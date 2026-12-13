@@ -387,10 +387,10 @@ export default function App() {
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
-  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean }>>([]);
+  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
-  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;providerFixtureId?:string|null;fixtureProvider?:string}|null>(null);
+  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
   const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
@@ -1465,7 +1465,7 @@ export default function App() {
     }
   };
 
-  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string}) => {
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
     const teams = match.game.split(" – ");
     const homeTeam = match.homeTeam || teams[0] || "";
     const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "";
@@ -2165,7 +2165,7 @@ export default function App() {
         </article>)}</div>}
         {picksTab==="odds" && <div className="bookmaker-match-list">
           <div className="bookmaker-section-intro"><b>Rencontres et marchés disponibles</b><span>{picks.length+picksWatchlist.length} rencontre(s) suivie(s) · les prix affichés proviennent uniquement des flux bookmaker reçus.</span></div>
-          {picks.map((pick,index)=><button type="button" className="bookmaker-match-row" key={"pick-"+pick.id+"-"+index} onClick={()=>void openBookmakerOdds({game:pick.game,gameTimeUtc:pick.gameTimeUtc,competition:pick.competition,sport:picksSport,homeTeam:pick.homeTeam,awayTeam:pick.awayTeam,providerFixtureId:pick.providerFixtureId,fixtureProvider:pick.fixtureProvider})}>
+          {picks.map((pick,index)=><button type="button" className="bookmaker-match-row" key={"pick-"+pick.id+"-"+index} onClick={()=>void openBookmakerOdds({game:pick.game,gameTimeUtc:pick.gameTimeUtc,competition:pick.competition,sport:picksSport,homeTeam:pick.homeTeam,awayTeam:pick.awayTeam,providerFixtureId:pick.providerFixtureId,fixtureProvider:pick.fixtureProvider,marketProbabilities:pick.marketProbabilities})}>
             <span className="bookmaker-match-teams"><b>{pick.game}</b><small>{pick.competition||"Compétition"} · {pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small></span>
             <span className="bookmaker-match-summary"><b>{pick.bookmakerOdds!=null?pick.bookmakerOdds.toFixed(2):"Voir les marchés"}</b><small>{pick.bookmakerName||"Bookmakers"}</small></span><i aria-hidden="true">›</i>
           </button>)}
@@ -2186,8 +2186,9 @@ export default function App() {
                   <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
                     const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
                     const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
-                    const related=picks.find(candidate=>candidate.game===bookmakerDetailMatch.game&&/1x2|winner|head to head|match result/i.test(bet.name)&&((label==="draw"||label==="tie"||label==="x"||label==="match nul")&&normalize(candidate.selection)==="draw"||((label==="home"||label===home||label.includes(home))&&normalize(candidate.selection)===home)||((label==="away"||label===away||label.includes(away))&&normalize(candidate.selection)===away)));
-                    const probability=related?.modelProbabilityPct??null;
+                    const isResultMarket=/1x2|winner|head to head|match result/i.test(bet.name);
+                    const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="home"||label===home||label.includes(home)?"home":label==="away"||label===away||label.includes(away)?"away":null;
+                    const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
                     const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";
                     return <div className="bookmaker-market-value" key={value.label+valueIndex}><span className="bookmaker-selection"><i className={"bookmaker-probability-dot "+band}/>{value.label}</span><b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b><small>{probability===null?"Probabilité M Sports non calculée pour ce marché":band==="red"?"Échec estimé : "+(100-probability).toFixed(1)+" %":"Réussite estimée : "+probability.toFixed(1)+" %"}</small>{value.suspended&&<em>Suspended</em>}</div>;
                   })}</div>

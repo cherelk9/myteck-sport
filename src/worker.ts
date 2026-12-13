@@ -1040,6 +1040,29 @@ export default {
             recentContext=await loadNeonRecentTeamContext(env.NEON_DATABASE_URL,sport,candidates.flatMap(f=>[f.home_team,f.away_team]),5000);
           }catch(contextError){console.warn("Internal recent-form context unavailable",sport,String(contextError));}
         }
+        if(!Object.keys(recentContext).length){
+          try{
+            const localRows=await env.DB.prepare("SELECT home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures WHERE sport=? AND home_score IS NOT NULL AND away_score IS NOT NULL ORDER BY starts_at DESC LIMIT 5000")
+              .bind(sport).all<{home_team:string;away_team:string;home_score:number;away_score:number;starts_at:string}>();
+            const wanted=new Set(candidates.flatMap(f=>[teamIdentity(f.home_team),teamIdentity(f.away_team)]));
+            const history=new Map<string,Array<{at:number;result:string}>>();
+            const direction=getSportModelProfile(sport)?.scoreDirection??"higher";
+            for(const row of localRows.results??[]){
+              const at=Date.parse(row.starts_at);if(!Number.isFinite(at))continue;
+              const homeKey=teamIdentity(row.home_team),awayKey=teamIdentity(row.away_team);
+              const draw=row.home_score===row.away_score;
+              const homeWon=direction==="lower"?row.home_score<row.away_score:row.home_score>row.away_score;
+              const awayWon=direction==="lower"?row.away_score<row.home_score:row.away_score>row.home_score;
+              if(wanted.has(homeKey))(history.get(homeKey)??(history.set(homeKey,[]),history.get(homeKey)!)).push({at,result:draw?"D":homeWon?"W":"L"});
+              if(wanted.has(awayKey))(history.get(awayKey)??(history.set(awayKey,[]),history.get(awayKey)!)).push({at,result:draw?"D":awayWon?"W":"L"});
+            }
+            const now=Date.now();
+            for(const [key,rows] of history){
+              rows.sort((a,b)=>b.at-a.at);
+              recentContext[key]={form:rows.slice(0,5).reverse().map(row=>row.result).join(""),restDays:rows.length?Math.max(0,Math.min(30,(now-rows[0].at)/86400000)):null,matchesLast7Days:rows.filter(row=>now-row.at>=0&&now-row.at<=7*86400000).length};
+            }
+          }catch(contextError){console.warn("Legacy D1 recent-form context unavailable",sport,String(contextError));}
+        }
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeContext=recentContext[teamIdentity(f.home_team)],awayContext=recentContext[teamIdentity(f.away_team)];

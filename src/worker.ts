@@ -107,13 +107,16 @@ function oddsApiEventMarkets(event: Record<string, unknown>): OddsMarketInput[] 
   const bookmakers = Array.isArray(event.bookmakers) ? event.bookmakers as Array<Record<string, unknown>> : [];
   return bookmakers.flatMap(bookmaker => {
     const markets = Array.isArray(bookmaker.markets) ? bookmaker.markets as Array<Record<string, unknown>> : [];
-    return markets.filter(market => market.key === "h2h").map(market => ({
+    return markets.map(market => ({
       bookmaker: String(bookmaker.title ?? bookmaker.key ?? "Bookmaker"),
-      market: "Head to Head",
+      market: String(market.key ?? "Marché").replace(/_/g, " ").replace(/\b\w/g, letter => letter.toUpperCase()),
       updatedAt: String(market.last_update ?? bookmaker.last_update ?? new Date().toISOString()),
       provider: "The Odds API",
-      values: (Array.isArray(market.outcomes) ? market.outcomes as Array<Record<string, unknown>> : []).map(value => ({ label: String(value.name ?? ""), odd: Number(value.price) })).filter(value => value.label && Number.isFinite(value.odd) && value.odd > 1)
-    }));
+      values: (Array.isArray(market.outcomes) ? market.outcomes as Array<Record<string, unknown>> : []).map(value => ({
+        label: String(value.name ?? "") + (value.point !== undefined ? " " + String(value.point) : ""),
+        odd: Number(value.price)
+      })).filter(value => value.label && Number.isFinite(value.odd) && value.odd > 1)
+    })).filter(market => market.values.length > 0);
   });
 }
 
@@ -1516,36 +1519,57 @@ export default {
 
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
-      if (!/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (!env.API_SPORTS_KEY) return Response.json({ available: false, message: "Les cotes réelles des bookmakers ne sont pas disponibles pour cette rencontre." }, { status: 503, headers: JSON_HEADERS });
+      const home = (url.searchParams.get("home") || "").trim().slice(0, 100);
+      const away = (url.searchParams.get("away") || "").trim().slice(0, 100);
+      const startsAt = url.searchParams.get("startsAt");
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       try {
-        const cacheKey = "bookmaker-odds:v2:" + fixtureId;
+        if (/^[0-9]{1,12}$/.test(fixtureId) && env.API_SPORTS_KEY) {
+          const cacheKey = "bookmaker-odds:v3:api-football:" + fixtureId;
+          const cached = await env.CACHE.get(cacheKey);
+          if (cached) return new Response(cached, { headers: JSON_HEADERS });
+          const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+          if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
+          const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+          if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
+          const rows = Array.isArray(payload.response) ? payload.response : [];
+          const bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
+            id: bookmaker.id ?? null,
+            name: feedText(bookmaker.name, "Bookmaker"),
+            bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
+              id: bet.id ?? null,
+              name: feedText(bet.name, "Marché"),
+              values: Array.isArray(bet.values) ? (bet.values as Array<Record<string, unknown>>).map(value => ({
+                label: feedText(value.value, "Sélection"),
+                odd: Number(value.odd),
+                suspended: Boolean(value.suspended)
+              })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
+            })).filter(bet => bet.values.length > 0) : []
+          })) : []);
+          const body = JSON.stringify({ fixtureId, sport, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), provider: "API-Football", message: bookmakers.length ? "Tous les marchés transmis par API-Football sont affichés." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
+          await env.CACHE.put(cacheKey, body, { expirationTtl: 1800 }).catch(() => undefined);
+          return new Response(body, { headers: JSON_HEADERS });
+        }
+        if (!home || !away || home.length < 2 || away.length < 2) return Response.json({ available: false, message: "Cette source ne fournit pas d'identifiant bookmaker exploitable pour cette rencontre." }, { status: 400, headers: JSON_HEADERS });
+        if (!env.THE_ODDS_API_KEY) return Response.json({ available: false, message: "Aucun flux de cotes bookmaker n'est configuré pour cette rencontre." }, { status: 503, headers: JSON_HEADERS });
+        const cacheKey = "bookmaker-odds:v3:the-odds-api:" + sport + ":" + normalizeOddsName(home) + ":" + normalizeOddsName(away);
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
-        const endpoint = "https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId);
-        const response = await fetchWithTimeout(endpoint, { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
-        if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
-        const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
-        if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
-        const rows = Array.isArray(payload.response) ? payload.response : [];
-        const bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
-          id: bookmaker.id ?? null,
-          name: feedText(bookmaker.name, "Bookmaker"),
-          bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
-            id: bet.id ?? null,
-            name: feedText(bet.name, "Marché"),
-            values: Array.isArray(bet.values) ? (bet.values as Array<Record<string, unknown>>).map(value => ({
-              label: feedText(value.value, "Sélection"),
-              odd: Number(value.odd),
-              suspended: Boolean(value.suspended)
-            })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
-          })) : []
-        })) : []);
-        const body = JSON.stringify({ fixtureId, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : "Aucune cote disponible pour cette rencontre ou cette compétition." });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 10800 }).catch(() => undefined);
+        // The Odds API exposes a broad upcoming-event feed. Request common markets
+        // across supported sports; API-Football supplies the full football market
+        // catalogue when its fixture identifier is available.
+        const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h,spreads,totals&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+        if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
+        const payload = await response.json() as Array<Record<string, unknown>>;
+        const event = (Array.isArray(payload) ? payload : []).find(item => oddsApiEventMatches(item, home, away, startsAt));
+        const bookmakers = event ? oddsApiEventMarkets(event).map(market => ({
+          name: market.bookmaker, bets: [{ name: market.market, updatedAt: market.updatedAt, values: market.values.map(value => ({ label: value.label, odd: value.odd, suspended: false })) }]
+        })) : [];
+        const body = JSON.stringify({ fixtureId: null, sport, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), provider: "The Odds API", message: bookmakers.length ? "Marchés et prix réels reçus de The Odds API." : "Aucun marché bookmaker trouvé pour cette rencontre. La couverture dépend du sport, de la compétition et du fournisseur." });
+        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
-        console.error("Bookmaker odds unavailable", fixtureId, error);
+        console.error("Bookmaker odds unavailable", { fixtureId, sport, home, away }, error);
         return Response.json({ available: false, error: "Les cotes des bookmakers sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
       }
     }

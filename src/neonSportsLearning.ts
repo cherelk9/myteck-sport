@@ -106,7 +106,9 @@ export async function trainAndPublishNeonSportModel(
     console.warn("M Sports Neon prediction feedback settlement unavailable", sport, String(feedbackError));
   }
 
-  const historyLimit = sport === "football" ? 120000 : 60000;
+  // Cover the complete current internal archive: the football history alone
+  // exceeds the former 120k cap. The bounded limits still protect Worker memory.
+  const historyLimit = sport === "football" ? 200000 : 75000;
   // Select the most recent bounded history first, then restore chronological
   // order for Elo replay. An ascending LIMIT would accidentally train on the
   // oldest fixtures and discard the newest seasons for football.

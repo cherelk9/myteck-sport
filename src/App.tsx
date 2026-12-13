@@ -1477,7 +1477,7 @@ export default function App() {
     try {
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam });
       if (selected.gameTimeUtc) params.set("startsAt", selected.gameTimeUtc);
-      if (selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
+      if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
         params.set("fixture", selected.providerFixtureId);
       }
       const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store" });

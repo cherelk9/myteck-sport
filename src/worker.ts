@@ -3192,9 +3192,58 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     env.NEON_DATABASE_URL, selectedSport, incoming, sourceLabel, runId, startedAt
   );
   console.log("Neon M Sports training", selectedSport, result.status, result.sampleCount, result.validationCount);
+  await mirrorNeonFallbackSnapshotToD1(env, selectedSport).catch(error =>
+    console.warn("D1 fallback snapshot mirror deferred", selectedSport, String(error))
+  );
   await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:status:v2:" + selectedSport).catch(() => undefined);
+}
+
+async function mirrorNeonFallbackSnapshotToD1(env: Env, sport: string): Promise<{ mirrored: boolean; reason: string }> {
+  if (!env.NEON_DATABASE_URL) return { mirrored: false, reason: "neon_not_configured" };
+  // Never overwrite the original D1 legacy model. Only fill sports for which
+  // D1 has no model at all, using the latest published Neon snapshot.
+  const existing = await env.DB.prepare("SELECT COUNT(*) AS count FROM m_sports_team_ratings WHERE sport = ?")
+    .bind(sport).first<{ count: number }>();
+  if (Number(existing?.count ?? 0) > 0) return { mirrored: false, reason: "legacy_d1_model_preserved" };
+
+  const [ratings, modelState] = await Promise.all([
+    loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000),
+    loadNeonModelState(env.NEON_DATABASE_URL)
+  ]);
+  if (!ratings.length) return { mirrored: false, reason: "no_published_neon_snapshot" };
+
+  const runId = crypto.randomUUID();
+  const stagedAt = new Date().toISOString();
+  const stageStatements = ratings.map(row => env.DB.prepare(
+    "INSERT OR REPLACE INTO m_sports_team_ratings_staging (run_id,sport,team_name,rating,matches,updated_at) VALUES (?,?,?,?,?,?)"
+  ).bind(runId, sport, row.team, row.rating, row.matches, stagedAt));
+  try {
+    for (let offset = 0; offset < stageStatements.length; offset += 80) {
+      await env.DB.batch(stageStatements.slice(offset, offset + 80));
+    }
+    const version = modelState["model_version_" + sport] || (SPORT_MODEL_REGISTRY[sport]?.id + " " + SPORT_MODEL_REGISTRY[sport]?.version);
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO m_sports_team_ratings (sport,team_name,rating,matches,updated_at) SELECT sport,team_name,rating,matches,? FROM m_sports_team_ratings_staging WHERE run_id=? AND sport=? AND NOT EXISTS (SELECT 1 FROM m_sports_team_ratings WHERE sport=?) ON CONFLICT(sport,team_name) DO NOTHING"
+      ).bind(stagedAt, runId, sport, sport),
+      env.DB.prepare(
+        "INSERT INTO m_sports_model_state (state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value, updated_at=CURRENT_TIMESTAMP"
+      ).bind("fallback_model_source_" + sport, "Neon snapshot"),
+      env.DB.prepare(
+        "INSERT INTO m_sports_model_state (state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value, updated_at=CURRENT_TIMESTAMP"
+      ).bind("fallback_model_version_" + sport, String(version)),
+      env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id=? AND sport=?").bind(runId, sport)
+    ]);
+    const finalCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM m_sports_team_ratings WHERE sport=?")
+      .bind(sport).first<{ count: number }>();
+    return { mirrored: Number(finalCount?.count ?? 0) > 0, reason: "neon_snapshot_staged" };
+  } catch (error) {
+    await env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id=? AND sport=?")
+      .bind(runId, sport).run().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {

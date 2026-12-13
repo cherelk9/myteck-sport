@@ -2131,22 +2131,33 @@ export default {
       }
 
       if (!liveMatches.length && !dayEvents.length) {
-        // If every upstream feed is empty or unavailable, widen the local snapshot
-        // to seven days so a temporary outage does not leave the whole screen blank.
+        // If public feeds are empty, prefer the internal Neon calendar and
+        // automatically use the preserved D1 schedule only when Neon is absent,
+        // unavailable or has no fixtures for this sport.
         const rangeEnd = new Date(parsedDate.getTime() + 7 * 86400000).toISOString().slice(0, 10);
-        const stored = await env.DB.prepare(
-          "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
-        ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
-        liveMatches = (stored.results ?? []).map((row) => ({
-          ...row,
-          id: row.provider_fixture_id ?? row.id,
-          start_time: row.starts_at,
-          status: row.status,
-          home_score: row.home_score,
-          away_score: row.away_score
+        const snapshotRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+          circuitKey: "m-sports:neon-upcoming:v1:" + sport,
+          readNeon: () => listUpcomingNeonFixtures(env.NEON_DATABASE_URL!, sport, date + "T00:00:00.000Z", 500),
+          readD1: async () => {
+            const stored = await env.DB.prepare(
+              "SELECT f.id,f.starts_at AS start_time,f.status,f.home_score,f.away_score,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,h.logo_url AS home_team_logo,a.name AS away_team,a.logo_url AS away_team_logo,c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id=f.home_team_id LEFT JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 100"
+            ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch & {providerFixtureId?:string}>();
+            return stored.results ?? [];
+          },
+          hasUsableData: rows => rows.length > 0
+        });
+        liveMatches = snapshotRead.data.filter(row => {
+          const kickoff = feedText(row.start_time ?? row.startsAt ?? "", "");
+          return kickoff >= date && kickoff < rangeEnd;
+        }).map(row => ({
+          ...row, id: row.providerFixtureId ?? row.id,
+          start_time: row.start_time ?? row.startsAt,
+          home_team: row.home_team ?? row.home_team,
+          away_team: row.away_team ?? row.away_team
         }));
         if (liveMatches.length) {
-          liveSource = "Cloudflare D1 · instantané sauvegardé (7 jours)";
+          liveSource = snapshotRead.source === "neon" ? "Neon · instantané interne (7 jours)" : "Cloudflare D1 · secours sauvegardé (7 jours)";
           fallbackRange = true;
         }
       }

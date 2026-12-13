@@ -2210,9 +2210,9 @@ async function generateDailyAnalyses(env: Env) {
     if (score !== "VS" && !/^0\s*[–-]\s*0$/.test(score)) return false;
     const teams = feedTeams(match);
     return teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer";
-  }).slice(0, 4);
+  }).slice(0, 5000);
 
-  const analysisSports = [...new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), "rugby"])];
+  const analysisSports = Object.keys(SPORT_MODEL_REGISTRY);
   const rotation = Math.floor(Date.parse(analysisDate + "T00:00:00Z") / 86400000) % analysisSports.length;
   const orderedAnalysisSports = [...analysisSports.slice(rotation), ...analysisSports.slice(0, rotation)];
 
@@ -2222,25 +2222,64 @@ async function generateDailyAnalyses(env: Env) {
       const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
       if (existing) continue;
       let sourceMatches: FeedMatch[] = [];
-      if (LIVE_SPORTS.has(sport)) {
+      const appendUnique = (current: FeedMatch[], incoming: FeedMatch[]) => {
+        const key = (match: FeedMatch) => {
+          const teams = feedTeams(match);
+          const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "").slice(0, 10);
+          return teamIdentity(teams.home) + "|" + teamIdentity(teams.away) + "|" + kickoff;
+        };
+        const seen = new Set(current.map(key));
+        const merged = [...current];
+        for (const match of incoming) {
+          const identity = key(match);
+          if (!identity.startsWith("||") && !seen.has(identity)) { seen.add(identity); merged.push(match); }
+        }
+        return merged;
+      };
+      // Internal application fixtures are always the first source. D1 is a
+      // preserved catalogue fallback; public feeds only supplement missing events.
+      const dayStart = analysisDate + "T00:00:00.000Z";
+      const dayEnd = analysisDate + "T23:59:59.999Z";
+      if (env.NEON_DATABASE_URL) {
+        try {
+          const internal = await listUpcomingNeonFixtures(env.NEON_DATABASE_URL, sport, dayStart, 5000);
+          sourceMatches = internal.filter(row => row.start_time >= dayStart && row.start_time <= dayEnd).map(row => ({
+            id: row.id, sport: row.sport, start_time: row.start_time, status: row.status,
+            home_team: row.home_team, away_team: row.away_team, competition: row.competition,
+            home_score: null, away_score: null, provider: row.provider
+          } as FeedMatch));
+          if (sourceMatches.length) analysisProvider = "MYTECK SPORT · Neon interne";
+        } catch (error) { console.warn("Daily analysis internal Neon fixtures unavailable", sport, String(error)); }
+      }
+      if (!sourceMatches.length) {
+        try {
+          const local = await env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.home_score,f.away_score,h.name AS home_team,a.name AS away_team,c.name AS competition,f.provider FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<=? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 5000")
+            .bind(sport, dayStart, dayEnd).all<FeedMatch>();
+          sourceMatches = local.results ?? [];
+          if (sourceMatches.length) analysisProvider = "MYTECK SPORT · D1 de secours";
+        } catch (error) { console.warn("Daily analysis internal D1 fixtures unavailable", sport, String(error)); }
+      }
+      if (LIVE_SPORTS.has(sport) && sourceMatches.length < 10) {
         const feed = await fetchWithTimeout("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });
         if (feed.ok) {
           const payload = await feed.json() as { matches?: FeedMatch[] };
-          sourceMatches = Array.isArray(payload.matches) ? payload.matches : [];
-          if (sourceMatches.length) analysisProvider = "SportScore";
+          const external = Array.isArray(payload.matches) ? payload.matches : [];
+          if (external.length) {
+            sourceMatches = appendUnique(sourceMatches, external);
+            analysisProvider = sourceMatches.length ? analysisProvider + " + SportScore complémentaire" : "SportScore";
+          }
         }
       }
       let upcoming = upcomingFrom(sourceMatches);
-      if (!upcoming.length && ESPN_FEEDS[sport]) {
+      if (upcoming.length < 10 && ESPN_FEEDS[sport]) {
         const espnMatches = await fetchEspnMatches(sport, analysisDate);
-        const espnUpcoming = upcomingFrom(espnMatches);
-        if (espnUpcoming.length) {
-          sourceMatches = espnMatches;
-          upcoming = espnUpcoming;
-          analysisProvider = "ESPN · flux public non officiel";
+        if (espnMatches.length) {
+          sourceMatches = appendUnique(sourceMatches, espnMatches);
+          upcoming = upcomingFrom(sourceMatches);
+          analysisProvider += " + ESPN complémentaire";
         }
       }
-      if (!upcoming.length && DAILY_SCHEDULE_SPORTS.has(sport)) {
+      if (upcoming.length < 10 && DAILY_SCHEDULE_SPORTS.has(sport)) {
         let scheduleMatches: FeedMatch[] = [];
         const cachedSchedule = await env.CACHE.get("thesportsdb:day:" + sport + ":" + analysisDate);
         if (cachedSchedule) {
@@ -2254,9 +2293,9 @@ async function generateDailyAnalyses(env: Env) {
           }
         }
         if (scheduleMatches.length) {
-          sourceMatches = scheduleMatches;
-          analysisProvider = "TheSportsDB · 3 événements maximum par requête";
-          upcoming = upcomingFrom(scheduleMatches);
+          sourceMatches = appendUnique(sourceMatches, scheduleMatches);
+          analysisProvider += " + TheSportsDB complémentaire";
+          upcoming = upcomingFrom(sourceMatches);
         }
       }
       if (!upcoming.length) {
@@ -2267,12 +2306,31 @@ async function generateDailyAnalyses(env: Env) {
           .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
         continue;
       }
-      const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
-      const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      const ratingRead = await readModelWithFailover({
+        neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+        circuitKey: "m-sports:neon-ratings:v1:" + sport,
+        readNeon: async () => (await loadNeonRatings(env.NEON_DATABASE_URL!, sport, 5000)).map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})),
+        readD1: async () => {
+          const rows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+          return rows.results ?? [];
+        },
+        hasUsableData: rows => rows.length > 0
+      });
+      const ratingRows = ratingRead.data;
+      const ratingFor = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      let dailyContext: Awaited<ReturnType<typeof loadNeonRecentTeamContext>> = {};
+      if (env.NEON_DATABASE_URL) {
+        try { dailyContext = await loadNeonRecentTeamContext(env.NEON_DATABASE_URL, sport, upcoming.flatMap(match => { const t=feedTeams(match); return [t.home,t.away]; }), 5000); }
+        catch (error) { console.warn("Daily analysis internal team context unavailable", sport, String(error)); }
+      }
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
+        const homeContext = dailyContext[teamIdentity(teams.home)], awayContext = dailyContext[teamIdentity(teams.away)];
         const prediction = buildPrediction({
           ...match, sport, home_team: teams.home, away_team: teams.away,
+          home_form: homeContext?.form, away_form: awayContext?.form,
+          home_rest_days: homeContext?.restDays ?? undefined, away_rest_days: awayContext?.restDays ?? undefined,
+          home_matches_last_7_days: homeContext?.matchesLast7Days, away_matches_last_7_days: awayContext?.matchesLast7Days,
           home_elo_rating: home?.rating, away_elo_rating: away?.rating,
           home_elo_matches: home?.matches, away_elo_matches: away?.matches
         }, sport);

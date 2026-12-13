@@ -2669,7 +2669,7 @@ async function syncNewsEvents(env: Env) {
         /injur|bless|absent|suspend|transf|signing|signed|out for|will miss|surgery|return|comeback|record|champion|qualif|retire|coach.*(leave|fire|quit)/i.test(article.title + " " + article.description)
       ).slice(0, 3);
       for (const article of articles) {
-        if (pushedAlerts >= 6) break;
+        if (pushedAlerts >= 6) continue;
         const eventKey = "news:" + article.link;
         const created = await storeSportNotification(env, item.sport, eventKey, "news", "Nouvelle information sportive", article.title + " · " + article.source, "/?page=news&q=" + encodeURIComponent(article.title));
         if (created) pushedAlerts += 1;
@@ -2677,7 +2677,6 @@ async function syncNewsEvents(env: Env) {
     } catch (error) {
       console.error("Sports news sync failed", item.sport, error);
     }
-    if (pushedAlerts >= 6) break;
   }
 }
 

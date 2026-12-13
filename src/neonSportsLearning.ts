@@ -375,6 +375,10 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
   brierScore: number | null;
 }> {
   if (!databaseUrl) return { newlySettled: 0, evaluatedCount: 0, accuracyPct: null, brierScore: null };
+  const profile = getSportModelProfile(sport);
+  if (!profile) return { newlySettled: 0, evaluatedCount: 0, accuracyPct: null, brierScore: null };
+  const activeModelVersion = profile.version;
+  const versionKey = activeModelVersion.replace(/[^a-zA-Z0-9]+/g, "_");
   const sql = neon(databaseUrl);
   const updated = await sql`UPDATE ai_predictions p
     SET actual_outcome = CASE
@@ -397,6 +401,8 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
         evaluated_at = CURRENT_TIMESTAMP
     FROM m_sports_training_fixtures f
     WHERE p.sport = ${sport}
+      AND p.provider = 'M Sports local'
+      AND p.model_version = ${activeModelVersion}
       AND p.result_status = 'pending'
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
@@ -406,7 +412,9 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
     RETURNING p.id`;
   const rows = await sql`SELECT model_probability_pct, prediction_result
     FROM ai_predictions
-    WHERE sport = ${sport} AND result_status = 'settled'
+    WHERE sport = ${sport} AND provider = 'M Sports local'
+      AND model_version = ${activeModelVersion}
+      AND result_status = 'settled'
       AND prediction_result IN ('won','lost')
       AND model_probability_pct IS NOT NULL
     ORDER BY evaluated_at DESC NULLS LAST LIMIT 2000`;
@@ -427,7 +435,11 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
     ["prediction_feedback_count_" + sport, String(count)],
     ["prediction_feedback_accuracy_pct_" + sport, accuracyPct === null ? "" : String(accuracyPct)],
     ["prediction_feedback_brier_score_" + sport, brierScore === null ? "" : String(brierScore)],
-    ["prediction_feedback_updated_at_" + sport, updatedAt]
+    ["prediction_feedback_updated_at_" + sport, updatedAt],
+    ["prediction_feedback_model_version_" + sport, activeModelVersion],
+    ["prediction_feedback_count_" + sport + "_" + versionKey, String(count)],
+    ["prediction_feedback_accuracy_pct_" + sport + "_" + versionKey, accuracyPct === null ? "" : String(accuracyPct)],
+    ["prediction_feedback_brier_score_" + sport + "_" + versionKey, brierScore === null ? "" : String(brierScore)]
   ];
   await sql.transaction(state.map(([key, value]) => sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
     VALUES (${key}, ${value}, ${updatedAt})

@@ -1518,3 +1518,6 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .bookmaker-probability-dot.unknown{background:#94a3b8}
 @media(min-width:700px){.bookmaker-detail-backdrop{align-items:center}.bookmaker-detail-sheet{border-radius:18px}}
 @media(max-width:430px){.bookmaker-detail-sheet{padding:14px}.bookmaker-market-values{grid-template-columns:1fr}.bookmaker-match-row{gap:8px;padding:12px}.bookmaker-match-summary>b{font-size:12px}}
+
+.bookmaker-probability-legend{display:flex;flex-wrap:wrap;gap:7px 13px;margin:10px 0 13px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft,#f7f9fc)}
+.bookmaker-probability-legend>span{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:8px;font-weight:700}

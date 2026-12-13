@@ -49,3 +49,50 @@ export async function listUpcomingNeonFixtures(
     ORDER BY f.starts_at ASC
     LIMIT ${boundedLimit}` as UpcomingNeonFixture[];
 }
+
+
+export type NeonCompletedTrainingFixture = {
+  id: string;
+  sport: string;
+  competition: string;
+  home: string;
+  away: string;
+  homeScore: number;
+  awayScore: number;
+  startsAt: string;
+  source: string;
+};
+
+/** Completed scores already stored by MyTeck Sport are the first training source. */
+export async function listCompletedNeonTrainingFixtures(
+  databaseUrl: string,
+  sport: string,
+  limit = 5000
+): Promise<NeonCompletedTrainingFixture[]> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+  return await sql`SELECT
+      f.id,
+      f.sport_id AS sport,
+      COALESCE(c.name, 'Competition not supplied') AS competition,
+      h.name AS home,
+      a.name AS away,
+      f.home_score AS "homeScore",
+      f.away_score AS "awayScore",
+      f.starts_at AS "startsAt",
+      COALESCE(f.provider, 'MYTECK SPORT · Neon') AS source
+    FROM fixtures f
+    JOIN teams h ON h.id = f.home_team_id
+    JOIN teams a ON a.id = f.away_team_id
+    LEFT JOIN competitions c ON c.id = f.competition_id
+    WHERE f.sport_id = ${sport}
+      AND f.home_score IS NOT NULL
+      AND f.away_score IS NOT NULL
+      AND lower(trim(COALESCE(f.status, ''))) IN (
+        'ft','aet','pen','finished','full time','final','ended','complete','completed',
+        'after extra time','after penalties','match finished'
+      )
+    ORDER BY f.starts_at DESC
+    LIMIT ${boundedLimit}` as NeonCompletedTrainingFixture[];
+}

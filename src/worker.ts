@@ -1406,7 +1406,8 @@ export default {
           const fallbackStart = new Date(end.getTime() - (fallbackDays - 1) * 86400000);
           coverageFrom = fallbackStart.toISOString().slice(0, 10);
           const dates = Array.from({ length: fallbackDays }, (_, index) => new Date(fallbackStart.getTime() + index * 86400000).toISOString().slice(0, 10));
-          const daily = await Promise.all(dates.map(async (date) => {
+          const scheduleDates = selectedSport === "all" ? dates.slice(0, 1) : dates;
+          const daily = await Promise.all(scheduleDates.map(async (date) => {
             try {
               const response = await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]), { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
@@ -1950,13 +1951,16 @@ export default {
         return Response.json({ error: "Période invalide : 7 jours maximum." }, { status: 400, headers: JSON_HEADERS });
       }
       if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
-      const selectedSports = selectedSport === "all" ? ["football", "basketball", "tennis", "cricket", "rugby", "baseball", "motorsport", "hockey"] : [selectedSport];
+      const selectedSports = selectedSport === "all" ? Object.keys(SPORT_MODEL_REGISTRY) : [selectedSport];
       const cacheKey = "upcoming:v3:" + from + ":" + to + ":" + selectedSport;
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
       let thesportsdbRequestCount = 0;
-      const maxTheSportsDbRequests = 8;
+      // For the all-sports view, distribute one free TheSportsDB request per
+      // discipline for the first day; internal Neon/D1 calendars cover the
+      // remaining date range. A single selected sport may query all 7 days.
+      const maxTheSportsDbRequests = selectedSport === "all" ? selectedSports.length : Math.min(8, dates.length);
       const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
       for (const sport of selectedSports) {
         let matches: FeedMatch[] = [];
@@ -1998,19 +2002,27 @@ export default {
           if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") allMatches.push({ ...match, sport, source: source || "Source sportive connectée" });
         }
       }
-      // Merge the already-verified local schedule so an upstream outage or
-      // partial league response does not hide fixtures previously synchronized.
-      try {
-        const nextDay = new Date(toMs + 86400000).toISOString().slice(0, 10);
-        const placeholders = selectedSports.map(() => "?").join(",");
-        const saved = await env.DB.prepare(
-          "SELECT f.id, f.provider_fixture_id, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id IN (" + placeholders + ") AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 500"
-        ).bind(...selectedSports, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;provider_fixture_id?:string}>();
-        for (const row of saved.results ?? []) {
-          allMatches.push({ ...row, id: row.provider_fixture_id ?? row.id, source: "local-snapshot" });
+      // Merge the application's own verified calendar first. Neon is primary;
+      // D1 is queried only for sports whose Neon calendar is unavailable/empty.
+      const nextDay = new Date(toMs + 86400000).toISOString().slice(0, 10);
+      const savedGroups = await Promise.all(selectedSports.map(async sport => readModelWithFailover({
+        neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+        circuitKey: "m-sports:neon-upcoming:v1:" + sport,
+        readNeon: () => listUpcomingNeonFixtures(env.NEON_DATABASE_URL!, sport, from + "T00:00:00.000Z", 500),
+        readD1: async () => {
+          const rows = await env.DB.prepare(
+            "SELECT f.id, f.provider_fixture_id AS providerFixtureId, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id=? AND f.starts_at>=? AND f.starts_at<? ORDER BY f.starts_at LIMIT 500"
+          ).bind(sport, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;providerFixtureId?:string}>();
+          return rows.results ?? [];
+        },
+        hasUsableData: rows => rows.length > 0
+      })));
+      for (const group of savedGroups) {
+        for (const row of group.data) {
+          const kickoff = feedText(row.start_time ?? row.startsAt ?? row.dateEvent ?? row.date, "").slice(0, 10);
+          if (kickoff < from || kickoff >= nextDay) continue;
+          allMatches.push({ ...row, id: row.providerFixtureId ?? row.id, source: group.source === "neon" ? "Neon · calendrier interne" : "D1 · calendrier de secours" });
         }
-      } catch (error) {
-        console.warn("Saved upcoming fixtures unavailable", error);
       }
       const seen = new Set<string>();
       const unique = allMatches.filter((match) => {

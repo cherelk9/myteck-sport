@@ -2148,13 +2148,11 @@ export default {
           hasUsableData: rows => rows.length > 0
         });
         liveMatches = snapshotRead.data.filter(row => {
-          const kickoff = feedText(row.start_time ?? row.startsAt ?? "", "");
+          const kickoff = feedText(row.start_time ?? "", "");
           return kickoff >= date && kickoff < rangeEnd;
         }).map(row => ({
           ...row, id: row.providerFixtureId ?? row.id,
-          start_time: row.start_time ?? row.startsAt,
-          home_team: row.home_team ?? row.home_team,
-          away_team: row.away_team ?? row.away_team
+          start_time: row.start_time
         }));
         if (liveMatches.length) {
           liveSource = snapshotRead.source === "neon" ? "Neon · instantané interne (7 jours)" : "Cloudflare D1 · secours sauvegardé (7 jours)";

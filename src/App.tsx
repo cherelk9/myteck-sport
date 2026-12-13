@@ -1451,8 +1451,8 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sport: picksSport,
-          question: "Explique cette estimation de façon prudente. Distingue la probabilité du modèle, la cote équitable et la cote bookmaker qui n'est pas fournie. Explique les limites, sans conseiller de mise ni garantir le résultat.",
-          context: JSON.stringify({ competition: picksLeague, game: pick.game, kickoff: pick.gameTimeUtc, market: pick.market, selection: pick.selection, modelProbabilityPct: pick.modelProbabilityPct, fairOdds: pick.fairOdds, confidence: pick.confidence, verdict: pick.verdict })
+          question: "Explique cette estimation de façon prudente. Distingue la probabilité du modèle, la cote équitable et, si elle existe, la cote réelle du bookmaker. Signale les marchés que le modèle n'évalue pas encore. Explique les limites, sans conseiller de mise ni garantir le résultat.",
+          context: JSON.stringify({ competition: picksLeague, game: pick.game, kickoff: pick.gameTimeUtc, market: pick.market, selection: pick.selection, modelProbabilityPct: pick.modelProbabilityPct, fairOdds: pick.fairOdds, bookmakerOdds: pick.bookmakerOdds, bookmakerName: pick.bookmakerName, bookmakerMarket: pick.bookmakerMarket, bookmakerProbabilityPct: pick.bookmakerProbabilityPct, confidence: pick.confidence, verdict: pick.verdict })
         })
       });
       const payload = await response.json() as { answer?: string; error?: string };
@@ -2181,6 +2181,7 @@ export default function App() {
             {bookmakerDetailLoading&&<div className="empty-state">Récupération des marchés et des prix bookmaker…</div>}
             {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data">{bookmakerDetailError}<small>Les fournisseurs gratuits ne couvrent pas toutes les disciplines et compétitions. Aucun prix n'est inventé.</small></div>}
             {!bookmakerDetailLoading&&bookmakerDetail?.available&&<><div className="bookmaker-source-note">{bookmakerDetail.provider||"Source bookmaker"} · relevé {bookmakerDetail.fetchedAt?new Date(bookmakerDetail.fetchedAt).toLocaleString("fr-FR"):"à l'instant"}</div>
+              <div className="bookmaker-probability-legend"><span><i className="bookmaker-probability-dot green"/> Favorable · ≥ 65 %</span><span><i className="bookmaker-probability-dot orange"/> Incertain · 45–64,9 %</span><span><i className="bookmaker-probability-dot red"/> Défavorable · &lt; 45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
               {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}><h3>{bookmaker.name}</h3>
                 {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}><div className="bookmaker-market-heading"><b>{bet.name}</b><small>{bet.updatedAt?new Date(bet.updatedAt).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}):""}</small></div>
                   <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{

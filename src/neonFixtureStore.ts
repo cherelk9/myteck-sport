@@ -122,3 +122,59 @@ export async function listNeonCompetitions(
     ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name
     LIMIT ${boundedLimit}` as NeonCompetitionRow[];
 }
+
+
+import { teamIdentity } from "./analysis";
+import { getSportModelProfile } from "./mSportsModels";
+
+export type RecentTeamContext = {
+  form: string;
+  restDays: number | null;
+  matchesLast7Days: number;
+};
+
+/** Builds recent form from the app's own verified score history, without web calls. */
+export async function loadNeonRecentTeamContext(
+  databaseUrl: string,
+  sport: string,
+  teamNames: string[],
+  limit = 5000
+): Promise<Record<string, RecentTeamContext>> {
+  if (!databaseUrl || !teamNames.length) return {};
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(100, Math.min(10000, Math.floor(limit)));
+  const rows = await sql`SELECT home_team, away_team, home_score, away_score, starts_at
+    FROM m_sports_training_fixtures
+    WHERE sport = ${sport}
+      AND home_score IS NOT NULL AND away_score IS NOT NULL
+    ORDER BY starts_at DESC
+    LIMIT ${boundedLimit}` as Array<{home_team:string;away_team:string;home_score:number;away_score:number;starts_at:string}>;
+  const wanted = new Set(teamNames.map(teamIdentity));
+  const history = new Map<string, Array<{at:number;result:string}>>();
+  const direction = getSportModelProfile(sport)?.scoreDirection ?? "higher";
+  for (const row of rows) {
+    const at = Date.parse(row.starts_at);
+    if (!Number.isFinite(at)) continue;
+    const homeKey = teamIdentity(row.home_team);
+    const awayKey = teamIdentity(row.away_team);
+    const isDraw = row.home_score === row.away_score;
+    const homeWon = direction === "lower" ? row.home_score < row.away_score : row.home_score > row.away_score;
+    const awayWon = direction === "lower" ? row.away_score < row.home_score : row.away_score > row.home_score;
+    const homeResult = isDraw ? "D" : homeWon ? "W" : "L";
+    const awayResult = isDraw ? "D" : awayWon ? "W" : "L";
+    if (wanted.has(homeKey)) (history.get(homeKey) ?? (history.set(homeKey, []), history.get(homeKey)!)).push({at,result:homeResult});
+    if (wanted.has(awayKey)) (history.get(awayKey) ?? (history.set(awayKey, []), history.get(awayKey)!)).push({at,result:awayResult});
+  }
+  const now = Date.now();
+  const output: Record<string, RecentTeamContext> = {};
+  for (const [key, entries] of history) {
+    entries.sort((a,b)=>b.at-a.at);
+    const recent = entries.slice(0,5).reverse();
+    output[key] = {
+      form: recent.map(row=>row.result).join(""),
+      restDays: entries.length ? Math.max(0, Math.min(30, (now-entries[0].at)/86400000)) : null,
+      matchesLast7Days: entries.filter(row=>now-row.at>=0&&now-row.at<=7*86400000).length
+    };
+  }
+  return output;
+}

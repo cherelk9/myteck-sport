@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
+import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -329,36 +330,40 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      const healthCacheKey = "api:health:v2";
+      // v3 invalidates the former D1-backed health response cache.
+      const healthCacheKey = "api:health:v3";
       const cachedHealth = await env.CACHE.get(healthCacheKey);
       if (cachedHealth) return new Response(cachedHealth, { headers: JSON_HEADERS });
       try {
-        const [sports, fixtures, competitions, teams] = await Promise.all([
-          env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM fixtures WHERE starts_at >= ?").bind(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()).first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM competitions").first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM teams").first<{ count: number }>()
-        ]);
+        if (!env.NEON_DATABASE_URL) {
+          return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "neon_not_configured" } }, { status: 503, headers: JSON_HEADERS });
+        }
+        const counts = await (await import("./neonHealthStore")).getNeonHealthCounts(env.NEON_DATABASE_URL);
+        const sports = counts.sports;
+        const fixtures = counts.fixtures;
+        const competitions = counts.competitions;
+        const teams = counts.teams;
         const healthBody = {
           status: "ok",
           app: "MYTECK SPORT",
           services: {
-            database: "connected",
+            database: "neon_connected",
             cache: Boolean(env.CACHE),
             workersAI: Boolean(env.AI),
             aiProviders: { groq: Boolean(env.GROQ_API_KEY), gemini: Boolean(env.GEMINI_API_KEY), openRouter: Boolean(env.OPENROUTER_API_KEY) },
             pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
             apiSports: Boolean(env.API_SPORTS_KEY)
           },
-          sportsCatalog: sports?.count ?? 0,
-          data: { fixtures: fixtures?.count ?? 0, competitions: competitions?.count ?? 0, teams: teams?.count ?? 0 },
+          sportsCatalog: sports,
+          data: { fixtures, competitions, teams },
           offline: "IndexedDB with per-record 48h retention"
         };
         const body = JSON.stringify(healthBody);
         await env.CACHE.put(healthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
-        return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Neon health check unavailable", error);
+        return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "neon_unavailable" } }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -458,10 +463,10 @@ export default {
         await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").bind(Date.now()).run();
         const token = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
         const tokenHash = await sha256Base64Url(token);
-        const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
         await env.DB.prepare("INSERT INTO auth_sessions (token_hash, email, expires_at) VALUES (?, ?, ?)")
           .bind(tokenHash, user.email, expiresAt).run();
-        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" };
+        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400" };
         return Response.json({ authenticated: true, email: user.email }, { headers });
       } catch (error) {
         console.error("Private login failed", error);
@@ -1071,9 +1076,10 @@ export default {
         const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
         const oddsUpdates=enrichedPicks.filter(p=>p.bookmakerOdds!==null&&p.oddsUpdatedAt).map(p=>env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)").bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,predictionKey(p),p.oddsUpdatedAt));
         const statements=[...inserts,...oddsUpdates];
-        for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
         if (env.NEON_DATABASE_URL && enrichedPicks.length) {
           try {
+            // Neon is the primary store for this feature. Only use D1 as a
+            // bounded availability fallback when Neon is unreachable.
             await mirrorNeonPredictions(env.NEON_DATABASE_URL, enrichedPicks.map(p => ({
               id: crypto.randomUUID(), predictionKey: predictionKey(p), sport,
               league: p.competition || leagueRaw, game: p.game, gameTimeUtc: p.gameTimeUtc,
@@ -1085,9 +1091,14 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
-          } catch (feedbackError) {
-            console.warn("Neon prediction mirror unavailable; live D1 prediction path remains unchanged", String(feedbackError));
+          } catch (neonWriteError) {
+            // Do not silently write to D1 when Neon is configured as primary:
+            // without a durable outbox and reconciliation this would split data.
+            console.error("Neon prediction write failed; refusing an unsafe D1 fallback", String(neonWriteError));
+            throw new Error("Le stockage Neon est momentanément indisponible. Aucune écriture de secours non synchronisée n'a été effectuée.");
           }
+        } else {
+          for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
         }
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
         const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!==null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
@@ -1613,11 +1624,19 @@ export default {
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
         if (view === "picks") {
+          if (env.NEON_DATABASE_URL) {
+            const predictions = await listNeonAiPredictions(env.NEON_DATABASE_URL, sport, new Date().toISOString());
+            return Response.json({ predictions, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
+          }
           const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
           return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
         }
         if (view === "history") {
+          if (env.NEON_DATABASE_URL) {
+            const history = await listNeonAiPredictionHistory(env.NEON_DATABASE_URL, sport, new Date().toISOString());
+            return Response.json({ history, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
+          }
           const now = new Date().toISOString();
           // Reconcile only completed 1X2 / head-to-head picks against fixtures
           // already stored in D1. Ambiguous names and unsupported markets stay pending.
@@ -1691,6 +1710,10 @@ export default {
           const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, confidence, verdict, provider, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
+        }
+        if (env.NEON_DATABASE_URL) {
+          const stats = await getNeonAiPredictionStats(env.NEON_DATABASE_URL, new Date().toISOString());
+          return Response.json({ ...stats, note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view, storage: "neon" }, { headers: JSON_HEADERS });
         }
         const [totals, bySport, upcoming] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS total FROM ai_predictions").first<{ total: number }>(),

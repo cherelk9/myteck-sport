@@ -1099,7 +1099,7 @@ export default {
             recentContext=await loadNeonRecentTeamContext(env.NEON_DATABASE_URL,sport,candidates.flatMap(f=>[f.home_team,f.away_team]),5000);
           }catch(contextError){console.warn("Internal recent-form context unavailable",sport,String(contextError));}
         }
-        if(!Object.keys(recentContext).length){
+        if(!Object.keys(recentContext).length&&(fixtureRead.source==="d1"||modelRead.source==="d1")){
           try{
             const localRows=await env.DB.prepare("SELECT home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures WHERE sport=? AND home_score IS NOT NULL AND away_score IS NOT NULL ORDER BY starts_at DESC LIMIT 5000")
               .bind(sport).all<{home_team:string;away_team:string;home_score:number;away_score:number;starts_at:string}>();

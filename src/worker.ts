@@ -330,36 +330,38 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      const healthCacheKey = "api:health:v2";
+      // v3 invalidates the former D1-backed health response cache.
+      const healthCacheKey = "api:health:v3";
       const cachedHealth = await env.CACHE.get(healthCacheKey);
       if (cachedHealth) return new Response(cachedHealth, { headers: JSON_HEADERS });
       try {
+        if (!env.NEON_DATABASE_URL) {
+          return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "neon_not_configured" } }, { status: 503, headers: JSON_HEADERS });
+        }
         const [sports, fixtures, competitions, teams] = await Promise.all([
-          env.DB.prepare("SELECT COUNT(*) AS count FROM sports WHERE is_active = 1").first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM fixtures WHERE starts_at >= ?").bind(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()).first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM competitions").first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM teams").first<{ count: number }>()
-        ]);
+          env.NEON_DATABASE_URL ? (await import("./neonHealthStore")).getNeonHealthCounts(env.NEON_DATABASE_URL) : Promise.reject(new Error("Neon is not configured"))
+        ]).then(([counts]) => [counts.sports, counts.fixtures, counts.competitions, counts.teams]);
         const healthBody = {
           status: "ok",
           app: "MYTECK SPORT",
           services: {
-            database: "connected",
+            database: "neon_connected",
             cache: Boolean(env.CACHE),
             workersAI: Boolean(env.AI),
             aiProviders: { groq: Boolean(env.GROQ_API_KEY), gemini: Boolean(env.GEMINI_API_KEY), openRouter: Boolean(env.OPENROUTER_API_KEY) },
             pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
             apiSports: Boolean(env.API_SPORTS_KEY)
           },
-          sportsCatalog: sports?.count ?? 0,
-          data: { fixtures: fixtures?.count ?? 0, competitions: competitions?.count ?? 0, teams: teams?.count ?? 0 },
+          sportsCatalog: sports,
+          data: { fixtures, competitions, teams },
           offline: "IndexedDB with per-record 48h retention"
         };
         const body = JSON.stringify(healthBody);
         await env.CACHE.put(healthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
-        return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "unavailable" } }, { status: 503, headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Neon health check unavailable", error);
+        return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "neon_unavailable" } }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -1087,9 +1089,11 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
-          } catch (feedbackError) {
-            console.error("Neon prediction write failed; using D1 availability fallback for this request", String(feedbackError));
-            for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
+          } catch (neonWriteError) {
+            // Do not silently write to D1 when Neon is configured as primary:
+            // without a durable outbox and reconciliation this would split data.
+            console.error("Neon prediction write failed; refusing an unsafe D1 fallback", String(neonWriteError));
+            throw new Error("Le stockage Neon est momentanément indisponible. Aucune écriture de secours non synchronisée n'a été effectuée.");
           }
         } else {
           for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));

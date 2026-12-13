@@ -93,3 +93,67 @@ export async function getNeonAiPredictionStats(
     }))
   };
 }
+
+/** Reconcile and read the M Sports prediction history using Neon fixtures only. */
+export async function listNeonAiPredictionHistory(
+  databaseUrl: string,
+  sport: string,
+  nowIso: string
+): Promise<Array<Record<string, unknown>>> {
+  if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required");
+  const sql = neon(databaseUrl);
+  await sql`UPDATE ai_predictions AS p
+    SET actual_home_score = f.home_score,
+        actual_away_score = f.away_score,
+        actual_outcome = CASE
+          WHEN f.home_score > f.away_score THEN 'home'
+          WHEN f.home_score < f.away_score THEN 'away'
+          ELSE 'draw' END,
+        prediction_result = CASE
+          WHEN lower(trim(p.selection)) IN ('home','1')
+            OR lower(p.selection) = lower(h.name)
+            OR lower(p.selection) LIKE '%' || lower(h.name) || '%'
+            THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
+          WHEN lower(trim(p.selection)) IN ('away','2')
+            OR lower(p.selection) = lower(a.name)
+            OR lower(p.selection) LIKE '%' || lower(a.name) || '%'
+            THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
+          WHEN lower(trim(p.selection)) IN ('draw','tie','x','match nul')
+            THEN CASE WHEN f.home_score = f.away_score THEN 'won' ELSE 'lost' END
+          ELSE 'unrated' END,
+        result_status = 'settled',
+        evaluated_at = CURRENT_TIMESTAMP
+    FROM fixtures AS f
+    JOIN teams AS h ON h.id = f.home_team_id
+    JOIN teams AS a ON a.id = f.away_team_id
+    WHERE p.provider = 'M Sports local'
+      AND p.result_status = 'pending'
+      AND p.game_time_utc IS NOT NULL
+      AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
+      AND lower(p.game) LIKE '%' || lower(h.name) || '%'
+      AND lower(p.game) LIKE '%' || lower(a.name) || '%'
+      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed')
+        OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+      AND (lower(p.market) LIKE '%head to head%' OR lower(p.market) LIKE '%1x2%'
+        OR lower(p.market) LIKE '%match result%' OR lower(p.market) LIKE '%winner%')
+      AND p.game_time_utc < ${nowIso}
+      AND (${sport} = 'all' OR p.sport = ${sport})`;
+  const rows = await sql`SELECT id, sport, league, game,
+      game_time_utc AS "gameTimeUtc", market, selection,
+      model_probability_pct AS "modelProbabilityPct", fair_odds AS "fairOdds",
+      bookmaker_odds AS "bookmakerOdds", bookmaker_name AS "bookmakerName",
+      bookmaker_market AS "bookmakerMarket",
+      bookmaker_probability_pct AS "bookmakerProbabilityPct",
+      value_edge_pct AS "valueEdgePct", expected_value_pct AS "expectedValuePct",
+      odds_provider AS "oddsProvider", odds_updated_at AS "oddsUpdatedAt",
+      confidence, verdict, provider, created_at AS "createdAt",
+      model_version AS "modelVersion", COALESCE(result_status, 'pending') AS "resultStatus",
+      actual_outcome AS "actualOutcome", actual_home_score AS "actualHomeScore",
+      actual_away_score AS "actualAwayScore", prediction_result AS "predictionResult"
+    FROM ai_predictions
+    WHERE (${sport} = 'all' OR sport = ${sport})
+    ORDER BY COALESCE(game_time_utc, created_at) DESC
+    LIMIT 300`;
+  return rows as Array<Record<string, unknown>>;
+}

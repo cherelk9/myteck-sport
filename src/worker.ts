@@ -3,7 +3,7 @@ import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
-import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
+import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelInsightsData, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -1638,16 +1638,31 @@ export default {
       const cacheKey="m-sports:insights:v2:"+sport;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const [finished,upcoming,ratings,stateRows]=await Promise.all([
-          env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<{id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null}>(),
-          env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>(),
-          env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE (?='all' OR sport=?) ORDER BY rating DESC LIMIT 500").bind(sport,sport).all<{sport:string;team:string;rating:number;matches:number}>(),
-          env.DB.prepare("SELECT state_key AS key,state_value AS value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','accuracy_pct','brier_score','trained_at','training_status','sample_count')").all<{key:string;value:string}>()
-        ]);
-        const results=finished.results??[],future=upcoming.results??[],ratingRows=ratings.results??[];
-        const teams=new Map<string,{name:string;sport:string;rating:number;matches:number}>();
-        for(const row of ratingRows){const key=row.sport+"|"+teamIdentity(row.team);const previous=teams.get(key);if(!previous||row.rating>previous.rating)teams.set(key,{name:row.team,sport:row.sport,rating:Number(row.rating),matches:Number(row.matches)});}
-        const competitionMap=new Map<string,{name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number}>();
+        const insightsRead = await readModelWithFailover({
+           neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+           circuitKey: "m-sports:neon-insights:v1:" + sport,
+           readNeon: () => loadNeonModelInsightsData(env.NEON_DATABASE_URL!, sport, 3000),
+           readD1: async () => {
+             const [finishedRows,upcomingRows,ratingRows,stateRows] = await Promise.all([
+               env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<{id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null}>(),
+               env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>(),
+               env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE (?='all' OR sport=?) ORDER BY rating DESC LIMIT 500").bind(sport,sport).all<{sport:string;team:string;rating:number;matches:number}>(),
+               env.DB.prepare("SELECT state_key AS key,state_value AS value FROM m_sports_model_state").all<{key:string;value:string}>()
+             ]);
+             return {
+               finished: finishedRows.results ?? [], upcoming: upcomingRows.results ?? [],
+               ratings: ratingRows.results ?? [],
+               state: Object.fromEntries((stateRows.results ?? []).map(row=>[row.key,row.value]))
+             };
+           },
+           hasUsableData: data => data.finished.some(row=>sport==="all"||row.sport===sport) ||
+             data.upcoming.some(row=>sport==="all"||row.sport===sport) ||
+             data.ratings.some(row=>sport==="all"||row.sport===sport)
+         });
+         const results=insightsRead.data.finished, future=insightsRead.data.upcoming, ratingRows=insightsRead.data.ratings;
+         const state=insightsRead.data.state;
+         const teams=new Map<string,{name:string;sport:string;rating:number;matches:number}>();
+         const competitionMap=new Map<string,{name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number}>();
         let homeWins=0,draws=0,awayWins=0,scoreSum=0;
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));

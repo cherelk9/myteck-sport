@@ -1597,9 +1597,15 @@ export default {
         if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
         const payload = await response.json() as Array<Record<string, unknown>>;
         const event = (Array.isArray(payload) ? payload : []).find(item => oddsApiEventMatches(item, home, away, startsAt));
-        const bookmakers = event ? oddsApiEventMarkets(event).map(market => ({
-          name: market.bookmaker, bets: [{ name: market.market, updatedAt: market.updatedAt, values: market.values.map(value => ({ label: value.label, odd: value.odd, suspended: false })) }]
-        })) : [];
+        const bookmakerGroups = new Map<string,{name:string;bets:Array<{name:string;updatedAt:string;values:Array<{label:string;odd:number;suspended:boolean}>}>}>();
+        if (event) {
+          for (const market of oddsApiEventMarkets(event)) {
+            const group = bookmakerGroups.get(market.bookmaker) ?? { name: market.bookmaker, bets: [] };
+            group.bets.push({ name: market.market, updatedAt: market.updatedAt, values: market.values.map(value => ({ label: value.label, odd: value.odd, suspended: false })) });
+            bookmakerGroups.set(market.bookmaker, group);
+          }
+        }
+        const bookmakers = [...bookmakerGroups.values()];
         const body = JSON.stringify({ fixtureId: null, sport, available: bookmakers.length > 0, bookmakers, fetchedAt: new Date().toISOString(), provider: "The Odds API", message: bookmakers.length ? "Marchés et prix réels reçus de The Odds API." : "Aucun marché bookmaker trouvé pour cette rencontre. La couverture dépend du sport, de la compétition et du fournisseur." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });

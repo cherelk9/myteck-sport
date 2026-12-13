@@ -1685,7 +1685,7 @@ export default {
         const algorithm=modelProfile?.algorithm??"Comparaison de modèles indépendants : chaque discipline conserve ses propres notes, prédictions et métriques.";
         const dataSources=sport==="all"?"Sources de chaque modèle affichées séparément.":state["data_sources_"+sport]||"Sources historiques en cours de consolidation.";
         const body=JSON.stringify({sport,model:"M Sports",modelName,modelId:modelProfile?.id??"m-sports-multisport",modelVersion:modelProfile?.version??"multi",algorithm,dataSources,generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationSampleCount,validationMinimumSampleCount,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
-        await env.CACHE.put(cacheKey,body,{expirationTtl:3600}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+        await env.CACHE.put(cacheKey,body,{expirationTtl:insightsRead.source==="d1"?60:3600}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
@@ -1839,7 +1839,7 @@ export default {
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         };
         const statusBodyJson = JSON.stringify(statusBody);
-        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: 1800 }).catch(() => undefined);
+        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: overviewRead.source === "d1" ? 60 : 1800 }).catch(() => undefined);
         return new Response(statusBodyJson, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);

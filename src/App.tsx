@@ -13,7 +13,9 @@ type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
 const DAILY_AI_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "rugby", "baseball", "hockey", "motorsport"]);
-const LOCAL_PREDICTION_SPORTS = new Set(["football", "basketball", "baseball", "hockey", "cricket", "tennis", "rugby", "motorsport"]);
+// Keep every discipline in the catalogue visible. A sport without enough
+// verified model data is shown in the tracked-match list, never silently omitted.
+const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
@@ -2113,7 +2115,7 @@ export default function App() {
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}
         {picksError && <div className="empty-state">{picksError}</div>}
         {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucune estimation suffisamment fiable n’est disponible pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
-        {!picks.length && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Rencontres suivies par M SPORT</h3><p>Le calendrier a bien fourni des rencontres, mais l'historique des équipes est encore trop limité pour publier une probabilité responsable.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
+        {picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Autres rencontres suivies par M SPORT</h3><p>{picksWatchlist.length} rencontre(s) conservée(s) dans la couverture. Une probabilité n'est publiée que lorsque les données du modèle sont suffisantes et validées.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
         <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
           <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>

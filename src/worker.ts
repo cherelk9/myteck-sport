@@ -3231,11 +3231,18 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
 
 async function mirrorNeonFallbackSnapshotToD1(env: Env, sport: string): Promise<{ mirrored: boolean; reason: string }> {
   if (!env.NEON_DATABASE_URL) return { mirrored: false, reason: "neon_not_configured" };
-  // Never overwrite the original D1 legacy model. Only fill sports for which
-  // D1 has no model at all, using the latest published Neon snapshot.
-  const existing = await env.DB.prepare("SELECT COUNT(*) AS count FROM m_sports_team_ratings WHERE sport = ?")
-    .bind(sport).first<{ count: number }>();
-  if (Number(existing?.count ?? 0) > 0) return { mirrored: false, reason: "legacy_d1_model_preserved" };
+  // Never overwrite original D1 legacy ratings. Once a sport is explicitly
+  // marked as a Neon mirror, however, keep that fallback snapshot refreshed.
+  const [existing, mirrorMarker] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS count FROM m_sports_team_ratings WHERE sport = ?")
+      .bind(sport).first<{ count: number }>(),
+    env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?")
+      .bind("fallback_model_source_" + sport).first<{ state_value: string }>()
+  ]);
+  const isNeonMirror = mirrorMarker?.state_value === "Neon snapshot";
+  if (Number(existing?.count ?? 0) > 0 && !isNeonMirror) {
+    return { mirrored: false, reason: "legacy_d1_model_preserved" };
+  }
 
   const [ratings, modelState] = await Promise.all([
     loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000),
@@ -3254,9 +3261,14 @@ async function mirrorNeonFallbackSnapshotToD1(env: Env, sport: string): Promise<
     }
     const version = modelState["model_version_" + sport] || (SPORT_MODEL_REGISTRY[sport]?.id + " " + SPORT_MODEL_REGISTRY[sport]?.version);
     await env.DB.batch([
+      // Remove stale rows only when this sport was previously mirrored from
+      // Neon. Original legacy D1 rows are protected by the guard above.
       env.DB.prepare(
-        "INSERT INTO m_sports_team_ratings (sport,team_name,rating,matches,updated_at) SELECT sport,team_name,rating,matches,? FROM m_sports_team_ratings_staging WHERE run_id=? AND sport=? AND NOT EXISTS (SELECT 1 FROM m_sports_team_ratings WHERE sport=?) ON CONFLICT(sport,team_name) DO NOTHING"
-      ).bind(stagedAt, runId, sport, sport),
+        "DELETE FROM m_sports_team_ratings WHERE sport=? AND EXISTS (SELECT 1 FROM m_sports_model_state WHERE state_key=? AND state_value='Neon snapshot') AND NOT EXISTS (SELECT 1 FROM m_sports_team_ratings_staging s WHERE s.run_id=? AND s.sport=? AND s.team_name=m_sports_team_ratings.team_name)"
+      ).bind(sport, "fallback_model_source_" + sport, runId, sport),
+      env.DB.prepare(
+        "INSERT INTO m_sports_team_ratings (sport,team_name,rating,matches,updated_at) SELECT sport,team_name,rating,matches,? FROM m_sports_team_ratings_staging WHERE run_id=? AND sport=? ON CONFLICT(sport,team_name) DO UPDATE SET rating=excluded.rating,matches=excluded.matches,updated_at=excluded.updated_at"
+      ).bind(stagedAt, runId, sport),
       env.DB.prepare(
         "INSERT INTO m_sports_model_state (state_key,state_value) VALUES (?,?) ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value, updated_at=CURRENT_TIMESTAMP"
       ).bind("fallback_model_source_" + sport, "Neon snapshot"),

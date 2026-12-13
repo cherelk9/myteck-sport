@@ -693,25 +693,20 @@ export default {
         }
         const modelProfile = getSportModelProfile(matchData.sport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
-        const ratings = env.NEON_DATABASE_URL
-          ? await loadNeonRatings(env.NEON_DATABASE_URL, matchData.sport, 1500)
-          : await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-        let ratingRows = Array.isArray(ratings) ? ratings.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})) : ratings.results ?? [];
+        const ratingRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+          circuitKey: "m-sports:neon-ratings:v1:" + matchData.sport,
+          readNeon: async () => (await loadNeonRatings(env.NEON_DATABASE_URL!, matchData.sport, 1500)).map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})),
+          readD1: async () => {
+            const rows = await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
+            return rows.results ?? [];
+          },
+          hasUsableData: rows => rows.length > 0
+        });
+        const ratingRows = ratingRead.data;
         const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
-        let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
-        // Consult Neon only for missing D1 ratings. It is a best-effort fallback:
-        // no Neon URL, downtime, or free-tier suspension leaves the D1 path unchanged.
-        if (env.NEON_DATABASE_URL && (!homeRating || !awayRating)) {
-          try {
-            const missingTeams = [!homeRating ? matchData.homeTeam : "", !awayRating ? matchData.awayTeam : ""].filter(Boolean);
-            const backupRatings = await loadTeamRatingsFromNeon(env.NEON_DATABASE_URL, matchData.sport, missingTeams);
-            ratingRows = [...ratingRows, ...backupRatings];
-            homeRating = findRating(matchData.homeTeam);
-            awayRating = findRating(matchData.awayTeam);
-          } catch (neonError) {
-            console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
-          }
-        }
+        const homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
+        if (ratingRead.degraded) console.warn("M Sports match analysis using D1 fallback", matchData.sport, ratingRead.reason);
         const prediction = buildPrediction({
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,

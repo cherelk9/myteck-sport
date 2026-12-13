@@ -49,6 +49,9 @@ function resolveOddsSide(label: unknown, home: string, away: string): OddsSide |
 function evaluateBookmakerOdds(markets: OddsMarketInput[], home: string, away: string, outcome: OddsSide, modelProbabilityPct: number, drawExpected: boolean): OddsValueResult | null {
   let best: OddsValueResult | null = null;
   for (const market of markets) {
+    // This model output is a match-result probability. Never compare it with
+    // totals, spreads, team totals or other unrelated bookmaker markets.
+    if (!/(^h2h$|head to head|match winner|1x2|moneyline|match result)/i.test(market.market)) continue;
     const prices: Partial<Record<OddsSide, number>> = {};
     for (const value of market.values) {
       const side = resolveOddsSide(value.label, home, away);

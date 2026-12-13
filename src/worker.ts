@@ -3216,8 +3216,8 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const nativeBootstrapKey = "m-sports:training:native-v7";
       const expandedHistoryBootstrapKey = "m-sports:training:openfootball-v3-bootstrap";
-      const dedicatedModelsBootstrapKey = "m-sports:training:dedicated-models-neon-history-v2-bootstrap";
-      const dedicatedModelsRetryKey = "m-sports:training:dedicated-models-neon-history-v2-retry";
+      const dedicatedModelsBootstrapKey = "m-sports:training:dedicated-models-neon-history-v3-bootstrap";
+      const dedicatedModelsRetryKey = "m-sports:training:dedicated-models-neon-history-v3-retry";
       // One-time historical bootstrap for older deployments.
       if (!(await this.env.CACHE.get(nativeBootstrapKey)) || !(await this.env.CACHE.get(expandedHistoryBootstrapKey))) {
         await runMSportsTraining(this.env, undefined, Boolean(this.env.NEON_DATABASE_URL));

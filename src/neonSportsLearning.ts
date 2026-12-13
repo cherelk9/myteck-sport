@@ -9,18 +9,28 @@ export type NeonHistoricalFixture = LearningFixture & {
 
 export type NeonPromotionDecision = "promote" | "provisional" | "reject";
 
-/** Never replace an existing model unless independent validation beats a simple baseline. */
+/** Never replace an existing model unless independent validation beats baseline and does not regress against the published reference. */
 export function neonPromotionDecision(input: {
   hasExistingRatings: boolean;
   validationCount: number;
   accuracyPct: number | null;
   baselineAccuracyPct: number | null;
   brierScore: number | null;
+  previousAccuracyPct?: number | null;
+  previousBrierScore?: number | null;
 }): NeonPromotionDecision {
+  const hasPreviousValidation = input.previousAccuracyPct !== null && input.previousAccuracyPct !== undefined &&
+    input.previousBrierScore !== null && input.previousBrierScore !== undefined &&
+    Number.isFinite(input.previousAccuracyPct) && Number.isFinite(input.previousBrierScore);
+  const beatsPrevious = !hasPreviousValidation ||
+    (input.accuracyPct !== null && input.brierScore !== null &&
+      input.accuracyPct >= input.previousAccuracyPct! &&
+      input.brierScore <= input.previousBrierScore! &&
+      (input.accuracyPct > input.previousAccuracyPct! || input.brierScore < input.previousBrierScore!));
   const validated = input.validationCount >= VALIDATION_MINIMUM_SAMPLE_COUNT &&
     input.accuracyPct !== null && input.baselineAccuracyPct !== null &&
     input.accuracyPct > input.baselineAccuracyPct &&
-    input.brierScore !== null && input.brierScore < 0.7;
+    input.brierScore !== null && input.brierScore < 0.7 && beatsPrevious;
   if (validated) return "promote";
   return input.hasExistingRatings ? "reject" : "provisional";
 }
@@ -96,13 +106,20 @@ export async function trainAndPublishNeonSportModel(
     console.warn("M Sports Neon prediction feedback settlement unavailable", sport, String(feedbackError));
   }
 
-  const historicalRows = await sql`SELECT fixture_key AS id, sport, home_team AS home,
-      away_team AS away, home_score AS "homeScore", away_score AS "awayScore",
-      starts_at AS "startsAt"
-    FROM m_sports_training_fixtures
-    WHERE sport = ${sport}
-    ORDER BY starts_at ASC
-    LIMIT ${sport === "football" ? 120000 : 60000}` as Array<LearningFixture>;
+  const historyLimit = sport === "football" ? 120000 : 60000;
+  // Select the most recent bounded history first, then restore chronological
+  // order for Elo replay. An ascending LIMIT would accidentally train on the
+  // oldest fixtures and discard the newest seasons for football.
+  const historicalRows = await sql`SELECT id, sport, home, away, "homeScore", "awayScore", "startsAt"
+    FROM (
+      SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
+        home_score AS "homeScore", away_score AS "awayScore", starts_at AS "startsAt"
+      FROM m_sports_training_fixtures
+      WHERE sport = ${sport}
+      ORDER BY starts_at DESC
+      LIMIT ${historyLimit}
+    ) AS recent_history
+    ORDER BY "startsAt" ASC` as Array<LearningFixture>;
 
   const trained = trainEloModel(historicalRows);
   const completedAt = trained.trainedAt;
@@ -132,17 +149,33 @@ export async function trainAndPublishNeonSportModel(
     sql`SELECT COUNT(*)::integer AS total FROM m_sports_team_ratings WHERE sport = ${sport}`
   ]);
   const hasExistingRatings = Number(existingRatingRows[0]?.total ?? 0) > 0;
+  let validationBySport: Record<string, unknown> = {};
+  try {
+    const raw = previousValidationRows[0]?.state_value;
+    validationBySport = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : {};
+  } catch {
+    validationBySport = {};
+  }
+  const previousMetrics = validationBySport[sport] && typeof validationBySport[sport] === "object"
+    ? validationBySport[sport] as Record<string, unknown>
+    : null;
+  const previousAccuracyPct = previousMetrics?.accuracyPct === undefined || previousMetrics.accuracyPct === null
+    ? null : Number(previousMetrics.accuracyPct);
+  const previousBrierScore = previousMetrics?.brierScore === undefined || previousMetrics.brierScore === null
+    ? null : Number(previousMetrics.brierScore);
   const promotion = neonPromotionDecision({
     hasExistingRatings,
     validationCount: trained.validationCount,
     accuracyPct: trained.accuracyPct,
     baselineAccuracyPct: trained.baselineAccuracyPct,
-    brierScore: trained.brierScore
+    brierScore: trained.brierScore,
+    previousAccuracyPct: Number.isFinite(previousAccuracyPct) ? previousAccuracyPct : null,
+    previousBrierScore: Number.isFinite(previousBrierScore) ? previousBrierScore : null
   });
   if (promotion === "reject") {
     const summary: NeonTrainingSummary = {
       id: runId, sport, sampleCount: trained.sampleCount, trainCount: trained.trainCount,
-      validationCount: trained.validationCount, accuracyPct: null, brierScore: null,
+      validationCount: trained.validationCount, accuracyPct: trained.accuracyPct, brierScore: trained.brierScore,
       status: "not_promoted", trainedAt: completedAt
     };
     await sql.transaction([
@@ -150,14 +183,15 @@ export async function trainAndPublishNeonSportModel(
         (id, started_at, completed_at, source, sample_count, train_count, validation_count,
          accuracy_pct, brier_score, status, error_message)
         VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
-         ${trained.trainCount}, ${trained.validationCount}, NULL, NULL, 'not_promoted',
-         'Candidate did not beat the independent validation promotion gate; active ratings were preserved.')
+         ${trained.trainCount}, ${trained.validationCount}, ${trained.accuracyPct}, ${trained.brierScore}, 'not_promoted',
+         'Candidate did not beat the previous published model on the independent validation gate; active ratings and model state were preserved.')
         ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
          sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
-         validation_count = EXCLUDED.validation_count, status = EXCLUDED.status,
+         validation_count = EXCLUDED.validation_count, accuracy_pct = EXCLUDED.accuracy_pct,
+         brier_score = EXCLUDED.brier_score, status = EXCLUDED.status,
          error_message = EXCLUDED.error_message`,
       sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
-        VALUES (${"training_status_" + sport}, 'needs_validation', ${completedAt})
+        VALUES (${"candidate_status_" + sport}, 'not_promoted', ${completedAt})
         ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`,
       sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
         VALUES (${"last_attempt_at_" + sport}, ${startedAt}, ${completedAt})
@@ -167,13 +201,6 @@ export async function trainAndPublishNeonSportModel(
   }
   const provisional = promotion === "provisional";
   const validationReady = promotion === "promote";
-  let validationBySport: Record<string, unknown> = {};
-  try {
-    const raw = previousValidationRows[0]?.state_value;
-    validationBySport = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : {};
-  } catch {
-    validationBySport = {};
-  }
   if (promotion === "promote") Object.assign(validationBySport, trained.validationBySport);
   else delete validationBySport[sport];
   const dataSources = (sourceRows as Array<{ source: string; total: number }>).map(row => row.source + " (" + row.total + ")").join(" · ") || sourceLabel;

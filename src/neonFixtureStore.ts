@@ -96,3 +96,29 @@ export async function listCompletedNeonTrainingFixtures(
     ORDER BY f.starts_at DESC
     LIMIT ${boundedLimit}` as NeonCompletedTrainingFixture[];
 }
+
+
+export type NeonCompetitionRow = {
+  id: string;
+  name: string;
+  country: string | null;
+  fixture_count: number;
+};
+
+/** Competition catalogue from the same internal Neon database as fixtures. */
+export async function listNeonCompetitions(
+  databaseUrl: string,
+  sport: string,
+  limit = 1000
+): Promise<NeonCompetitionRow[]> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
+  return await sql`SELECT c.id, c.name, c.country, COUNT(f.id)::integer AS fixture_count
+    FROM competitions c
+    LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id
+    WHERE c.sport_id = ${sport}
+    GROUP BY c.id, c.name, c.country
+    ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name
+    LIMIT ${boundedLimit}` as NeonCompetitionRow[];
+}

@@ -31,6 +31,28 @@ describe("M Sports training data integrity", () => {
   });
 });
 
+describe("M Sports confidence and current-season context", () => {
+  it("never labels a prediction high-confidence from team match count alone", () => {
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362}, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction!.confidence).toBe("modérée");
+    expect(prediction!.explanation).toContain("aucune validation indépendante");
+  });
+
+  it("requires independent holdout evidence before allowing high confidence", () => {
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_brier_score:0.48}, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction!.confidence).toBe("bonne");
+    expect(prediction!.explanation).toContain("Validation indépendante");
+  });
+
+  it("includes the current season phase when a fixture date is available", () => {
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",date:"2026-12-20",home_elo_rating:1600,away_elo_rating:1550,home_elo_matches:20,away_elo_matches:20}, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction!.explanation).toContain("Phase de saison :");
+  });
+});
+
 describe("M Sports form-only prediction calibration", () => {
   it("uses recent form once instead of counting the same form signal twice", () => {
     const match = {

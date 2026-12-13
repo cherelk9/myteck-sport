@@ -625,7 +625,7 @@ export default {
               ]);
               return { state: Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value])), trainingCount: Number(trainingCount?.total ?? 0) };
             },
-            hasUsableData: data => Boolean(data.state["model_version_" + localSport]) || data.trainingCount > 0
+            hasUsableData: data => Boolean(data.state["model_version_" + localSport])
           })
         ]);
         const localRows = ratingRead.data;

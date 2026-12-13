@@ -49,7 +49,7 @@ Le déploiement de production est déclenché après validation des contrôles a
 
 ## Boucle de retour d'expérience M Sports (Neon)
 
-Les nouveaux pronostics produits par M Sports sont également copiés vers la table `ai_predictions` de Neon après leur enregistrement dans le flux existant. Lors des cycles d'entraînement Neon, les pronostics en attente sont rapprochés des rencontres terminées présentes dans `m_sports_training_fixtures`. Les résultats, scores, statut gagné/perdu, précision et score de Brier sont enregistrés dans Neon par discipline. Cette boucle est best-effort et ne bloque pas le service de pronostics si Neon est temporairement indisponible. Elle n'ajoute aucune lecture ni écriture D1.
+Les nouveaux pronostics produits par M Sports sont également copiés vers la table `ai_predictions` de Neon après leur enregistrement dans le flux existant. Lors des cycles d'entraînement Neon, les pronostics en attente sont rapprochés des rencontres terminées présentes dans `m_sports_training_fixtures`. Les résultats, scores, statut gagné/perdu, précision et score de Brier sont enregistrés dans Neon par discipline et par version M Sports. Les pronostics provenant d'autres moteurs ou anciennes versions ne sont pas mélangés aux métriques du modèle actif. Cette boucle est best-effort et ne bloque pas le service de pronostics si Neon est temporairement indisponible. Elle n'ajoute aucune lecture ni écriture D1.
 
 ### Modèle M Sports : Neon principal, D1 secours
 

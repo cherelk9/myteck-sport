@@ -338,9 +338,11 @@ export default {
         if (!env.NEON_DATABASE_URL) {
           return Response.json({ status: "degraded", app: "MYTECK SPORT", services: { database: "neon_not_configured" } }, { status: 503, headers: JSON_HEADERS });
         }
-        const [sports, fixtures, competitions, teams] = await Promise.all([
-          env.NEON_DATABASE_URL ? (await import("./neonHealthStore")).getNeonHealthCounts(env.NEON_DATABASE_URL) : Promise.reject(new Error("Neon is not configured"))
-        ]).then(([counts]) => [counts.sports, counts.fixtures, counts.competitions, counts.teams]);
+        const counts = await (await import("./neonHealthStore")).getNeonHealthCounts(env.NEON_DATABASE_URL);
+        const sports = counts.sports;
+        const fixtures = counts.fixtures;
+        const competitions = counts.competitions;
+        const teams = counts.teams;
         const healthBody = {
           status: "ok",
           app: "MYTECK SPORT",

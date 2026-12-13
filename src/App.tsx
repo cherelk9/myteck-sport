@@ -2187,7 +2187,7 @@ export default function App() {
                   <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
                     const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
                     const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
-                    const isResultMarket=/1x2|winner|head to head|match result/i.test(bet.name);
+                    const isResultMarket=/(^1x2$|^match winner$|^full.?time result$|^match result$|^head to head$|^h2h$)/i.test(bet.name)&&!/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(bet.name);
                     const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="home"||label===home||label.includes(home)?"home":label==="away"||label===away||label.includes(away)?"away":null;
                     const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
                     const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";

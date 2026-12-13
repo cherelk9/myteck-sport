@@ -1007,7 +1007,7 @@ export default {
           },
           hasUsableData:rows=>rows.length>0
         });
-        const fixtureRows=fixtureRead.data;
+        let fixtureRows=[...fixtureRead.data];
         // The active prediction model is Neon-first. Only an unavailable or
         // unpublished Neon model activates the preserved D1 ratings snapshot.
         const modelRead=await readModelWithFailover({
@@ -1030,6 +1030,66 @@ export default {
         const ratingFor=(name:string)=> ratingRows.find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
         const term=legacyTerms[league];
+        // External feeds are a supplement only when the internal catalogue is
+        // sparse. Their results are cached and deduplicated against app fixtures.
+        if(league==="all"||term!==undefined){
+          const externalRows: Array<{provider:string;matches:FeedMatch[]}> = [];
+          const loadFeed=async(key:string,ttl:number,loader:()=>Promise<FeedMatch[]>)=>{
+            const cachedFeed=await env.CACHE.get(key);
+            if(cachedFeed){try{return JSON.parse(cachedFeed) as FeedMatch[];}catch{await env.CACHE.delete(key).catch(()=>undefined);}}
+            const rows=await loader();
+            await env.CACHE.put(key,JSON.stringify(rows),{expirationTtl:ttl}).catch(()=>undefined);
+            return rows;
+          };
+          const today=new Date().toISOString().slice(0,10);
+          const nextWeek=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+          const externalTasks:Array<Promise<{provider:string;matches:FeedMatch[]}>>=[];
+          if(fixtureRows.length<50&&LIVE_SPORTS.has(sport)){
+            externalTasks.push(loadFeed("m-sports:external:sportscore:v1:"+sport,900,async()=>{
+              const response=await fetchWithTimeout("https://sportscore.com/api/widget/matches/?sport="+encodeURIComponent(sport)+"&limit=50&src=myteck-sport",{headers:{Accept:"application/json"}});
+              if(!response.ok)throw new Error("SportScore HTTP "+response.status);
+              const payload=await response.json() as {matches?:FeedMatch[]};
+              return Array.isArray(payload.matches)?payload.matches:[];
+            }).then(matches=>({provider:"SportScore",matches})).catch(error=>{console.warn("SportScore upcoming supplement unavailable",sport,String(error));return {provider:"SportScore",matches:[]};}));
+          }
+          if(fixtureRows.length<50&&ESPN_FEEDS[sport]){
+            externalTasks.push(loadFeed("m-sports:external:espn:v1:"+sport,900,()=>fetchEspnMatches(sport,today+"-"+nextWeek))
+              .then(matches=>({provider:"ESPN",matches})).catch(error=>{console.warn("ESPN upcoming supplement unavailable",sport,String(error));return {provider:"ESPN",matches:[]};}));
+          }
+          if(fixtureRows.length<10&&DAILY_SCHEDULE_SPORTS.has(sport)){
+            externalTasks.push(loadFeed("m-sports:external:thesportsdb:v1:"+sport+":"+today,900,async()=>{
+              const response=await fetchWithTimeout("https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d="+today+"&s="+encodeURIComponent(SPORTS[sport]),{headers:{Accept:"application/json"}});
+              if(!response.ok)throw new Error("TheSportsDB HTTP "+response.status);
+              const payload=await response.json() as {events?:FeedMatch[]|null};
+              return Array.isArray(payload.events)?payload.events:[];
+            }).then(matches=>({provider:"TheSportsDB",matches})).catch(error=>{console.warn("TheSportsDB upcoming supplement unavailable",sport,String(error));return {provider:"TheSportsDB",matches:[]};}));
+          }
+          const externalResults=await Promise.all(externalTasks);
+          externalRows.push(...externalResults);
+          const seen=new Set(fixtureRows.map(row=>teamIdentity(row.home_team)+"|"+teamIdentity(row.away_team)+"|"+String(row.start_time||"").slice(0,10)));
+          for(const source of externalRows){
+            for(const match of source.matches){
+              const teams=feedTeams(match);
+              if(!teams.home||!teams.away||teams.home==="Équipe à confirmer"||teams.away==="Équipe à confirmer")continue;
+              const rawTime=feedText(match.start_time??match.dateTime??match.dateEvent??match.date??match.time,"");
+              const parsedTime=Date.parse(rawTime);
+              if(!Number.isFinite(parsedTime)||parsedTime<Date.now()||isLiveMatch(match)||isFinishedMatch(match))continue;
+              const startTime=new Date(parsedTime).toISOString();
+              const identity=teamIdentity(teams.home)+"|"+teamIdentity(teams.away)+"|"+startTime.slice(0,10);
+              if(seen.has(identity))continue;
+              seen.add(identity);
+              const providerId=feedText(match.providerFixtureId??match.id??match.event_id??match.idEvent,"");
+              fixtureRows.push({
+                id:source.provider.toLowerCase()+":"+(providerId||identity),
+                competition_id:null,sport,start_time:startTime,status:feedStatus(match),
+                provider:source.provider,providerFixtureId:providerId||null,
+                home_team:teams.home,away_team:teams.away,
+                competition:feedText(match.competition??match.league??match.strLeague,"Compétition non précisée")
+              });
+            }
+          }
+        }
+        const fixtures={results:fixtureRows};
         const candidates=(fixtures.results??[]).filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league));
         // Recent form, rest and schedule load come from the internal verified
         // Neon score archive first. If unavailable, the Elo model still runs

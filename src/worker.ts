@@ -1090,6 +1090,20 @@ export default {
         }
         const fixtures={results:fixtureRows};
         const candidates=(fixtures.results??[]).filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league));
+        // Official federation/league news is cached separately from general
+        // headlines and is matched to each team only when its source is verified.
+        let officialNews: NewsArticle[] = [];
+        try {
+          const rawNews = await env.CACHE.get("m-sports:official-news:v1:" + sport);
+          if (rawNews) officialNews = JSON.parse(rawNews) as NewsArticle[];
+        } catch (newsError) { console.warn("Official sports news cache unavailable", sport, String(newsError)); }
+        const officialNewsFor = (home:string,away:string) => {
+          const names=[normalizeOddsName(home),normalizeOddsName(away)].filter(name=>name.length>3);
+          return officialNews.filter(article=>{
+            const articleText=normalizeOddsName(article.title+" "+article.description);
+            return names.some(name=>articleText.includes(name));
+          }).slice(0,2).map(article=>article.title+" · "+article.source+" · "+(article.publishedAt?new Date(article.publishedAt).toLocaleDateString("fr-FR"):"date non communiquée")).join(" | ");
+        };
         // Recent form, rest and schedule load come from the internal verified
         // Neon score archive first. If unavailable, the Elo model still runs
         // with its conservative rating-only path.
@@ -1125,7 +1139,7 @@ export default {
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeContext=recentContext[teamIdentity(f.home_team)],awayContext=recentContext[teamIdentity(f.away_team)];
-          const prediction=buildPrediction({...f,home_form:homeContext?.form,away_form:awayContext?.form,home_rest_days:homeContext?.restDays??undefined,away_rest_days:awayContext?.restDays??undefined,home_matches_last_7_days:homeContext?.matchesLast7Days,away_matches_last_7_days:awayContext?.matchesLast7Days,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
+          const prediction=buildPrediction({...f,verified_news_context:officialNewsFor(f.home_team,f.away_team),home_form:homeContext?.form,away_form:awayContext?.form,home_rest_days:homeContext?.restDays??undefined,away_rest_days:awayContext?.restDays??undefined,home_matches_last_7_days:homeContext?.matchesLast7Days,away_matches_last_7_days:awayContext?.matchesLast7Days,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];

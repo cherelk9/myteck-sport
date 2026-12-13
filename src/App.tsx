@@ -2196,7 +2196,7 @@ export default function App() {
             </>}
           </section>
         </div>}
-        <p className="picks-disclaimer">Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
+        <p className="picks-disclaimer">Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
       </section>}
       {activePage === "dialogue" && <section className="m-dialogue-page section">
         <div className="m-dialogue-hero"><div className="eyebrow">ASSISTANT PERSONNEL · M DIALOGUE</div><h1>Discutons <span>naturellement.</span></h1><p>Un assistant réservé à MyTeck Sport : navigation, fonctionnalités, scores, statistiques, compétitions et prédictions de l’application.</p><div className="m-dialogue-badge"><i/> Moteur de dialogue distinct · Historique conservé sur cet appareil</div></div>

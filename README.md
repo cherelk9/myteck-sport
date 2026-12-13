@@ -50,3 +50,11 @@ Le déploiement de production est déclenché après validation des contrôles a
 ## Boucle de retour d'expérience M Sports (Neon)
 
 Les nouveaux pronostics produits par M Sports sont également copiés vers la table `ai_predictions` de Neon après leur enregistrement dans le flux existant. Lors des cycles d'entraînement Neon, les pronostics en attente sont rapprochés des rencontres terminées présentes dans `m_sports_training_fixtures`. Les résultats, scores, statut gagné/perdu, précision et score de Brier sont enregistrés dans Neon par discipline. Cette boucle est best-effort et ne bloque pas le service de pronostics si Neon est temporairement indisponible. Elle n'ajoute aucune lecture ni écriture D1.
+
+### Modèle M Sports : Neon principal, D1 secours
+
+- Les pronostics M Sports chargent en priorité les notes Elo publiées dans Neon.
+- Si Neon est indisponible ou ne contient aucune note pour la discipline, le service revient aux notes historiques conservées dans D1.
+- Le catalogue des rencontres, l'authentification et plusieurs fonctions applicatives continuent d'utiliser D1 ; cette évolution ne prétend donc pas supprimer toute dépendance à D1.
+- L'historique d'entraînement, les notes, états, exécutions et pronostics existants ont été copiés vers Neon sans suppression dans D1.
+- Après restauration de l'historique, le planificateur effectue un nouveau bootstrap d'entraînement Neon, puis poursuit son cycle automatique par discipline. Une promotion n'est acceptée que si les critères de validation indépendante sont satisfaits ; sinon les notes publiées restent préservées.

@@ -8,6 +8,8 @@ import { buildPrediction } from "./predictions";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
+import { readModelWithFailover } from "./modelFailover";
+import { listUpcomingNeonFixtures } from "./neonFixtureStore";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -980,28 +982,45 @@ export default {
       const sport=(url.searchParams.get("sport")||"football").toLowerCase();
       const leagueRaw=url.searchParams.get("league")||"all";
       const league=leagueRaw.toLowerCase();
-      const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
-      if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:picks:v6:"+sport+":"+encodeURIComponent(leagueRaw);
+      const supported=new Set(Object.keys(SPORTS));
+      if(!supported.has(sport))return Response.json({error:"Cette discipline n'est pas présente dans le catalogue de MyTeck Sport."},{status:400,headers:JSON_HEADERS});
+      const cacheKey="m-sports:picks:v7:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}>();
-        // Neon is the primary source for the active M Sports model. D1 is retained
-        // as a compatibility fallback if Neon is unavailable or has no published
-        // ratings for this discipline. The fixture catalogue remains in D1 for now.
-        let ratingRows: Array<{team_name:string;rating:number;matches:number}> = [];
-        if (env.NEON_DATABASE_URL) {
-          try {
-            const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000);
-            ratingRows = neonRows.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches}));
-          } catch (neonError) {
-            console.warn("Primary Neon prediction model unavailable; using preserved D1 model snapshot", sport, String(neonError));
-          }
-        }
-        if (!ratingRows.length) {
-          const legacyRatings = await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
-          ratingRows = legacyRatings.results ?? [];
-        }
+        const afterIso=new Date().toISOString();
+        // Read the app's own Neon fixture catalogue first. D1 is only consulted
+        // when Neon is unavailable or has no fixture catalogue for this sport.
+        const fixtureRead=await readModelWithFailover({
+          neonConfigured:Boolean(env.NEON_DATABASE_URL),
+          cache:env.CACHE,
+          circuitKey:"m-sports:neon-fixtures:v1:"+sport,
+          readNeon:()=>listUpcomingNeonFixtures(env.NEON_DATABASE_URL!,sport,afterIso,5000),
+          readD1:async()=>{
+            const rows=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 5000").bind(sport,afterIso).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}>();
+            return rows.results??[];
+          },
+          hasUsableData:rows=>rows.length>0
+        });
+        const fixtureRows=fixtureRead.data;
+        // The active prediction model is Neon-first. Only an unavailable or
+        // unpublished Neon model activates the preserved D1 ratings snapshot.
+        const modelRead=await readModelWithFailover({
+          neonConfigured:Boolean(env.NEON_DATABASE_URL),
+          cache:env.CACHE,
+          circuitKey:"m-sports:neon-ratings:v1:"+sport,
+          readNeon:async()=>(await loadNeonRatings(env.NEON_DATABASE_URL!,sport,5000)).map(row=>({team_name:row.team,rating:row.rating,matches:row.matches})),
+          readD1:async()=>{
+            const rows=await env.DB.prepare("SELECT team_name,rating,matches FROM m_sports_team_ratings WHERE sport=?").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+            return rows.results??[];
+          },
+          hasUsableData:rows=>rows.length>0
+        });
+        const ratingRows=modelRead.data;
+        if(fixtureRead.source==="d1"||modelRead.source==="d1")console.warn("M Sports availability fallback",{
+          sport,fixtureSource:fixtureRead.source,modelSource:modelRead.source,
+          fixtureReason:fixtureRead.reason,modelReason:modelRead.reason
+        });
+        const fixtures={results:fixtureRows};
         const ratingFor=(name:string)=> ratingRows.find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
         const term=legacyTerms[league];
@@ -1068,9 +1087,9 @@ export default {
           return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };
         });
         const predictedIds=new Set(picks.map(p=>p.id));
-        const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,20).map(f=>({
+        const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).map(f=>({
           id:f.id,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,
-          reason:"Rencontre suivie par M Sports. L'historique vérifié est encore insuffisant pour publier une probabilité fiable."
+          reason:!SPORT_MODEL_REGISTRY[sport]?"Discipline suivie. Son modèle spécialisé est encore en préparation ; aucune probabilité ne sera inventée.":!ratingRows.length?"Modèle de secours ou historique exploitable indisponible pour cette discipline.": "Rencontre conservée dans la couverture. Les données vérifiées sont encore insuffisantes pour publier une probabilité fiable."
         }));
         const predictionKey = (p: typeof enrichedPicks[number]) => [sport,leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection].join("|").slice(0,900);
         const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
@@ -1101,7 +1120,7 @@ export default {
           for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
         }
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
-        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!==null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
+        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!==null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length,fixtureSource:fixtureRead.source,modelSource:modelRead.source,allCandidatesIncluded:true}});
         await env.CACHE.put(cacheKey,body,{expirationTtl:900}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }

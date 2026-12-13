@@ -3553,6 +3553,22 @@ export class SportsScheduler extends DurableObject<Env> {
           await this.env.CACHE.put(dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });
         }
       }
+      // Bootstrap D1 failover snapshots only where no legacy D1 model exists.
+      // Existing football/basketball/cricket/baseball snapshots remain untouched.
+      const fallbackSnapshotBootstrapKey = "m-sports:training:d1-fallback-snapshots-v1";
+      const fallbackSnapshotRetryKey = "m-sports:training:d1-fallback-snapshots-retry-v1";
+      if (this.env.NEON_DATABASE_URL && !(await this.env.CACHE.get(fallbackSnapshotBootstrapKey)) && !(await this.env.CACHE.get(fallbackSnapshotRetryKey))) {
+        let snapshotSyncComplete = true;
+        for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+          try { await mirrorNeonFallbackSnapshotToD1(this.env, sport); }
+          catch (snapshotError) {
+            snapshotSyncComplete = false;
+            console.warn("D1 fallback snapshot bootstrap deferred", sport, String(snapshotError));
+          }
+        }
+        if (snapshotSyncComplete) await this.env.CACHE.put(fallbackSnapshotBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        else await this.env.CACHE.put(fallbackSnapshotRetryKey, "1", { expirationTtl: 6 * 3600 });
+      }
       const minute = now.getUTCMinutes();
       const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
       // Do not poll D1 every minute for an optional training request. The

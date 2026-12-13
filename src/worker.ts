@@ -1707,8 +1707,8 @@ export default {
           readNeon: () => getNeonTrainingOverview(env.NEON_DATABASE_URL!, selectedSport, allSports),
           readD1: async () => null as unknown as Awaited<ReturnType<typeof getNeonTrainingOverview>>,
           hasUsableData: overview => selectedSport
-            ? overview.teamCount > 0 || overview.trainingFixtureCount > 0 || Boolean(overview.state["model_version_" + selectedSport])
-            : overview.teamCount > 0 || overview.trainingFixtureCount > 0 || Object.keys(overview.state).length > 0
+            ? overview.teamCount > 0 || Boolean(overview.state["model_version_" + selectedSport])
+            : overview.teamCount > 0 || Object.keys(overview.state).some(key=>key.startsWith("model_version_"))
         });
         if (overviewRead.source === "neon") {
           const overview = overviewRead.data;

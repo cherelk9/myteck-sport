@@ -459,10 +459,10 @@ export default {
         await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at <= ?").bind(Date.now()).run();
         const token = encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
         const tokenHash = await sha256Base64Url(token);
-        const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
         await env.DB.prepare("INSERT INTO auth_sessions (token_hash, email, expires_at) VALUES (?, ?, ?)")
           .bind(tokenHash, user.email, expiresAt).run();
-        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" };
+        const headers = { ...JSON_HEADERS, "Set-Cookie": "myteck_sport_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400" };
         return Response.json({ authenticated: true, email: user.email }, { headers });
       } catch (error) {
         console.error("Private login failed", error);

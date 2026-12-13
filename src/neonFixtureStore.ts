@@ -1,0 +1,51 @@
+import { neon } from "@neondatabase/serverless";
+
+export type UpcomingNeonFixture = {
+  id: string;
+  competition_id: string | null;
+  sport: string;
+  start_time: string;
+  status: string;
+  provider: string;
+  providerFixtureId: string | null;
+  home_team: string;
+  away_team: string;
+  competition: string | null;
+};
+
+/** Neon-first read of the application's own fixture catalogue. */
+export async function listUpcomingNeonFixtures(
+  databaseUrl: string,
+  sport: string,
+  afterIso: string,
+  limit = 5000
+): Promise<UpcomingNeonFixture[]> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+  return await sql`SELECT
+      f.id,
+      f.competition_id,
+      f.sport_id AS sport,
+      f.starts_at AS start_time,
+      f.status,
+      COALESCE(f.provider, 'Neon') AS provider,
+      f.provider_fixture_id AS "providerFixtureId",
+      h.name AS home_team,
+      a.name AS away_team,
+      c.name AS competition
+    FROM fixtures f
+    JOIN teams h ON h.id = f.home_team_id
+    JOIN teams a ON a.id = f.away_team_id
+    LEFT JOIN competitions c ON c.id = f.competition_id
+    WHERE f.sport_id = ${sport}
+      AND f.starts_at > ${afterIso}
+      AND f.home_score IS NULL
+      AND f.away_score IS NULL
+      AND lower(trim(COALESCE(f.status, ''))) NOT IN (
+        'ft','aet','pen','finished','full time','final','ended','complete','completed',
+        'cancelled','canceled','postponed','abandoned'
+      )
+    ORDER BY f.starts_at ASC
+    LIMIT ${boundedLimit}` as UpcomingNeonFixture[];
+}

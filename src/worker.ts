@@ -1607,12 +1607,25 @@ export default {
       try {
         const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v4:"+(sport||"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const rows=env.NEON_DATABASE_URL && sport
-          ? await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1000)
-          : SPORTS[sport]
-            ? await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all()
-            : await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
-        const ratingRows = Array.isArray(rows) ? rows : rows.results ?? [];
+        const ratingRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL), cache: env.CACHE,
+          circuitKey: "m-sports:neon-ratings:v1:" + (sport || "all"),
+          readNeon: async () => {
+            if (sport) return (await loadNeonRatings(env.NEON_DATABASE_URL!, sport, 1000)).map(row => ({sport,team:row.team,rating:row.rating,matches:row.matches}));
+            const groups = await Promise.all(Object.keys(SPORT_MODEL_REGISTRY).map(async sportKey =>
+              (await loadNeonRatings(env.NEON_DATABASE_URL!, sportKey, 500)).map(row => ({sport:sportKey,team:row.team,rating:row.rating,matches:row.matches}))
+            ));
+            return groups.flat();
+          },
+          readD1: async () => {
+            const rows = sport
+              ? await env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE sport=? ORDER BY matches DESC LIMIT 1000").bind(sport).all<{sport:string;team:string;rating:number;matches:number}>()
+              : await env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all<{sport:string;team:string;rating:number;matches:number}>();
+            return rows.results ?? [];
+          },
+          hasUsableData: rows => rows.length > 0
+        });
+        const ratingRows = ratingRead.data;
         const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:ratingRows,fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}

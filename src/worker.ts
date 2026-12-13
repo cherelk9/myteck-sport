@@ -9,7 +9,7 @@ import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { readModelWithFailover } from "./modelFailover";
-import { listCompletedNeonTrainingFixtures, listUpcomingNeonFixtures } from "./neonFixtureStore";
+import { listCompletedNeonTrainingFixtures, listNeonCompetitions, listUpcomingNeonFixtures } from "./neonFixtureStore";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -955,21 +955,27 @@ export default {
 
     if (url.pathname === "/api/picks/competitions" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const supported = new Set(Object.keys(SPORT_MODEL_REGISTRY));
-      if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Le modèle n'a pas encore de couverture de pronostics suffisante pour cette discipline." }, { headers: JSON_HEADERS });
-      // The competition directory changes only when fixture/provider data changes.
-      // Reuse the shared edge cache across page refreshes instead of re-running
-      // the aggregate JOIN against D1 on every visit.
-      const cacheKey = "m-sports:competition-directory:v1:" + sport;
+      const supported = new Set(Object.keys(SPORTS));
+      if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Cette discipline n'est pas présente dans le catalogue." }, { headers: JSON_HEADERS });
+      const cacheKey = "m-sports:competition-directory:v2:" + sport;
       let cached: string | null = null;
-      // KV is an optimization only: if it is unavailable, continue to D1.
       try { cached = await env.CACHE.get(cacheKey); }
-      catch (cacheError) { console.warn("Competition directory cache unavailable; falling back to D1", sport, cacheError); }
+      catch (cacheError) { console.warn("Competition directory cache unavailable", sport, cacheError); }
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       try {
-        const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
-        const competitions = (rows.results ?? []).map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: row.fixture_count }));
-        const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
+        const competitionRead = await readModelWithFailover({
+          neonConfigured: Boolean(env.NEON_DATABASE_URL),
+          cache: env.CACHE,
+          circuitKey: "m-sports:neon-competitions:v1:" + sport,
+          readNeon: () => listNeonCompetitions(env.NEON_DATABASE_URL!, sport, 1000),
+          readD1: async () => {
+            const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
+            return rows.results ?? [];
+          },
+          hasUsableData: rows => rows.length > 0
+        });
+        const competitions = competitionRead.data.map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: row.fixture_count }));
+        const body = JSON.stringify({ sport, competitions, source: competitionRead.source, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {

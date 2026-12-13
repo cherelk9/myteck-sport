@@ -9,7 +9,7 @@ import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { readModelWithFailover } from "./modelFailover";
-import { listCompletedNeonTrainingFixtures, listNeonCompetitions, listUpcomingNeonFixtures } from "./neonFixtureStore";
+import { listCompletedNeonTrainingFixtures, listNeonCompetitions, listUpcomingNeonFixtures, loadNeonRecentTeamContext } from "./neonFixtureStore";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -1031,9 +1031,19 @@ export default {
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
         const term=legacyTerms[league];
         const candidates=(fixtures.results??[]).filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league));
+        // Recent form, rest and schedule load come from the internal verified
+        // Neon score archive first. If unavailable, the Elo model still runs
+        // with its conservative rating-only path.
+        let recentContext: Awaited<ReturnType<typeof loadNeonRecentTeamContext>> = {};
+        if(env.NEON_DATABASE_URL){
+          try{
+            recentContext=await loadNeonRecentTeamContext(env.NEON_DATABASE_URL,sport,candidates.flatMap(f=>[f.home_team,f.away_team]),5000);
+          }catch(contextError){console.warn("Internal recent-form context unavailable",sport,String(contextError));}
+        }
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
-          const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
+          const homeContext=recentContext[teamIdentity(f.home_team)],awayContext=recentContext[teamIdentity(f.away_team)];
+          const prediction=buildPrediction({...f,home_form:homeContext?.form,away_form:awayContext?.form,home_rest_days:homeContext?.restDays??undefined,away_rest_days:awayContext?.restDays??undefined,home_matches_last_7_days:homeContext?.matchesLast7Days,away_matches_last_7_days:awayContext?.matchesLast7Days,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];

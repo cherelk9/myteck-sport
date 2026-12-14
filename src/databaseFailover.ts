@@ -77,24 +77,35 @@ export async function persistFailoverState(db: D1FailoverDatabase, mode: Databas
     .bind(mode, neonHealthy ? 1 : 0, neonHealthy ? checkedAt : null, neonHealthy ? null : checkedAt, checkedAt).run();
 }
 /** Atomically commit the D1 fallback mutation and its replay journal entry. */
-export async function appendFallbackWrites(
+export async function appendFallbackWriteGroups(
   db: D1FailoverDatabase,
-  writes: Array<{ mutation: D1FailoverStatement; entry: FallbackWrite }>
+  writes: Array<{ mutations: D1FailoverStatement[]; entry: FallbackWrite }>
 ): Promise<void> {
   if (!writes.length) return;
-  const statements: D1FailoverStatement[] = [];
-  for (const { mutation, entry } of writes) {
-    if (!entry.operationId || !entry.entity || !entry.rowKey) throw new Error("Stable operationId, entity and rowKey are required");
+  // Each group keeps its business mutation(s) adjacent to its journal receipt.
+  // A chunk is a single D1 transaction; no mutation can commit without its journal row.
+  let statements: D1FailoverStatement[] = [];
+  for (const { mutations, entry } of writes) {
+    if (!entry.operationId || !entry.entity || !entry.rowKey || !mutations.length) {
+      throw new Error("Stable operationId, entity, rowKey and at least one mutation are required");
+    }
     const journal = db.prepare(`INSERT INTO database_sync_journal
       (operation_id, entity, row_key, operation, payload_json, status, attempts, created_at)
       VALUES (?, ?, ?, ?, ?, 'pending', 0, ?) ON CONFLICT(operation_id) DO NOTHING`)
       .bind(entry.operationId, entry.entity, entry.rowKey, entry.operation, JSON.stringify(entry.payload), entry.createdAt ?? new Date().toISOString());
-    statements.push(mutation, journal);
+    if (statements.length + mutations.length + 1 > 80) {
+      await db.batch(statements);
+      statements = [];
+    }
+    statements.push(...mutations, journal);
   }
-  // Keep each D1 atomic batch below the platform statement limit.
-  for (let offset = 0; offset < statements.length; offset += 80) {
-    await db.batch(statements.slice(offset, offset + 80));
-  }
+  if (statements.length) await db.batch(statements);
+}
+export async function appendFallbackWrites(
+  db: D1FailoverDatabase,
+  writes: Array<{ mutation: D1FailoverStatement; entry: FallbackWrite }>
+): Promise<void> {
+  await appendFallbackWriteGroups(db, writes.map(({mutation,entry})=>({mutations:[mutation],entry})));
 }
 export async function appendFallbackWrite(db: D1FailoverDatabase, mutation: D1FailoverStatement, entry: FallbackWrite): Promise<void> {
   await appendFallbackWrites(db, [{ mutation, entry }]);

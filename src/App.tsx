@@ -272,7 +272,7 @@ async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "odds" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -381,6 +381,7 @@ export default function App() {
   const [aiError, setAiError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [picksSport, setPicksSport] = useState("football");
+  const [oddsExpandedMatch, setOddsExpandedMatch] = useState<string | null>(null);
   const [aiTicketPeriod, setAiTicketPeriod] = useState<"today"|"3days"|"week">("today");
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
@@ -782,7 +783,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const sport = params.get("sport");
-      if (page === "picks") { setActivePage("picks"); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
+      if (page === "picks") { setActivePage("picks"); } else if (page === "odds") { setActivePage("odds"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
@@ -1911,6 +1912,7 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
+        <button className={activePage === "odds" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("odds"); setSidebarOpen(false); setPicksLeague("all"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Cotes</b><small>Matchs, marchés et prix bookmakers vérifiés</small></div></button>
         <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
         <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
@@ -2092,6 +2094,47 @@ export default function App() {
         {aiCenterLoading && <div className="empty-state">Chargement des données…</div>}{aiCenterError && <div className="empty-state">{aiCenterError}</div>}
         {!aiCenterLoading && !aiCenterError && aiCenterTab==="stats" && <><div className="picks-key"><span>Pronostics archivés : <b>{aiCenterStats?.total ?? 0}</b></span><span>Rencontres à venir : <b>{aiCenterStats?.upcoming ?? 0}</b></span></div><div className="catalog-grid">{(aiCenterStats?.bySport ?? []).filter(row=>aiCenterSport==="all"||row.sport===aiCenterSport).map(row=><article className="catalog-sport" key={row.sport}><span className="catalog-sport-icon">{SPORT_CATALOG.find(item=>item.slug===row.sport)?.icon ?? "🏅"}</span><span className="catalog-sport-copy"><b>{SPORT_CATALOG.find(item=>item.slug===row.sport)?.name ?? row.sport}</b><small>{row.total} pronostic(s) enregistrés · {row.upcoming} à venir</small></span></article>)}</div><p className="data-note">{aiCenterStats?.note ?? "Les statistiques sont calculées à partir des pronostics réellement enregistrés. Aucun taux de réussite n’est inventé."}</p></>}
         {!aiCenterLoading && !aiCenterError && aiCenterTab==="picks" && <div className="picks-list">{aiCenterPicks.filter(pick=>aiCenterSport==="all"||pick.sport===aiCenterSport).map(pick=><article className="pick-row" key={pick.id}><div className="pick-match"><b>{pick.game}</b><small>{new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"})}</small></div><div className="pick-market"><span>{pick.league} · {pick.market}</span><b>{pick.selection}</b></div><div className="pick-values"><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div><div className="pick-odds"><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable M Sports</small>{pick.bookmakerOdds!=null&&<><b>{pick.bookmakerOdds.toFixed(2)}</b><small>Bookmaker réel · {pick.bookmakerName||pick.oddsProvider}</small></>}</div><p>{pick.verdict}</p>{pick.bookmakerOdds!=null&&<small>Écart {pick.valueEdgePct==null?"—":pick.valueEdgePct.toFixed(2)+" pts"} · EV {pick.expectedValuePct==null?"—":pick.expectedValuePct.toFixed(2)+" %"} · {pick.valueSignal}</small>}</article>)}{!aiCenterPicks.length&&<div className="empty-state">Aucun pronostic futur n’est encore archivé pour cette sélection. Les estimations apparaîtront dès que des données suffisantes seront disponibles.</div>}</div>}
+      </section>}
+      {activePage === "odds" && <section className="odds-page section">
+        <div className="odds-hero">
+          <div className="eyebrow">MYTECK SPORT · MARCHÉ DES COTES</div>
+          <h1>Cotes <span>sportives</span></h1>
+          <p>Retrouve les rencontres à venir, les marchés disponibles et les cotations réellement reçues. Les prix non fournis par une source ne sont jamais inventés.</p>
+          <div className="odds-hero-stats"><div><b>{picks.length + picksWatchlist.length}</b><small>RENCONTRES SUIVIES</small></div><div><b>{picks.filter(item=>item.bookmakerOdds!=null).length}</b><small>COTES RÉELLES REÇUES</small></div><div><b>{picksWatchlist.length}</b><small>EN ATTENTE DE DONNÉES</small></div></div>
+        </div>
+        <div className="odds-controls">
+          <div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);setOddsExpandedMatch(null);}}><i>{s.icon}</i>{s.name}</button>)}</div>
+          <button className="ai-ticket-refresh" onClick={()=>void refreshAiTickets()} disabled={!online||picksLoading}>{picksLoading?"Actualisation…":"↻ Actualiser les cotes"}</button>
+        </div>
+        {picksLoading&&<div className="empty-state">Chargement des rencontres et des marchés…</div>}
+        {picksError&&<div className="empty-state">{picksError}</div>}
+        {!picksLoading&&!picksError&&picks.length===0&&picksWatchlist.length===0&&<div className="empty-state">Aucune rencontre disponible pour cette discipline et cette période.</div>}
+        <div className="odds-match-list">{picks.map((pick,index)=>{
+          const key=pick.game+"|"+String(pick.gameTimeUtc||"")+"|"+pick.market;
+          const expanded=oddsExpandedMatch===key;
+          const probability=pick.modelProbabilityPct??0;
+          const signal=probability>=65?"green":probability>=50?"orange":"red";
+          return <article className="odds-match-card" key={key}>
+            <button type="button" className="odds-match-summary" onClick={()=>setOddsExpandedMatch(expanded?null:key)} aria-expanded={expanded}>
+              <div className="odds-match-time">{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{pick.competition||"Compétition non précisée"}</small></div>
+              <div className="odds-match-teams"><b>{pick.game}</b><small>{pick.market} · {pick.selection}</small></div>
+              <div className={"odds-probability "+signal}><b>{pick.modelProbabilityPct==null?"—":probability.toFixed(1)+"%"}</b><small>Probabilité M Sports</small></div>
+              <div className="odds-bookmaker-price"><b>{pick.bookmakerOdds==null?"—":pick.bookmakerOdds.toFixed(2)}</b><small>{pick.bookmakerName||pick.oddsProvider||"Cote bookmaker indisponible"}</small></div>
+              <span className="odds-expand-icon">{expanded?"−":"＋"}</span>
+            </button>
+            {expanded&&<div className="odds-match-details">
+              <div><small>MARCHÉ</small><b>{pick.market}</b></div>
+              <div><small>SÉLECTION DU MODÈLE</small><b>{pick.selection}</b></div>
+              <div><small>PROBABILITÉ M SPORTS</small><b>{pick.modelProbabilityPct==null?"Non calculée":pick.modelProbabilityPct.toFixed(1)+"%"}</b></div>
+              <div><small>COTE ÉQUITABLE</small><b>{pick.fairOdds==null?"—":pick.fairOdds.toFixed(2)}</b></div>
+              <div><small>COTE BOOKMAKER</small><b>{pick.bookmakerOdds==null?"Non reçue":pick.bookmakerOdds.toFixed(2)}</b></div>
+              <div><small>SOURCE / ACTUALISATION</small><b>{pick.bookmakerName||pick.oddsProvider||"Aucune source disponible"}{pick.oddsUpdatedAt?" · "+new Date(pick.oddsUpdatedAt).toLocaleString("fr-FR"):""}</b></div>
+              <p>{pick.verdict}</p>
+              {pick.bookmakerOdds==null&&<p className="odds-no-price">Aucune cotation bookmaker authentifiée n'a été reçue pour ce match. La cote équitable est une estimation mathématique du modèle, pas un prix de bookmaker.</p>}
+            </div>}
+          </article>;
+        })}{picksWatchlist.map(item=><article className="odds-match-card odds-watchlist-card" key={item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Rencontre suivie · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote non reçue</small></div></div><p>{item.reason}</p></article>)}</div>
+        <p className="data-note">Couverture dépendante des fournisseurs et compétitions connectés. Une cote réelle n'est affichée que lorsqu'elle provient d'un flux authentifié et horodaté. Les probabilités sont des estimations, pas des garanties ni des conseils de mise.</p>
       </section>}
       {activePage === "picks" && <section className="picks-page section">
         <div className="picks-hero"><div className="eyebrow">ANALYSE DES RENCONTRES · MODÈLES STATISTIQUES</div><h1>Pronostics <span>& cotes</span></h1><p>{getSportModelProfile(picksSport)?.name ?? "Modèle sportif"} calcule ses probabilités indépendamment des bookmakers. MYTECK SPORT compare ensuite ces estimations aux cotes réellement observées, lorsque les fournisseurs gratuits couvrent la rencontre.</p></div>

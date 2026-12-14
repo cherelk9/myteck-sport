@@ -2060,10 +2060,67 @@ export default {
           const now = new Date().toISOString();
           // Reconcile only completed 1X2 / head-to-head picks against fixtures
           // already stored in D1. Ambiguous names and unsupported markets stay pending.
-          await env.DB.prepare(`
-            UPDATE ai_predictions
-            SET actual_home_score = (
-                  SELECT f.home_score FROM fixtures f
+          // D1 fallback reads must not create unjournaled settlement mutations while Neon is configured.
+          // Leave settlement authoritative in Neon; retry it after service recovery.
+          if (!env.NEON_DATABASE_URL) {
+            await env.DB.prepare(`
+              UPDATE ai_predictions
+              SET actual_home_score = (
+                    SELECT f.home_score FROM fixtures f
+                    JOIN teams h ON h.id = f.home_team_id
+                    JOIN teams a ON a.id = f.away_team_id
+                    WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
+                      AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
+                      AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
+                      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+                      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+                    ORDER BY f.updated_at DESC LIMIT 1
+                  ),
+                  actual_away_score = (
+                    SELECT f.away_score FROM fixtures f
+                    JOIN teams h ON h.id = f.home_team_id
+                    JOIN teams a ON a.id = f.away_team_id
+                    WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
+                      AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
+                      AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
+                      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+                      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+                    ORDER BY f.updated_at DESC LIMIT 1
+                  ),
+                  actual_outcome = (
+                    SELECT CASE WHEN f.home_score > f.away_score THEN 'home' WHEN f.home_score < f.away_score THEN 'away' ELSE 'draw' END
+                    FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
+                    WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
+                      AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
+                      AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
+                      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+                      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+                    ORDER BY f.updated_at DESC LIMIT 1
+                  ),
+                  prediction_result = (
+                    SELECT CASE
+                      WHEN lower(trim(ai_predictions.selection)) IN ('home','1') OR lower(ai_predictions.selection) = lower(h.name) OR lower(ai_predictions.selection) LIKE '%' || lower(h.name) || '%'
+                        THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
+                      WHEN lower(trim(ai_predictions.selection)) IN ('away','2') OR lower(ai_predictions.selection) = lower(a.name) OR lower(ai_predictions.selection) LIKE '%' || lower(a.name) || '%'
+                        THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
+                      WHEN lower(trim(ai_predictions.selection)) IN ('draw','tie','x')
+                        THEN CASE WHEN f.home_score = f.away_score THEN 'won' ELSE 'lost' END
+                      ELSE 'unrated' END
+                    FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
+                    WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
+                      AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
+                      AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
+                      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+                      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+                    ORDER BY f.updated_at DESC LIMIT 1
+                  ),
+                  result_status = 'settled',
+                  evaluated_at = CURRENT_TIMESTAMP
+              WHERE result_status = 'pending'
+                AND game_time_utc < ?
+                AND (lower(market) LIKE '%head to head%' OR lower(market) LIKE '%1x2%' OR lower(market) LIKE '%match result%' OR lower(market) LIKE '%winner%')
+                AND EXISTS (
+                  SELECT 1 FROM fixtures f
                   JOIN teams h ON h.id = f.home_team_id
                   JOIN teams a ON a.id = f.away_team_id
                   WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
@@ -2071,62 +2128,9 @@ export default {
                     AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
                     AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
                     AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-                  ORDER BY f.updated_at DESC LIMIT 1
-                ),
-                actual_away_score = (
-                  SELECT f.away_score FROM fixtures f
-                  JOIN teams h ON h.id = f.home_team_id
-                  JOIN teams a ON a.id = f.away_team_id
-                  WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
-                    AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
-                    AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
-                    AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
-                    AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-                  ORDER BY f.updated_at DESC LIMIT 1
-                ),
-                actual_outcome = (
-                  SELECT CASE WHEN f.home_score > f.away_score THEN 'home' WHEN f.home_score < f.away_score THEN 'away' ELSE 'draw' END
-                  FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-                  WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
-                    AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
-                    AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
-                    AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
-                    AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-                  ORDER BY f.updated_at DESC LIMIT 1
-                ),
-                prediction_result = (
-                  SELECT CASE
-                    WHEN lower(trim(ai_predictions.selection)) IN ('home','1') OR lower(ai_predictions.selection) = lower(h.name) OR lower(ai_predictions.selection) LIKE '%' || lower(h.name) || '%'
-                      THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
-                    WHEN lower(trim(ai_predictions.selection)) IN ('away','2') OR lower(ai_predictions.selection) = lower(a.name) OR lower(ai_predictions.selection) LIKE '%' || lower(a.name) || '%'
-                      THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
-                    WHEN lower(trim(ai_predictions.selection)) IN ('draw','tie','x')
-                      THEN CASE WHEN f.home_score = f.away_score THEN 'won' ELSE 'lost' END
-                    ELSE 'unrated' END
-                  FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-                  WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
-                    AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
-                    AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
-                    AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
-                    AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-                  ORDER BY f.updated_at DESC LIMIT 1
-                ),
-                result_status = 'settled',
-                evaluated_at = CURRENT_TIMESTAMP
-            WHERE result_status = 'pending'
-              AND game_time_utc < ?
-              AND (lower(market) LIKE '%head to head%' OR lower(market) LIKE '%1x2%' OR lower(market) LIKE '%match result%' OR lower(market) LIKE '%winner%')
-              AND EXISTS (
-                SELECT 1 FROM fixtures f
-                JOIN teams h ON h.id = f.home_team_id
-                JOIN teams a ON a.id = f.away_team_id
-                WHERE date(f.starts_at) = date(ai_predictions.game_time_utc)
-                  AND lower(ai_predictions.game) LIKE '%' || lower(h.name) || '%'
-                  AND lower(ai_predictions.game) LIKE '%' || lower(a.name) || '%'
-                  AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed') OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
-                  AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-              )
-          `).bind(now).run();
+                )
+            `).bind(now).run();
+          }
           const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, confidence, verdict, provider, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
           return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });

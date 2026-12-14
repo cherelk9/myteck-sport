@@ -2,7 +2,7 @@
  * Failover primitives. D1 remains the auth authority and durable fallback journal.
  * Every data repository must opt in with a table-specific, idempotent replay adapter.
  */
-export type DatabaseMode = "d1_primary" | "neon_continuity" | "reconciling";
+export type DatabaseMode = "d1_primary" | "neon_continuity" | "reconciling" | "unavailable";
 export type JournalStatus = "pending" | "processing" | "applied" | "conflict";
 export interface D1FailoverStatement {
   bind(...values: unknown[]): D1FailoverStatement;
@@ -42,7 +42,7 @@ export function nextDatabaseMode(input: {
   pendingWrites: number; reconciliationVerified?: boolean;
 }): DatabaseMode {
   const d1Healthy = input.d1Healthy !== false;
-  if (!d1Healthy) return input.neonHealthy ? "neon_continuity" : "neon_continuity";
+  if (!d1Healthy) return input.neonHealthy ? "neon_continuity" : "unavailable";
   if (input.current === "neon_continuity" || input.current === "reconciling") {
     return input.neonHealthy && input.pendingWrites === 0 && input.reconciliationVerified === true
       ? "d1_primary"
@@ -58,7 +58,8 @@ export async function readFailoverState(db: D1FailoverDatabase): Promise<Failove
   const neonHealthy = Number(row.neon_healthy) === 1;
   const storedMode = String(row.mode);
   const mode: DatabaseMode = storedMode === "reconciling" ? "reconciling"
-    : storedMode === "neon_continuity" ? "neon_continuity" : "d1_primary";
+    : storedMode === "neon_continuity" ? "neon_continuity"
+    : storedMode === "unavailable" ? "unavailable" : "d1_primary";
   return {
     mode,
     neonHealthy,

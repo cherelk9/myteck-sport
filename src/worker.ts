@@ -2500,18 +2500,18 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
       // AI analysis is a heavy workload: Neon stores it first. The reverse
       // outbox is committed in the same transaction as the Neon row.
       await sql.transaction([
-        sql\`INSERT INTO database_sync_outbox(operation_id,entity,operation,row_key,payload_json,status)
+        sql`INSERT INTO database_sync_outbox(operation_id,entity,operation,row_key,payload_json,status)
           VALUES (\${operationId},'sport_daily_analyses','update',\${rowKey},\${payloadJson}::jsonb,'pending')
-          ON CONFLICT(operation_id) DO NOTHING\`,
-        sql\`INSERT INTO database_sync_receipts(operation_id,entity,row_key,payload_sha256)
+          ON CONFLICT(operation_id) DO NOTHING`,
+        sql`INSERT INTO database_sync_receipts(operation_id,entity,row_key,payload_sha256)
           VALUES (\${operationId},'sport_daily_analyses',\${rowKey},\${payloadHash})
-          ON CONFLICT(operation_id) DO NOTHING\`,
-        sql\`INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+          ON CONFLICT(operation_id) DO NOTHING`,
+        sql`INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
           VALUES (\${record.id},\${record.analysisDate},\${record.sport},\${record.provider},\${record.matchCount},\${record.analysisText},\${record.generatedAt})
           ON CONFLICT(analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
             match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at
           WHERE COALESCE(NULLIF(sport_daily_analyses.generated_at,'')::timestamptz,'epoch'::timestamptz)
-            <= EXCLUDED.generated_at::timestamptz\`
+            <= EXCLUDED.generated_at::timestamptz`
       ]);
       try {
         await mutation.run();

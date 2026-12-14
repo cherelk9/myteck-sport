@@ -52,16 +52,21 @@ export async function readFailoverState(db: D1FailoverDatabase): Promise<Failove
     "SELECT mode, neon_healthy, last_neon_success_at, last_neon_failure_at, updated_at FROM database_failover_state WHERE id = 1"
   ).bind().first<Record<string, unknown>>();
   if (!row) return { mode: "d1_fallback", neonHealthy: false, lastNeonSuccessAt: null, lastNeonFailureAt: null, updatedAt: new Date(0).toISOString() };
-  const mode = String(row.mode);
+  const neonHealthy = Number(row.neon_healthy) === 1;
+  const storedMode = String(row.mode);
+  const mode: DatabaseMode = !neonHealthy ? "d1_fallback"
+    : storedMode === "reconciling" ? "reconciling"
+    : storedMode === "neon_primary" ? "neon_primary" : "d1_fallback";
   return {
-    mode: mode === "d1_fallback" || mode === "reconciling" ? mode : "neon_primary",
-    neonHealthy: Number(row.neon_healthy) === 1,
+    mode,
+    neonHealthy,
     lastNeonSuccessAt: row.last_neon_success_at ? String(row.last_neon_success_at) : null,
     lastNeonFailureAt: row.last_neon_failure_at ? String(row.last_neon_failure_at) : null,
     updatedAt: String(row.updated_at)
   };
 }
 export async function persistFailoverState(db: D1FailoverDatabase, mode: DatabaseMode, neonHealthy: boolean, checkedAt = new Date().toISOString()): Promise<void> {
+  if (mode !== "d1_fallback" && !neonHealthy) throw new Error("Cannot persist a Neon-dependent mode while Neon is unhealthy");
   await db.prepare(`INSERT INTO database_failover_state
     (id, mode, neon_healthy, last_neon_success_at, last_neon_failure_at, updated_at)
     VALUES (1, ?, ?, ?, ?, ?)

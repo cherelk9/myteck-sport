@@ -7,17 +7,20 @@ describe("database failover state machine", () => {
     expect(isTransientDatabaseFailure(new Error("duplicate key violates unique constraint"))).toBe(false);
     expect(isTransientDatabaseFailure(new Error("invalid input syntax for integer"))).toBe(false);
   });
-  it("enters D1 fallback when Neon is unavailable", () => {
-    expect(nextDatabaseMode({ current: "neon_primary", neonHealthy: false, pendingWrites: 0 })).toBe("d1_fallback");
+  it("keeps D1 authoritative when Neon is unavailable", () => {
+    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: true, neonHealthy: false, pendingWrites: 0 })).toBe("d1_primary");
   });
-  it("requires an empty journal and independent verification before returning to Neon", () => {
-    expect(nextDatabaseMode({ current: "d1_fallback", neonHealthy: true, pendingWrites: 0, reconciliationVerified: true })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", neonHealthy: true, pendingWrites: 2, reconciliationVerified: true })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", neonHealthy: true, pendingWrites: 0, reconciliationVerified: true })).toBe("neon_primary");
+  it("uses Neon only as continuity storage when D1 is unavailable", () => {
+    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: false, neonHealthy: true, pendingWrites: 0 })).toBe("neon_continuity");
   });
-  it("returns to D1 fallback if Neon fails during replay", () => {
-    expect(nextDatabaseMode({ current: "reconciling", neonHealthy: false, pendingWrites: 1 })).toBe("d1_fallback");
+  it("requires replay and independent verification before restoring D1 as active authority", () => {
+    expect(nextDatabaseMode({ current: "neon_continuity", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
+    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 2, reconciliationVerified: true })).toBe("reconciling");
+    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
+    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: true })).toBe("d1_primary");
+  });
+  it("keeps D1 primary if Neon fails during reconciliation", () => {
+    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: false, pendingWrites: 1 })).toBe("reconciling");
   });
 });
 

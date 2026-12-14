@@ -983,9 +983,11 @@ export default function App() {
       try {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
-        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
+        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; savedAt?: string };
         if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
+        if (Array.isArray(cached.marketMatches)) setMarketMatches(cached.marketMatches);
+        if (cached.oddsCoverage) setOddsCoverage(cached.oddsCoverage);
         return cached.savedAt ?? null;
       } catch { return null; }
     };

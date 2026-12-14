@@ -1710,7 +1710,7 @@ export default {
           try{
             const sql=neon(env.NEON_DATABASE_URL);
             const [finished,upcoming,ratings,stateRows]=await Promise.all([
-              sql`SELECT id,sport,starts_at AS "startsAt",home_score AS "homeScore",away_score AS "awayScore",home_team AS home,away_team AS away,competition
+              sql`SELECT fixture_key AS id,sport,starts_at AS "startsAt",home_score AS "homeScore",away_score AS "awayScore",home_team AS home,away_team AS away,competition
                 FROM m_sports_training_fixtures WHERE (${sport}='all' OR sport=${sport}) AND starts_at >= ${new Date(Date.now()-365*86400000).toISOString()}
                 UNION
                 SELECT f.id,f.sport_id AS sport,f.starts_at AS "startsAt",f.home_score AS "homeScore",f.away_score AS "awayScore",h.name AS home,a.name AS away,c.name AS competition

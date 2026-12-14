@@ -1013,14 +1013,18 @@ export default function App() {
       if (firstLoad) { setPicksLoading(true); setPicksError(""); }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
-        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
+        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         if (cancelled) return;
         const nextPicks = payload.picks ?? [];
         const nextWatchlist = payload.watchlist ?? [];
-        const next = { picks: nextPicks, watchlist: nextWatchlist, savedAt: new Date().toISOString() };
+        const nextMarketMatches = payload.marketMatches ?? [];
+        const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches:nextMarketMatches, oddsCoverage:payload.oddsCoverage??null, savedAt: new Date().toISOString() };
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
+        setMarketMatches(nextMarketMatches);
+        setOddsCoverage(payload.oddsCoverage??null);
+        setMarketMatchesPage(0);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
         void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
 

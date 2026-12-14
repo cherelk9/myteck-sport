@@ -12,8 +12,10 @@ import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
-const DAILY_AI_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "rugby", "baseball", "hockey", "motorsport"]);
-const LOCAL_PREDICTION_SPORTS = new Set(["football", "basketball", "baseball", "hockey", "cricket", "tennis", "rugby", "motorsport"]);
+const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
+// Keep every discipline in the catalogue visible. A sport without enough
+// verified model data is shown in the tracked-match list, never silently omitted.
+const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
@@ -272,7 +274,7 @@ async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "odds" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -381,14 +383,17 @@ export default function App() {
   const [aiError, setAiError] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [picksSport, setPicksSport] = useState("football");
-  const [oddsExpandedMatch, setOddsExpandedMatch] = useState<string | null>(null);
-  const [oddsMatches, setOddsMatches] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;modelled:boolean}>>([]);
   const [aiTicketPeriod, setAiTicketPeriod] = useState<"today"|"3days"|"week">("today");
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
-  const [picks, setPicks] = useState<Array<{ game: string; competition?: string; gameTimeUtc: string | null; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean }>>([]);
+  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
+  const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
+  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
+  const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
+  const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksError, setPicksError] = useState("");
   const [pickAiAnswers, setPickAiAnswers] = useState<Record<string,string>>({});
@@ -784,7 +789,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const sport = params.get("sport");
-      if (page === "picks") { setActivePage("picks"); } else if (page === "odds") { setActivePage("odds"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
+      if (page === "picks") { setActivePage("picks"); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
@@ -969,16 +974,15 @@ export default function App() {
   }, [authEmail, authStatus]);
 
   useEffect(() => {
-    if (activePage !== "picks" && activePage !== "odds" && activePage !== "selections" && activePage !== "pronostic-ia") return;
+    if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
     const restoreCachedPicks = (): string | null => {
       try {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
-        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?: typeof oddsMatches; savedAt?: string };
+        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
         if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
-        if (Array.isArray(cached.marketMatches)) setOddsMatches(cached.marketMatches);
         return cached.savedAt ?? null;
       } catch { return null; }
     };
@@ -1004,16 +1008,14 @@ export default function App() {
       if (firstLoad) { setPicksLoading(true); setPicksError(""); }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
-        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?: typeof oddsMatches; error?: string };
+        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         if (cancelled) return;
         const nextPicks = payload.picks ?? [];
         const nextWatchlist = payload.watchlist ?? [];
-        const nextMatches = payload.marketMatches ?? [];
-        const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches: nextMatches, savedAt: new Date().toISOString() };
+        const next = { picks: nextPicks, watchlist: nextWatchlist, savedAt: new Date().toISOString() };
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
-        setOddsMatches(nextMatches);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
         void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
 
@@ -1449,8 +1451,8 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sport: picksSport,
-          question: "Explique cette estimation de façon prudente. Distingue la probabilité du modèle, la cote équitable et la cote bookmaker qui n'est pas fournie. Explique les limites, sans conseiller de mise ni garantir le résultat.",
-          context: JSON.stringify({ competition: picksLeague, game: pick.game, kickoff: pick.gameTimeUtc, market: pick.market, selection: pick.selection, modelProbabilityPct: pick.modelProbabilityPct, fairOdds: pick.fairOdds, confidence: pick.confidence, verdict: pick.verdict })
+          question: "Explique cette estimation de façon prudente. Distingue la probabilité du modèle, la cote équitable et, si elle existe, la cote réelle du bookmaker. Signale les marchés que le modèle n'évalue pas encore. Explique les limites, sans conseiller de mise ni garantir le résultat.",
+          context: JSON.stringify({ competition: picksLeague, game: pick.game, kickoff: pick.gameTimeUtc, market: pick.market, selection: pick.selection, modelProbabilityPct: pick.modelProbabilityPct, fairOdds: pick.fairOdds, bookmakerOdds: pick.bookmakerOdds, bookmakerName: pick.bookmakerName, bookmakerMarket: pick.bookmakerMarket, bookmakerProbabilityPct: pick.bookmakerProbabilityPct, confidence: pick.confidence, verdict: pick.verdict })
         })
       });
       const payload = await response.json() as { answer?: string; error?: string };
@@ -1460,6 +1462,33 @@ export default function App() {
       setPickAiError((current) => ({ ...current, [key]: error instanceof Error ? error.message : "Analyse M Sports indisponible." }));
     } finally {
       setPickAiLoading(null);
+    }
+  };
+
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
+    const teams = match.game.split(" – ");
+    const homeTeam = match.homeTeam || teams[0] || "";
+    const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "";
+    const selected = { ...match, sport: match.sport || picksSport, homeTeam, awayTeam };
+    setBookmakerDetailMatch(selected);
+    setBookmakerDetail(null);
+    setBookmakerDetailError("");
+    setBookmakerDetailLoading(true);
+    try {
+      const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam });
+      if (selected.gameTimeUtc) params.set("startsAt", selected.gameTimeUtc);
+      if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
+        params.set("fixture", selected.providerFixtureId);
+      }
+      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store" });
+      const payload = await response.json() as NonNullable<typeof bookmakerDetail> & {error?:string};
+      if (!response.ok && response.status !== 503) throw new Error(payload.error || payload.message || "Cotes indisponibles.");
+      setBookmakerDetail(payload);
+      if (!payload.available) setBookmakerDetailError(payload.message || "Aucun marché réel n'est disponible pour cette rencontre.");
+    } catch (error) {
+      setBookmakerDetailError(error instanceof Error ? error.message : "Impossible de charger les cotes.");
+    } finally {
+      setBookmakerDetailLoading(false);
     }
   };
 
@@ -1861,13 +1890,13 @@ export default function App() {
       </header>
       {(() => {
         const waiting = ((activePage === "home" || activePage === "sport") && loading && Object.keys(items).length === 0)
-          || ((activePage === "picks" || activePage === "odds") && picksLoading && picks.length === 0)
+          || (activePage === "picks" && picksLoading && picks.length === 0)
           || (activePage === "news" && newsLoading && newsArticles.length === 0)
           || (activePage === "stats" && standingsLoading && !standingsPayload)
           || (activePage === "tv" && tvDetailsLoading)
           || (activePage === "analysis" && dailyAnalysisLoading && !dailyAnalysis);
         if (!waiting) return null;
-        const label = activePage === "odds" ? "Chargement des matchs et des cotes…" : activePage === "picks" ? "Analyse des rencontres et probabilités…"
+        const label = activePage === "picks" ? "Analyse des rencontres et probabilités…"
           : activePage === "news" ? "Actualisation des informations sportives…"
           : activePage === "stats" ? "Chargement des statistiques…"
           : activePage === "tv" ? "Préparation du centre de match…"
@@ -1916,7 +1945,6 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
-        <button className={activePage === "odds" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("odds"); setSidebarOpen(false); setPicksLeague("all"); window.history.pushState({}, "", "/?page=odds&sport="+encodeURIComponent(picksSport)); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Cotes</b><small>Matchs, marchés et prix bookmakers vérifiés</small></div></button>
         <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
         <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
@@ -2099,49 +2127,12 @@ export default function App() {
         {!aiCenterLoading && !aiCenterError && aiCenterTab==="stats" && <><div className="picks-key"><span>Pronostics archivés : <b>{aiCenterStats?.total ?? 0}</b></span><span>Rencontres à venir : <b>{aiCenterStats?.upcoming ?? 0}</b></span></div><div className="catalog-grid">{(aiCenterStats?.bySport ?? []).filter(row=>aiCenterSport==="all"||row.sport===aiCenterSport).map(row=><article className="catalog-sport" key={row.sport}><span className="catalog-sport-icon">{SPORT_CATALOG.find(item=>item.slug===row.sport)?.icon ?? "🏅"}</span><span className="catalog-sport-copy"><b>{SPORT_CATALOG.find(item=>item.slug===row.sport)?.name ?? row.sport}</b><small>{row.total} pronostic(s) enregistrés · {row.upcoming} à venir</small></span></article>)}</div><p className="data-note">{aiCenterStats?.note ?? "Les statistiques sont calculées à partir des pronostics réellement enregistrés. Aucun taux de réussite n’est inventé."}</p></>}
         {!aiCenterLoading && !aiCenterError && aiCenterTab==="picks" && <div className="picks-list">{aiCenterPicks.filter(pick=>aiCenterSport==="all"||pick.sport===aiCenterSport).map(pick=><article className="pick-row" key={pick.id}><div className="pick-match"><b>{pick.game}</b><small>{new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"})}</small></div><div className="pick-market"><span>{pick.league} · {pick.market}</span><b>{pick.selection}</b></div><div className="pick-values"><b>{pick.modelProbabilityPct===null?"—":pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div><div className="pick-odds"><b>{pick.fairOdds===null?"—":pick.fairOdds.toFixed(2)}</b><small>Cote équitable M Sports</small>{pick.bookmakerOdds!=null&&<><b>{pick.bookmakerOdds.toFixed(2)}</b><small>Bookmaker réel · {pick.bookmakerName||pick.oddsProvider}</small></>}</div><p>{pick.verdict}</p>{pick.bookmakerOdds!=null&&<small>Écart {pick.valueEdgePct==null?"—":pick.valueEdgePct.toFixed(2)+" pts"} · EV {pick.expectedValuePct==null?"—":pick.expectedValuePct.toFixed(2)+" %"} · {pick.valueSignal}</small>}</article>)}{!aiCenterPicks.length&&<div className="empty-state">Aucun pronostic futur n’est encore archivé pour cette sélection. Les estimations apparaîtront dès que des données suffisantes seront disponibles.</div>}</div>}
       </section>}
-      {activePage === "odds" && <section className="odds-page section">
-        <div className="odds-hero">
-          <div className="eyebrow">MYTECK SPORT · MARCHÉ DES COTES</div>
-          <h1>Cotes <span>sportives</span></h1>
-          <p>Retrouve les rencontres à venir, les marchés disponibles et les cotations réellement reçues. Les prix non fournis par une source ne sont jamais inventés.</p>
-          <div className="odds-hero-stats"><div><b>{oddsMatches.length || picks.length + picksWatchlist.length}</b><small>RENCONTRES SUIVIES</small></div><div><b>{picks.filter(item=>item.bookmakerOdds!=null).length}</b><small>COTES RÉELLES REÇUES</small></div><div><b>{picksWatchlist.length}</b><small>EN ATTENTE DE DONNÉES</small></div></div>
-        </div>
-        <div className="odds-controls">
-          <div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);setOddsMatches([]);setOddsExpandedMatch(null);}}><i>{s.icon}</i>{s.name}</button>)}</div>
-          <button className="ai-ticket-refresh" onClick={()=>void refreshAiTickets()} disabled={!online||picksLoading}>{picksLoading?"Actualisation…":"↻ Actualiser les cotes"}</button>
-        </div>
-        {picksLoading&&<div className="empty-state">Chargement des rencontres et des marchés…</div>}
-        {picksError&&<div className="empty-state">{picksError}</div>}
-        {!picksLoading&&!picksError&&picks.length===0&&picksWatchlist.length===0&&<div className="empty-state">Aucune rencontre disponible pour cette discipline et cette période.</div>}
-        <div className="odds-match-list">{picks.map((pick,index)=>{
-          const key=pick.game+"|"+String(pick.gameTimeUtc||"")+"|"+pick.market;
-          const expanded=oddsExpandedMatch===key;
-          const probability=pick.modelProbabilityPct??0;
-          const signal=probability>=65?"green":probability>=50?"orange":"red";
-          return <article className="odds-match-card" key={key}>
-            <button type="button" className="odds-match-summary" onClick={()=>setOddsExpandedMatch(expanded?null:key)} aria-expanded={expanded}>
-              <div className="odds-match-time">{pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{pick.competition||"Compétition non précisée"}</small></div>
-              <div className="odds-match-teams"><b>{pick.game}</b><small>{pick.market} · {pick.selection}</small></div>
-              <div className={"odds-probability "+signal}><b>{pick.modelProbabilityPct==null?"—":probability.toFixed(1)+"%"}</b><small>Probabilité M Sports</small></div>
-              <div className="odds-bookmaker-price"><b>{pick.bookmakerOdds==null?"—":pick.bookmakerOdds.toFixed(2)}</b><small>{pick.bookmakerName||pick.oddsProvider||"Cote bookmaker indisponible"}</small></div>
-              <span className="odds-expand-icon">{expanded?"−":"＋"}</span>
-            </button>
-            {expanded&&<div className="odds-match-details">
-              <div><small>MARCHÉ</small><b>{pick.market}</b></div>
-              <div><small>SÉLECTION DU MODÈLE</small><b>{pick.selection}</b></div>
-              <div><small>PROBABILITÉ M SPORTS</small><b>{pick.modelProbabilityPct==null?"Non calculée":pick.modelProbabilityPct.toFixed(1)+"%"}</b></div>
-              <div><small>COTE ÉQUITABLE</small><b>{pick.fairOdds==null?"—":pick.fairOdds.toFixed(2)}</b></div>
-              <div><small>COTE BOOKMAKER</small><b>{pick.bookmakerOdds==null?"Non reçue":pick.bookmakerOdds.toFixed(2)}</b></div>
-              <div><small>SOURCE / ACTUALISATION</small><b>{pick.bookmakerName||pick.oddsProvider||"Aucune source disponible"}{pick.oddsUpdatedAt?" · "+new Date(pick.oddsUpdatedAt).toLocaleString("fr-FR"):""}</b></div>
-              <p>{pick.verdict}</p>
-              {pick.bookmakerOdds==null&&<p className="odds-no-price">Aucune cotation bookmaker authentifiée n'a été reçue pour ce match. La cote équitable est une estimation mathématique du modèle, pas un prix de bookmaker.</p>}
-            </div>}
-          </article>;
-        })}{oddsMatches.filter(item=>!item.modelled).map(item=><article className="odds-match-card odds-watchlist-card" key={"all-"+item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Historique insuffisant · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote bookmaker non reçue</small></div></div><p>M Sports suit cette rencontre mais ne dispose pas encore d'éléments historiques suffisants pour publier une probabilité. Aucune cote n'est inventée.</p></article>)}{!oddsMatches.length&&picksWatchlist.map(item=><article className="odds-match-card odds-watchlist-card" key={item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Rencontre suivie · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote non reçue</small></div></div><p>{item.reason}</p></article>)}</div>
-        <p className="data-note">Couverture dépendante des fournisseurs et compétitions connectés. Une cote réelle n'est affichée que lorsqu'elle provient d'un flux authentifié et horodaté. Les probabilités sont des estimations, pas des garanties ni des conseils de mise.</p>
-      </section>}
       {activePage === "picks" && <section className="picks-page section">
         <div className="picks-hero"><div className="eyebrow">ANALYSE DES RENCONTRES · MODÈLES STATISTIQUES</div><h1>Pronostics <span>& cotes</span></h1><p>{getSportModelProfile(picksSport)?.name ?? "Modèle sportif"} calcule ses probabilités indépendamment des bookmakers. MYTECK SPORT compare ensuite ces estimations aux cotes réellement observées, lorsque les fournisseurs gratuits couvrent la rencontre.</p></div>
+        <div className="picks-view-switch" role="tablist" aria-label="Pronostics et cotes">
+          <button type="button" role="tab" aria-selected={picksTab==="predictions"} className={picksTab==="predictions"?"active":""} onClick={()=>setPicksTab("predictions")}>✦ Pronostics</button>
+          <button type="button" role="tab" aria-selected={picksTab==="odds"} className={picksTab==="odds"?"active":""} onClick={()=>setPicksTab("odds")}>◎ Cotes bookmakers</button>
+        </div>
          <div className="daily-analysis-sports picks-sport-chips">{SPORT_CATALOG.filter(sport=>LOCAL_PREDICTION_SPORTS.has(sport.slug)).map(sport=><button key={sport.slug} className={picksSport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(sport.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}><i>{sport.icon}</i>{sport.name}</button>)}</div>
         <div className="picks-controls">
            <label>Sport<select value={picksSport} onChange={event=>{setPicksSport(event.target.value);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}>{SPORT_CATALOG.filter(sport=>LOCAL_PREDICTION_SPORTS.has(sport.slug)).map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label>
@@ -2160,8 +2151,8 @@ export default function App() {
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}
         {picksError && <div className="empty-state">{picksError}</div>}
         {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucune estimation suffisamment fiable n’est disponible pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
-        {!picks.length && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Rencontres suivies par M SPORT</h3><p>Le calendrier a bien fourni des rencontres, mais l'historique des équipes est encore trop limité pour publier une probabilité responsable.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
-        <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
+        {picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Autres rencontres suivies par M SPORT</h3><p>{picksWatchlist.length} rencontre(s) conservée(s) dans la couverture. Une probabilité n'est publiée que lorsque les données du modèle sont suffisantes et validées.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
+        {picksTab==="predictions" && <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
           <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>
           <div className="pick-values"><span className={"pick-confidence "+(pick.confidence==="bonne"?"high":pick.confidence==="faible"?"low":"lean")}><i/>{pick.confidence==="bonne"?"Confiance élevée":pick.confidence==="faible"?"Faible confiance":"Confiance modérée"}</span><b>{pick.modelProbabilityPct === null ? "—" : pick.modelProbabilityPct.toFixed(1)+" %"}</b><small>Probabilité du modèle</small></div>
@@ -2171,7 +2162,42 @@ export default function App() {
           <div className="pick-ai-actions"><button onClick={()=>void analyzePickWithAI(pick,pick.game+"|"+pick.market+"|"+pick.selection)} disabled={!online || pickAiLoading!==null}>{pickAiLoading===pick.game+"|"+pick.market+"|"+pick.selection?"M Sports analyse…":"✳ Expliquer avec M Hello"}</button></div>
           {pickAiError[pick.game+"|"+pick.market+"|"+pick.selection] && <p className="pick-ai-error">{pickAiError[pick.game+"|"+pick.market+"|"+pick.selection]}</p>}
           {pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection] && <pre className="pick-ai-answer">{pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection]}</pre>}
-        </article>)}</div>
+        </article>)}</div>}
+        {picksTab==="odds" && <div className="bookmaker-match-list">
+          <div className="bookmaker-section-intro"><b>Rencontres et marchés disponibles</b><span>{picks.length+picksWatchlist.length} rencontre(s) suivie(s) · les prix affichés proviennent uniquement des flux bookmaker reçus.</span></div>
+          {picks.map((pick,index)=><button type="button" className="bookmaker-match-row" key={"pick-"+pick.id+"-"+index} onClick={()=>void openBookmakerOdds({game:pick.game,gameTimeUtc:pick.gameTimeUtc,competition:pick.competition,sport:picksSport,homeTeam:pick.homeTeam,awayTeam:pick.awayTeam,providerFixtureId:pick.providerFixtureId,fixtureProvider:pick.fixtureProvider,marketProbabilities:pick.marketProbabilities})}>
+            <span className="bookmaker-match-teams"><b>{pick.game}</b><small>{pick.competition||"Compétition"} · {pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small></span>
+            <span className="bookmaker-match-summary"><b>{pick.bookmakerOdds!=null?pick.bookmakerOdds.toFixed(2):"Voir les marchés"}</b><small>{pick.bookmakerName||"Bookmakers"}</small></span><i aria-hidden="true">›</i>
+          </button>)}
+          {picksWatchlist.map(item=><button type="button" className="bookmaker-match-row" key={"watch-"+item.id} onClick={()=>void openBookmakerOdds({game:item.game,gameTimeUtc:item.gameTimeUtc,competition:item.competition,sport:picksSport})}>
+            <span className="bookmaker-match-teams"><b>{item.game}</b><small>{item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small></span>
+            <span className="bookmaker-match-summary"><b>Voir les marchés</b><small>Analyse en attente</small></span><i aria-hidden="true">›</i>
+          </button>)}
+          {!picks.length&&!picksWatchlist.length&&<div className="empty-state">Aucune rencontre n'est chargée. Actualise les pronostics pour consulter les matchs disponibles.</div>}
+        </div>}
+        {bookmakerDetailMatch && <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setBookmakerDetailMatch(null);}}>
+          <section className="bookmaker-detail-sheet" role="dialog" aria-modal="true" aria-label={"Cotes de "+bookmakerDetailMatch.game}>
+            <header><div><small>MYTECK SPORT · COTES</small><h2>{bookmakerDetailMatch.game}</h2><p>{bookmakerDetailMatch.competition||"Rencontre"} · {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</p></div><button type="button" aria-label="Fermer" onClick={()=>setBookmakerDetailMatch(null)}>×</button></header>
+            {bookmakerDetailLoading&&<div className="empty-state">Récupération des marchés et des prix bookmaker…</div>}
+            {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data">{bookmakerDetailError}<small>Les fournisseurs gratuits ne couvrent pas toutes les disciplines et compétitions. Aucun prix n'est inventé.</small></div>}
+            {!bookmakerDetailLoading&&bookmakerDetail?.available&&<><div className="bookmaker-source-note">{bookmakerDetail.provider||"Source bookmaker"} · relevé {bookmakerDetail.fetchedAt?new Date(bookmakerDetail.fetchedAt).toLocaleString("fr-FR"):"à l'instant"}</div>
+              <div className="bookmaker-probability-legend"><span><i className="bookmaker-probability-dot green"/> Favorable · ≥ 65 %</span><span><i className="bookmaker-probability-dot orange"/> Incertain · 45–64,9 %</span><span><i className="bookmaker-probability-dot red"/> Échec probable · &lt; 45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
+              {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}><h3>{bookmaker.name}</h3>
+                {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}><div className="bookmaker-market-heading"><b>{bet.name}</b><small>{bet.updatedAt?new Date(bet.updatedAt).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}):""}</small></div>
+                  <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
+                    const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
+                    const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
+                    const isResultMarket=/(^1x2$|^match winner$|^full.?time result$|^match result$|^head to head$|^h2h$)/i.test(bet.name)&&!/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(bet.name);
+                    const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="1"||label==="home"||label==="home team"||(home.length>2&&(label===home||label.includes(home)))?"home":label==="2"||label==="away"||label==="away team"||(away.length>2&&(label===away||label.includes(away)))?"away":null;
+                    const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                    const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";
+                    return <div className="bookmaker-market-value" key={value.label+valueIndex}><span className="bookmaker-selection"><i className={"bookmaker-probability-dot "+band}/>{value.label}</span><b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b><small>{probability===null?"Probabilité M Sports non calculée pour ce marché":band==="red"?"Échec estimé : "+(100-probability).toFixed(1)+" %":"Réussite estimée : "+probability.toFixed(1)+" %"}</small>{value.suspended&&<em>Suspended</em>}</div>;
+                  })}</div>
+                </section>)}
+              </article>)}
+            </>}
+          </section>
+        </div>}
         <p className="picks-disclaimer">Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
       </section>}
       {activePage === "dialogue" && <section className="m-dialogue-page section">
@@ -2216,7 +2242,7 @@ export default function App() {
       </section>}
       {activePage === "analysis" && <section className="daily-analysis-page section">
         <div className="daily-analysis-hero"><div className="eyebrow">INTELLIGENCE SPORTIVE · RAPPORT QUOTIDIEN</div><h1>Analyses <span>M Sports</span></h1><p>Les analyses et prédictions quotidiennes sont regroupées par discipline. Les faits et les estimations restent séparés.</p><small>Dernière journée : {dateKey(0, clock)}</small></div>
-        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>AUTO</b> : <small>À connecter</small>}</button>)}</div>
+        <div className="daily-analysis-sports">{SPORT_CATALOG.map((sport) => <button key={sport.slug} className={analysisSport === sport.slug ? "daily-sport-chip active" : "daily-sport-chip"} onClick={() => setAnalysisSport(sport.slug)}><i>{sport.icon}</i>{sport.name}{DAILY_AI_SPORTS.has(sport.slug) ? <b>MODÈLE</b> : <small>À connecter</small>}</button>)}</div>
         <div className="daily-analysis-content">
           <div className="daily-analysis-heading"><div><div className="eyebrow">RAPPORT M SPORT</div><h2>{SPORT_CATALOG.find((sport) => sport.slug === analysisSport)?.name ?? analysisSport}</h2></div><span>{dailyAnalysis ? dailyAnalysis.matchCount + " rencontre(s) analysée(s)" : "Analyse quotidienne"}</span></div>
           {dailyAnalysisLoading && <div className="empty-state">Chargement de l'analyse quotidienne…</div>}
@@ -2224,7 +2250,7 @@ export default function App() {
           {!dailyAnalysisLoading && !dailyAnalysisError && !dailyAnalysis && <div className="empty-state">Aucun rapport fiable n’est disponible pour cette discipline aujourd’hui. Cela peut venir d’une absence de rencontres futures ou d’une source momentanément indisponible ; M SPORT n’invente ni match ni pronostic.</div>}
           {dailyAnalysis && <><div className="daily-analysis-meta"><span>Analyse M Sports</span><span>Généré le {new Date(dailyAnalysis.generatedAt).toLocaleString("fr-FR")}</span></div><pre className="daily-analysis-text">{dailyAnalysis.analysis}</pre></>}
         </div>
-        <div className="analysis-data-note">Rapports automatiques actuellement connectés : football, basketball, cricket, tennis, rugby, baseball, hockey et sports automobiles. Les autres disciplines restent au catalogue ; aucun rapport automatique n’est affiché sans flux fiable.</div>
+        <div className="analysis-data-note">Les 20 disciplines du catalogue disposent désormais d'un profil de modèle et passent dans la boucle d'analyse. Les estimations ne sont publiées que lorsque les scores historiques et les données de validation sont suffisants ; les rencontres manquantes restent visibles en suivi.</div>
         <section className="m-sport-chat">
           <div className="m-sport-chat-heading"><div><div className="eyebrow">M HELLO · ASSISTANT SPORTIF</div><h2>Parler avec M Hello</h2><p>Pose une question sur les règles, les performances ou l’actualité du sport sélectionné.</p></div><span>Disponible</span></div>
           <div className="m-sport-chat-messages">{chatMessages.length ? chatMessages.map((message, index) => <article key={index} className={"m-sport-chat-message " + message.role}><b>{message.role === "user" ? "Vous" : "M SPORT"}</b><p>{message.content}</p></article>) : <div className="m-sport-chat-empty">Bonjour ! Je suis M Hello. Choisis une discipline et pose-moi une question sur le sport.</div>}</div>

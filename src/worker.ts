@@ -2490,26 +2490,48 @@ type DailyAnalysisRecord = { id:string; analysisDate:string; sport:string; provi
 async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Promise<void> {
   const mutation = env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)")
     .bind(record.id,record.analysisDate,record.sport,record.provider,record.matchCount,record.analysisText,record.generatedAt);
-  // D1 commits first: it remains the authoritative copy even when Neon is unavailable.
-  await mutation.run();
-  if (!env.NEON_DATABASE_URL) return;
-  try {
-    const sql=neon(env.NEON_DATABASE_URL);
-    await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
-      VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
-      ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
-  } catch(error) {
-    if (!isTransientDatabaseFailure(error)) {
-      console.error("Neon daily-analysis replica rejected the D1-authoritative record",String(error));
+  if (env.NEON_DATABASE_URL) {
+    const operationId=await stableOperationId("sport_daily_analyses|"+record.analysisDate+"|"+record.sport+"|"+record.generatedAt);
+    const rowKey=record.analysisDate+"|"+record.sport;
+    const payloadJson=JSON.stringify(record);
+    const payloadHash=await stableOperationId(payloadJson);
+    try {
+      const sql=neon(env.NEON_DATABASE_URL);
+      // AI analysis is a heavy workload: Neon stores it first. The reverse
+      // outbox is committed in the same transaction as the Neon row.
+      await sql.transaction([
+        sql\`INSERT INTO database_sync_outbox(operation_id,entity,operation,row_key,payload_json,status)
+          VALUES (\${operationId},'sport_daily_analyses','update',\${rowKey},\${payloadJson}::jsonb,'pending')
+          ON CONFLICT(operation_id) DO NOTHING\`,
+        sql\`INSERT INTO database_sync_receipts(operation_id,entity,row_key,payload_sha256)
+          VALUES (\${operationId},'sport_daily_analyses',\${rowKey},\${payloadHash})
+          ON CONFLICT(operation_id) DO NOTHING\`,
+        sql\`INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+          VALUES (\${record.id},\${record.analysisDate},\${record.sport},\${record.provider},\${record.matchCount},\${record.analysisText},\${record.generatedAt})
+          ON CONFLICT(analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
+            match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at
+          WHERE COALESCE(NULLIF(sport_daily_analyses.generated_at,'')::timestamptz,'epoch'::timestamptz)
+            <= EXCLUDED.generated_at::timestamptz\`
+      ]);
+      try {
+        await mutation.run();
+      } catch (d1Error) {
+        // Neon has the durable row and reverse outbox; D1 is repaired by the
+        // scheduled replay when its quota/service recovers.
+        console.warn("Daily analysis safely retained in Neon; D1 mirror deferred",String(d1Error));
+      }
+      return;
+    } catch(error) {
+      if(!isTransientDatabaseFailure(error)) throw error;
+      console.warn("Neon daily analysis quota/outage; relaying to D1",String(error));
+      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
+        operationId,entity:"sport_daily_analyses",rowKey,operation:"update",payload:record as unknown as Record<string,unknown>
+      });
       return;
     }
-    const operationId=await stableOperationId("sport_daily_analyses|"+JSON.stringify(record));
-    await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
-      operationId,entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",payload:record as unknown as Record<string,unknown>
-    });
   }
+  await mutation.run();
 }
-
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();
   const payload = { id, sport, eventKey, kind, title, message, targetUrl, createdAt: new Date().toISOString() };

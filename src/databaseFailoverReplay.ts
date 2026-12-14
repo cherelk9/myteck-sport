@@ -111,18 +111,23 @@ async function replayProviderFixtureBundle(databaseUrl: string, record: JournalR
   await sql.transaction([
     sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
       VALUES (${record.operationId},'provider_fixture_bundle',${record.rowKey},${payloadHash})
-      ON CONFLICT (operation_id) DO NOTHING`,
+      ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+        WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256`,
     sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
-      VALUES (${competition.id},${competition.sportId},${competition.name},${competition.country},${competition.provider},${competition.providerCompetitionId})
+      SELECT ${competition.id},${competition.sportId},${competition.name},${competition.country},${competition.provider},${competition.providerCompetitionId}
+      WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
       ON CONFLICT (provider,provider_competition_id) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country`,
     sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
-      VALUES (${homeTeam.id},${homeTeam.sportId},${homeTeam.name},${homeTeam.shortName},${homeTeam.logoUrl},${homeTeam.provider},${homeTeam.providerTeamId})
+      SELECT ${homeTeam.id},${homeTeam.sportId},${homeTeam.name},${homeTeam.shortName},${homeTeam.logoUrl},${homeTeam.provider},${homeTeam.providerTeamId}
+      WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
       ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
     sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
-      VALUES (${awayTeam.id},${awayTeam.sportId},${awayTeam.name},${awayTeam.shortName},${awayTeam.logoUrl},${awayTeam.provider},${awayTeam.providerTeamId})
+      SELECT ${awayTeam.id},${awayTeam.sportId},${awayTeam.name},${awayTeam.shortName},${awayTeam.logoUrl},${awayTeam.provider},${awayTeam.providerTeamId}
+      WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
       ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
     sql`INSERT INTO fixtures (id,competition_id,sport_id,home_team_id,away_team_id,starts_at,status,home_score,away_score,provider,provider_fixture_id,updated_at)
-      VALUES (${fixture.id},${fixture.competitionId},${fixture.sportId},${fixture.homeTeamId},${fixture.awayTeamId},${fixture.startsAt},${fixture.status},${fixture.homeScore},${fixture.awayScore},${fixture.provider},${fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
+      SELECT ${fixture.id},${fixture.competitionId},${fixture.sportId},${fixture.homeTeamId},${fixture.awayTeamId},${fixture.startsAt},${fixture.status},${fixture.homeScore},${fixture.awayScore},${fixture.provider},${fixture.providerFixtureId},CURRENT_TIMESTAMP::text
+      WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
       ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET
         competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,
         starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,

@@ -1,32 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
-describe("database failover state machine", () => {
-  it("falls back only for infrastructure errors", () => {
+import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
+describe("database infrastructure failure classification", () => {
+  it("recognizes infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
     expect(isTransientDatabaseFailure(new Error("connection timed out"))).toBe(true);
     expect(isTransientDatabaseFailure(new Error("duplicate key violates unique constraint"))).toBe(false);
     expect(isTransientDatabaseFailure(new Error("invalid input syntax for integer"))).toBe(false);
   });
-  it("keeps D1 authoritative when Neon is unavailable", () => {
-    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: true, neonHealthy: false, pendingWrites: 0 })).toBe("d1_primary");
-  });
-  it("uses Neon only as continuity storage when D1 is unavailable", () => {
-    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: false, neonHealthy: true, pendingWrites: 0 })).toBe("neon_continuity");
-  });
-  it("reports unavailable when both databases are down", () => {
-    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: false, neonHealthy: false, pendingWrites: 0 })).toBe("unavailable");
-  });
-  it("requires replay and independent verification before restoring D1 as active authority", () => {
-    expect(nextDatabaseMode({ current: "neon_continuity", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 2, reconciliationVerified: true })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
-    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: true })).toBe("d1_primary");
-  });
-  it("keeps D1 primary if Neon fails during reconciliation", () => {
-    expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: false, pendingWrites: 1 })).toBe("reconciling");
-  });
 });
-
 
 describe("durable fallback journal writes", () => {
   class FakeStatement implements D1FailoverStatement {

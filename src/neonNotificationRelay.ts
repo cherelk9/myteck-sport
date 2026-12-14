@@ -54,13 +54,16 @@ export async function persistNeonNotificationFallback(
 
 /** Delete exact notification IDs and create tombstones + outbox atomically on Neon. */
 export async function deleteNeonNotificationsFallback(
-  databaseUrl:string, ids:string[], operationId:string, reason:NotificationTombstoneReason="user_delete"
+  databaseUrl:string, ids:string[], operationId:string, reason:NotificationTombstoneReason="user_delete",
+  knownNotifications:Array<{id:string;event_key:string}>=[]
 ):Promise<number>{
   const uniqueIds=[...new Set(ids.filter(Boolean))].slice(0,5000);
   if(!uniqueIds.length)return 0;
   const sql=neon(databaseUrl);
-  const existing=await sql`SELECT id,event_key FROM sport_notifications
+  const found=await sql`SELECT id,event_key FROM sport_notifications
     WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(uniqueIds)}::jsonb))` as unknown as Array<{id:string;event_key:string}>;
+  const byId=new Map([...found,...knownNotifications].map(row=>[row.id,row]));
+  const existing=[...byId.values()];
   const payload={notifications:existing,reason};
   const payloadJson=JSON.stringify(payload);
   const hash=await sha256(payloadJson);

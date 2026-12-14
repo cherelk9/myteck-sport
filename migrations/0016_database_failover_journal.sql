@@ -1,14 +1,14 @@
 -- Append-only control state and fallback journal. Auth tables are untouched.
 CREATE TABLE IF NOT EXISTS database_failover_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  mode TEXT NOT NULL CHECK (mode IN ('neon_primary', 'd1_fallback', 'reconciling')),
+  mode TEXT NOT NULL CHECK (mode IN ('d1_primary', 'neon_continuity', 'reconciling')),
   neon_healthy INTEGER NOT NULL DEFAULT 0 CHECK (neon_healthy IN (0, 1)),
   last_neon_success_at TEXT,
   last_neon_failure_at TEXT,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT OR IGNORE INTO database_failover_state (id, mode, neon_healthy, updated_at)
-VALUES (1, 'd1_fallback', 0, CURRENT_TIMESTAMP);
+VALUES (1, 'd1_primary', 0, CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS database_sync_journal (
   operation_id TEXT PRIMARY KEY, entity TEXT NOT NULL, row_key TEXT NOT NULL,
   operation TEXT NOT NULL CHECK (operation IN ('insert', 'update', 'delete')),

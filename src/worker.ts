@@ -1391,7 +1391,7 @@ export default {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
             const notifications = await sql`SELECT id,sport,kind,title,message,target_url AS href,created_at AS "createdAt"
-              FROM sport_notifications n WHERE n.created_at::timestamptz >= now() - interval '72 hours'
+              FROM sport_notifications n WHERE NULLIF(n.created_at,'')::timestamptz >= now() - interval '72 hours'
                 AND NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
               ORDER BY created_at DESC LIMIT 50`;
             return Response.json({ notifications }, { headers: JSON_HEADERS });
@@ -3875,7 +3875,7 @@ export class SportsScheduler extends DurableObject<Env> {
           try {
             const sql = neon(this.env.NEON_DATABASE_URL);
             const stale = await sql`SELECT id FROM sport_notifications
-              WHERE created_at::timestamptz < ${cutoff}::timestamptz ORDER BY created_at LIMIT 500` as unknown as Array<{id:string}>;
+              WHERE NULLIF(created_at,'') IS NULL OR created_at::timestamptz < ${cutoff}::timestamptz ORDER BY created_at LIMIT 500` as unknown as Array<{id:string}>;
             if (stale.length) {
               const removed = await deleteNeonNotificationsFallback(
                 this.env.NEON_DATABASE_URL, stale.map(row => row.id),

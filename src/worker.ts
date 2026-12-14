@@ -1728,11 +1728,26 @@ export default {
       try {
         const sport=(url.searchParams.get("sport")||"").toLowerCase();if(sport&&!getSportModelProfile(sport))return Response.json({error:"Aucun modèle spécialisé pour ce sport."},{status:400,headers:JSON_HEADERS});const key="m-sports:ratings:v4:"+(sport||"all"),cached=await env.CACHE.get(key);
         if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const rows=env.NEON_DATABASE_URL && sport
-          ? await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1000)
-          : SPORTS[sport]
+        let rows: Array<{sport:string;team:string;rating:number;matches:number}> | {results:Array<{sport:string;team:string;rating:number;matches:number}>};
+        if (env.NEON_DATABASE_URL) {
+          try {
+            if (sport) rows = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1000);
+            else {
+              const sql = neon(env.NEON_DATABASE_URL);
+              rows = await sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000` as unknown as Array<{sport:string;team:string;rating:number;matches:number}>;
+            }
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("M Sports ratings using D1 after Neon outage", String(error));
+            rows = sport
+              ? await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all()
+              : await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
+          }
+        } else {
+          rows = sport
             ? await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1000").bind(sport).all()
             : await env.DB.prepare("SELECT sport, team_name AS team, rating, matches FROM m_sports_team_ratings ORDER BY matches DESC LIMIT 5000").all();
+        }
         const ratingRows = Array.isArray(rows) ? rows : rows.results ?? [];
         const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:ratingRows,fetchedAt:new Date().toISOString()});
         await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});

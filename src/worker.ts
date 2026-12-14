@@ -1689,13 +1689,57 @@ export default {
       const cacheKey="m-sports:insights:v2:"+sport;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const [finished,upcoming,ratings,stateRows]=await Promise.all([
-          env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<{id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null}>(),
-          env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>(),
-          env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE (?='all' OR sport=?) ORDER BY rating DESC LIMIT 500").bind(sport,sport).all<{sport:string;team:string;rating:number;matches:number}>(),
-          env.DB.prepare("SELECT state_key AS key,state_value AS value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','accuracy_pct','brier_score','trained_at','training_status','sample_count')").all<{key:string;value:string}>()
-        ]);
-        const results=finished.results??[],future=upcoming.results??[],ratingRows=ratings.results??[];
+        type InsightFinishedRow={id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null};
+        type InsightUpcomingRow={id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null};
+        type InsightRatingRow={sport:string;team:string;rating:number;matches:number};
+        type InsightStateRow={key:string;value:string};
+        let finishedRows:InsightFinishedRow[]=[];
+        let upcomingRows:InsightUpcomingRow[]=[];
+        let ratingRows:InsightRatingRow[]=[];
+        let modelStateRows:InsightStateRow[]=[];
+        const loadD1Insights=async()=>{
+          const [finished,upcoming,ratings,stateRows]=await Promise.all([
+            env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<InsightFinishedRow>(),
+            env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<InsightUpcomingRow>(),
+            env.DB.prepare("SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE (?='all' OR sport=?) ORDER BY rating DESC LIMIT 500").bind(sport,sport).all<InsightRatingRow>(),
+            env.DB.prepare("SELECT state_key AS key,state_value AS value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','accuracy_pct','brier_score','trained_at','training_status','sample_count')").all<InsightStateRow>()
+          ]);
+          finishedRows=finished.results??[];upcomingRows=upcoming.results??[];ratingRows=ratings.results??[];modelStateRows=stateRows.results??[];
+        };
+        if(env.NEON_DATABASE_URL){
+          try{
+            const sql=neon(env.NEON_DATABASE_URL);
+            const [finished,upcoming,ratings,stateRows]=await Promise.all([
+              sql`SELECT id,sport,starts_at AS "startsAt",home_score AS "homeScore",away_score AS "awayScore",home_team AS home,away_team AS away,competition
+                FROM m_sports_training_fixtures WHERE (${sport}='all' OR sport=${sport}) AND starts_at >= ${new Date(Date.now()-365*86400000).toISOString()}
+                UNION
+                SELECT f.id,f.sport_id AS sport,f.starts_at AS "startsAt",f.home_score AS "homeScore",f.away_score AS "awayScore",h.name AS home,a.name AS away,c.name AS competition
+                FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id
+                WHERE (${sport}='all' OR f.sport_id=${sport}) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished')
+                  AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at >= ${new Date(Date.now()-365*86400000).toISOString()}
+                ORDER BY "startsAt" DESC LIMIT 3000`,
+              sql`SELECT f.id,f.sport_id AS sport,f.starts_at AS "startsAt",h.name AS home,a.name AS away,c.name AS competition
+                FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id
+                WHERE (${sport}='all' OR f.sport_id=${sport}) AND f.starts_at > ${new Date().toISOString()}
+                  AND f.home_score IS NULL AND f.away_score IS NULL
+                  AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed')
+                ORDER BY f.starts_at LIMIT 300`,
+              sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings
+                WHERE (${sport}='all' OR sport=${sport}) ORDER BY rating DESC LIMIT 500`,
+              sql`SELECT state_key AS key,state_value AS value FROM m_sports_model_state
+                WHERE state_key IN ('validation_by_sport','accuracy_pct','brier_score','trained_at','training_status','sample_count')`
+            ]);
+            finishedRows=finished as unknown as InsightFinishedRow[];
+            upcomingRows=upcoming as unknown as InsightUpcomingRow[];
+            ratingRows=ratings as unknown as InsightRatingRow[];
+            modelStateRows=stateRows as unknown as InsightStateRow[];
+          }catch(error){
+            if(!isTransientDatabaseFailure(error)) throw error;
+            console.warn("M Sports insights using D1 after Neon outage",String(error));
+            await loadD1Insights();
+          }
+        }else await loadD1Insights();
+        const results=finishedRows,future=upcomingRows;
         const teams=new Map<string,{name:string;sport:string;rating:number;matches:number}>();
         for(const row of ratingRows){const key=row.sport+"|"+teamIdentity(row.team);const previous=teams.get(key);if(!previous||row.rating>previous.rating)teams.set(key,{name:row.team,sport:row.sport,rating:Number(row.rating),matches:Number(row.matches)});}
         const competitionMap=new Map<string,{name:string;matches:number;homeWins:number;draws:number;awayWins:number;scoreSum:number}>();
@@ -1703,7 +1747,7 @@ export default {
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
         const modelPredictions=future.flatMap(row=>{const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);const prediction=buildPrediction({home_team:row.home,away_team:row.away,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},row.sport);if(!prediction)return[];return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];}).slice(0,12);
-        const state=Object.fromEntries((stateRows.results??[]).map(row=>[row.key,row.value]));
+        const state=Object.fromEntries(modelStateRows.map(row=>[row.key,row.value]));
         let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const rawSelectedValidation=sport==="all"?null:validationBySport[sport]||null;
         const validationSampleCount=rawSelectedValidation?.sampleCount??0;

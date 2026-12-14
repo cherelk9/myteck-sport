@@ -1295,13 +1295,10 @@ export default {
             }
           }
         }
-        if (!env.NEON_DATABASE_URL || predictionPersistedInNeon) {
-          try {
-            for(let offset=0;offset<statements.length;offset+=80) await env.DB.batch(statements.slice(offset,offset+80));
-          } catch (d1MirrorError) {
-            if (!predictionPersistedInNeon) throw d1MirrorError;
-            console.warn("Predictions are safely stored in Neon; D1 mirror will be retried", String(d1MirrorError));
-          }
+        // Predictions are Neon-owned heavy data. Do not mirror every successful
+        // Neon write into D1; D1 is written only when it is the actual fallback.
+        if (!env.NEON_DATABASE_URL) {
+          for(let offset=0;offset<statements.length;offset+=80) await env.DB.batch(statements.slice(offset,offset+80));
         }
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
         const pickByFixtureId=new Map(publicPicks.map(p=>[p.id,p]));

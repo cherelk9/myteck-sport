@@ -1262,7 +1262,7 @@ export default {
                   .bind(id,key,sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt);
                 fallbackWrites.push({
                   mutation:insert as unknown as D1FailoverStatement,
-                  entry:{operationId:await stableOperationId("ai_predictions|insert|"+key),entity:"ai_predictions",rowKey:key,operation:"insert",payload}
+                  entry:{operationId:await stableOperationId("ai_predictions|insert|"+key+"|"+JSON.stringify({...payload,id:null})),entity:"ai_predictions",rowKey:key,operation:"insert",payload}
                 });
               }
               for (const p of enrichedPicks.filter(item=>item.bookmakerOdds!==null&&item.oddsUpdatedAt)) {
@@ -3301,7 +3301,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
             await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
               mutations: statements as unknown as D1FailoverStatement[],
               entry: {
-                operationId: await stableOperationId("m_sports_training_fixture_batch|" + season + "|" + league),
+                operationId: await stableOperationId("m_sports_training_fixture_batch|" + season + "|" + league + "|" + matches.map(match => [match.id,match.startsAt,match.homeScore,match.awayScore].join(":")).join("|")),
                 entity: "m_sports_training_fixture_batch",
                 rowKey: season + ":" + league,
                 operation: "insert",

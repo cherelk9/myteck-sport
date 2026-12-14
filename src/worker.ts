@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
-import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
+import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
@@ -3818,14 +3818,8 @@ export class SportsScheduler extends DurableObject<Env> {
         try {
           const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
           const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
-          const currentState = await readFailoverState(failoverDb);
-          const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified:false});
-          await persistFailoverState(failoverDb,mode,true);
-          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
+          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", replay);
         } catch (replayError) {
-          if (isTransientDatabaseFailure(replayError)) {
-            await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_primary",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
-          }
           console.warn("Scheduled sports journal replay deferred", String(replayError));
         }
       }

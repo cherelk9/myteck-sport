@@ -3301,7 +3301,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
             await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
               mutations: statements as unknown as D1FailoverStatement[],
               entry: {
-                operationId: await stableOperationId("m_sports_training_fixture_batch|" + season + "|" + league + "|" + matches.map(match => [match.id,match.startsAt,match.homeScore,match.awayScore].join(":")).join("|")),
+                operationId: await stableOperationId("m_sports_training_fixture_batch|" + season + "|" + league + "|" + JSON.stringify(matches)),
                 entity: "m_sports_training_fixture_batch",
                 rowKey: season + ":" + league,
                 operation: "insert",

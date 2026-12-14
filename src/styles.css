@@ -1470,3 +1470,31 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
   .download-hub-head{padding:13px 14px 11px}
   .download-hub-options{padding:10px}
 }
+
+
+/* Dedicated bookmaker odds session */
+.odds-page{display:grid;gap:18px}
+.odds-hero{padding:clamp(22px,4vw,38px);border:1px solid var(--line,#dbe3ef);border-radius:26px;background:linear-gradient(135deg,rgba(19,91,75,.10),rgba(41,115,170,.07));}
+.odds-hero h1{font-size:clamp(2rem,5vw,3.2rem);margin:8px 0}
+.odds-hero h1 span{color:var(--accent,#16836b)}
+.odds-hero p{max-width:760px;color:var(--muted,#64748b);line-height:1.6}
+.odds-hero-stats{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+.odds-hero-stats>div{min-width:120px;padding:12px 16px;border:1px solid var(--line,#dbe3ef);border-radius:16px;background:rgba(255,255,255,.7);display:grid;gap:4px}
+.odds-hero-stats b{font-size:1.45rem}.odds-hero-stats small,.odds-match-time small,.odds-probability small,.odds-bookmaker-price small,.odds-match-details small{font-size:.68rem;letter-spacing:.04em;color:var(--muted,#64748b)}
+.odds-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.odds-match-list{display:grid;gap:10px}
+.odds-match-card{border:1px solid var(--line,#dbe3ef);border-radius:18px;background:var(--surface,#fff);overflow:hidden}
+.odds-match-summary,.odds-watchlist-row{width:100%;display:grid;grid-template-columns:minmax(115px, .9fr) minmax(180px,2fr) minmax(95px,.7fr) minmax(115px,.8fr) 24px;gap:12px;align-items:center;padding:16px;text-align:left;background:transparent;border:0;color:inherit}
+.odds-match-summary{cursor:pointer}
+.odds-match-time,.odds-match-teams,.odds-probability,.odds-bookmaker-price{display:grid;gap:5px;min-width:0}
+.odds-match-teams b{overflow-wrap:anywhere}
+.odds-probability b,.odds-bookmaker-price b{font-size:1.1rem}
+.odds-probability.green b{color:#15803d}.odds-probability.orange b{color:#c77712}.odds-probability.red b{color:#dc2626}
+.odds-expand-icon{font-size:1.3rem;color:var(--muted,#64748b)}
+.odds-match-details{padding:16px;border-top:1px solid var(--line,#dbe3ef);display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:14px;background:rgba(100,116,139,.045)}
+.odds-match-details>div{display:grid;gap:5px}.odds-match-details b{font-size:.9rem;overflow-wrap:anywhere}
+.odds-match-details p{grid-column:1/-1;margin:0;line-height:1.55;color:var(--muted,#64748b)}
+.odds-match-details .odds-no-price{padding:12px;border-radius:12px;background:rgba(234,179,8,.10);color:var(--text,#334155)}
+.odds-watchlist-row{grid-template-columns:minmax(115px,.9fr) minmax(180px,2fr) minmax(115px,.8fr)}
+.odds-watchlist-card>p{margin:0;padding:0 16px 16px;color:var(--muted,#64748b);font-size:.86rem}
+@media(max-width:720px){.odds-match-summary{grid-template-columns:1fr 1fr;gap:10px}.odds-match-time{grid-column:1/-1}.odds-match-teams{grid-column:1/-1}.odds-expand-icon{justify-self:end;grid-column:2}.odds-watchlist-row{grid-template-columns:1fr 1fr}.odds-watchlist-row .odds-match-time,.odds-watchlist-row .odds-match-teams{grid-column:1/-1}.odds-controls{align-items:stretch}.odds-controls .ai-ticket-refresh{width:100%}}

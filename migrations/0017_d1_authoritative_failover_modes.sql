@@ -2,7 +2,7 @@
 -- Preserve the current control state; do not touch the append-only sync journal or business tables.
 CREATE TABLE database_failover_state_new (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  mode TEXT NOT NULL CHECK (mode IN ('d1_primary', 'neon_continuity', 'reconciling')),
+  mode TEXT NOT NULL CHECK (mode IN ('d1_primary', 'neon_continuity', 'reconciling', 'unavailable')),
   neon_healthy INTEGER NOT NULL DEFAULT 0 CHECK (neon_healthy IN (0, 1)),
   last_neon_success_at TEXT,
   last_neon_failure_at TEXT,

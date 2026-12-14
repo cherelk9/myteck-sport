@@ -2724,7 +2724,7 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
         const group=bundles.slice(offset,offset+12);
         const queries = group.flatMap(({bundle,entry})=>[
           sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
-            VALUES (${entry.operationId},'provider_fixture_bundle',${entry.rowKey},${await stableOperationId(JSON.stringify(bundle))})
+            VALUES (${entry.operationId},'provider_fixture_bundle',${entry.rowKey},${(await stableOperationId(JSON.stringify(bundle))).slice(3)})
             ON CONFLICT (operation_id) DO NOTHING`,
           sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
             VALUES (${bundle.competition.id},${bundle.competition.sportId},${bundle.competition.name},${bundle.competition.country},${bundle.competition.provider},${bundle.competition.providerCompetitionId})

@@ -44,26 +44,39 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
       RETURNING operation_id
     )
     INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
-    SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},${record.createdAt}::text
-    FROM receipt ON CONFLICT (event_key) DO NOTHING`;
+    SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},${payload.createdAt??record.createdAt}::text
+    FROM receipt
+    WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones WHERE event_key=${payload.eventKey})
+    ON CONFLICT (event_key) DO NOTHING`;
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification insert receipt hash mismatch");
     return;
   }
   if (record.operation === "delete") {
-    const payload = record.payload as {id?:string;ids?:string[];all?:boolean};
-    const ids = payload.ids ?? (payload.id ? [payload.id] : []);
-    if (!ids.length) throw new Error("Notification delete journal must contain the exact ids captured at deletion time");
+    const payload = record.payload as {
+      id?:string; ids?:string[];
+      notifications?:Array<{id:string;event_key:string}>;
+      reason?:"user_delete"|"ttl_expired"|"admin_delete";
+    };
+    const items = payload.notifications ?? [];
+    const ids = payload.ids ?? (payload.id ? [payload.id] : items.map(item=>item.id));
+    if (!ids.length) throw new Error("Notification delete journal must contain exact IDs captured at deletion time");
     const payloadHash = await sha256Hex(JSON.stringify(record.payload));
-    await sql`WITH receipt AS (
-      INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
-      VALUES (${record.operationId},'sport_notifications',${record.rowKey},${payloadHash})
-      ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
-        WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256
-      RETURNING operation_id
-    )
-    DELETE FROM sport_notifications WHERE EXISTS (SELECT 1 FROM receipt)
-      AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`;
+    // Resolve event keys for legacy delete records before applying the tombstone.
+    const existing = items.length ? items : await sql`SELECT id,event_key FROM sport_notifications
+      WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))` as unknown as Array<{id:string;event_key:string}>;
+    await sql.transaction([
+      sql`INSERT INTO database_sync_receipts(operation_id,entity,row_key,payload_sha256)
+        VALUES (${record.operationId},'sport_notifications',${record.rowKey},${payloadHash})
+        ON CONFLICT(operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+          WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256`,
+      sql`INSERT INTO notification_tombstones(event_key,notification_id,reason)
+        SELECT x.event_key,x.id,${payload.reason??"user_delete"}
+        FROM jsonb_to_recordset(${JSON.stringify(existing)}::jsonb) AS x(id text,event_key text)
+        ON CONFLICT(event_key) DO NOTHING`,
+      sql`DELETE FROM sport_notifications
+        WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`
+    ]);
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification delete receipt hash mismatch");
     return;

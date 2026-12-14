@@ -234,6 +234,7 @@ export async function replayPendingSportsJournal(
     try {
       await markFallbackWrite(d1, record.operationId, "processing");
       if (record.entity === "sport_notifications") await replayNotification(databaseUrl, record);
+      else if (record.entity === "m_sports_model_snapshot") await replayModelSnapshot(databaseUrl, record);
       else if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses")) {
         await markFallbackWrite(d1, record.operationId, "conflict", "No approved replay adapter for " + record.entity + "/" + record.operation);
         conflicts++;

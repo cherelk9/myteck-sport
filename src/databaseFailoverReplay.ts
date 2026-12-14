@@ -7,6 +7,12 @@ import {
   type JournalRecord
 } from "./databaseFailover";
 
+type ProviderFixtureBundle = {
+  competition:{id:string;sportId:string;name:string;country:string|null;provider:string;providerCompetitionId:string};
+  homeTeam:{id:string;sportId:string;name:string;shortName:string|null;logoUrl:string|null;provider:string;providerTeamId:string};
+  awayTeam:{id:string;sportId:string;name:string;shortName:string|null;logoUrl:string|null;provider:string;providerTeamId:string};
+  fixture:{id:string;competitionId:string;sportId:string;homeTeamId:string;awayTeamId:string;startsAt:string;status:string;homeScore:number|null;awayScore:number|null;provider:string;providerFixtureId:string};
+};
 type PredictionPayload = {
   id: string; predictionKey: string; sport: string; league: string; game: string;
   gameTimeUtc: string | null; market: string; selection: string;
@@ -69,6 +75,40 @@ async function replayPrediction(databaseUrl: string, record: JournalRecord): Pro
   }
 }
 
+async function replayProviderFixtureBundle(databaseUrl: string, record: JournalRecord): Promise<void> {
+  const sql = neon(databaseUrl);
+  const payload = record.payload as unknown as ProviderFixtureBundle;
+  const {competition,homeTeam,awayTeam,fixture}=payload;
+  if (!competition?.id || !homeTeam?.id || !awayTeam?.id || !fixture?.id || fixture.id !== record.rowKey) {
+    throw new Error("Invalid provider fixture bundle journal payload");
+  }
+  const payloadHash = await sha256Hex(JSON.stringify(record.payload));
+  await sql.transaction([
+    sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+      VALUES (${record.operationId},'provider_fixture_bundle',${record.rowKey},${payloadHash})
+      ON CONFLICT (operation_id) DO NOTHING`,
+    sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
+      VALUES (${competition.id},${competition.sportId},${competition.name},${competition.country},${competition.provider},${competition.providerCompetitionId})
+      ON CONFLICT (provider,provider_competition_id) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country`,
+    sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+      VALUES (${homeTeam.id},${homeTeam.sportId},${homeTeam.name},${homeTeam.shortName},${homeTeam.logoUrl},${homeTeam.provider},${homeTeam.providerTeamId})
+      ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+    sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+      VALUES (${awayTeam.id},${awayTeam.sportId},${awayTeam.name},${awayTeam.shortName},${awayTeam.logoUrl},${awayTeam.provider},${awayTeam.providerTeamId})
+      ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+    sql`INSERT INTO fixtures (id,competition_id,sport_id,home_team_id,away_team_id,starts_at,status,home_score,away_score,provider,provider_fixture_id,updated_at)
+      VALUES (${fixture.id},${fixture.competitionId},${fixture.sportId},${fixture.homeTeamId},${fixture.awayTeamId},${fixture.startsAt},${fixture.status},${fixture.homeScore},${fixture.awayScore},${fixture.provider},${fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
+      ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET
+        competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,
+        starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,
+        away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
+  ]);
+  const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+  if (!receipts.length || String(receipts[0].payload_sha256)!==payloadHash) {
+    throw new Error("Provider fixture operation receipt hash mismatch");
+  }
+}
+
 /** Replay only registered entity adapters. Unknown entities are quarantined, never guessed. */
 export async function replayPendingSportsJournal(
   databaseUrl: string,
@@ -82,12 +122,13 @@ export async function replayPendingSportsJournal(
   for (const record of records) {
     try {
       await markFallbackWrite(d1, record.operationId, "processing");
-      if (record.entity !== "ai_predictions" || record.operation === "delete") {
+      if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle")) {
         await markFallbackWrite(d1, record.operationId, "conflict", "No approved replay adapter for " + record.entity + "/" + record.operation);
         conflicts++;
         continue;
       }
-      await replayPrediction(databaseUrl, record);
+      if (record.entity === "ai_predictions") await replayPrediction(databaseUrl, record);
+      else await replayProviderFixtureBundle(databaseUrl, record);
       await markFallbackWrite(d1, record.operationId, "applied");
       applied++;
     } catch (error) {

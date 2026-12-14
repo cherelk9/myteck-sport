@@ -28,7 +28,7 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-type NotificationPayload = { id:string; sport:string; eventKey:string; kind:string; title:string; message:string; targetUrl:string };
+type NotificationPayload = { id:string; sport:string; eventKey:string; kind:string; title:string; message:string; targetUrl:string; createdAt?:string };
 
 async function replayNotification(databaseUrl: string, record: JournalRecord): Promise<void> {
   const sql = neon(databaseUrl);

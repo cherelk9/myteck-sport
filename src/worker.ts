@@ -1346,10 +1346,29 @@ export default {
       if (sport && !SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
       try {
-        const query = sport
-          ? await env.DB.prepare("SELECT analysis_date AS date, sport, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date, sport).all()
-          : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
-        return Response.json({ analyses: query.results ?? [], date }, { headers: JSON_HEADERS });
+        let analyses: Array<Record<string,unknown>> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql=neon(env.NEON_DATABASE_URL);
+            const rows = sport
+              ? await sql`SELECT analysis_date AS date,sport,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} AND sport=${sport}`
+              : await sql`SELECT analysis_date AS date,sport,provider,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} ORDER BY sport`;
+            analyses=rows as unknown as Array<Record<string,unknown>>;
+          } catch(error) {
+            if(!isTransientDatabaseFailure(error)) throw error;
+            console.warn("Daily analyses using D1 after Neon outage",String(error));
+            const fallback=sport
+              ? await env.DB.prepare("SELECT analysis_date AS date, sport, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date,sport).all()
+              : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
+            analyses=fallback.results??[];
+          }
+        } else {
+          const fallback=sport
+            ? await env.DB.prepare("SELECT analysis_date AS date, sport, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(date,sport).all()
+            : await env.DB.prepare("SELECT analysis_date AS date, sport, provider, match_count AS matchCount, analysis_text AS analysis, generated_at AS generatedAt FROM sport_daily_analyses WHERE analysis_date = ? ORDER BY sport").bind(date).all();
+          analyses=fallback.results??[];
+        }
+        return Response.json({ analyses, date }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Les analyses quotidiennes sont indisponibles." }, { status: 503, headers: JSON_HEADERS });
       }

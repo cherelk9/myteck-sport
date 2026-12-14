@@ -44,31 +44,26 @@ export async function mirrorModelSnapshotToNeon(
     state_value: snapshot.run.completedAt
   });
 
+  // Append-only archive: never delete or overwrite records already present in Neon.
+  // Conflicting keys are intentionally kept as-is; reconciliation must be explicit.
   const statements = [
-    sql`DELETE FROM m_sports_team_ratings WHERE sport = ${snapshot.sport}`,
     sql`INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at)
         SELECT x.sport, x.team_name, x.rating, x.matches, x.updated_at
         FROM jsonb_to_recordset(${JSON.stringify(ratings)}::jsonb)
           AS x(sport text, team_name text, rating double precision, matches integer, updated_at text)
-        ON CONFLICT (sport, team_name) DO UPDATE SET
-          rating = EXCLUDED.rating, matches = EXCLUDED.matches, updated_at = EXCLUDED.updated_at`,
+        ON CONFLICT (sport, team_name) DO NOTHING`,
     sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
         SELECT x.state_key, x.state_value, ${snapshot.run.completedAt}
         FROM jsonb_to_recordset(${JSON.stringify(state)}::jsonb)
           AS x(state_key text, state_value text)
-        ON CONFLICT (state_key) DO UPDATE SET
-          state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`,
+        ON CONFLICT (state_key) DO NOTHING`,
     sql`INSERT INTO m_sports_training_runs
         (id, started_at, completed_at, source, sample_count, train_count, validation_count, accuracy_pct, brier_score, status, error_message)
         VALUES (${snapshot.run.id}, ${snapshot.run.startedAt}, ${snapshot.run.completedAt},
           ${snapshot.run.source}, ${snapshot.run.sampleCount}, ${snapshot.run.trainCount},
           ${snapshot.run.validationCount}, ${snapshot.run.accuracyPct}, ${snapshot.run.brierScore},
           ${snapshot.run.status}, NULL)
-        ON CONFLICT (id) DO UPDATE SET
-          completed_at = EXCLUDED.completed_at, sample_count = EXCLUDED.sample_count,
-          train_count = EXCLUDED.train_count, validation_count = EXCLUDED.validation_count,
-          accuracy_pct = EXCLUDED.accuracy_pct, brier_score = EXCLUDED.brier_score,
-          status = EXCLUDED.status, error_message = NULL`
+        ON CONFLICT (id) DO NOTHING`
   ];
   await sql.transaction(statements);
 }

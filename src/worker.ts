@@ -1731,6 +1731,7 @@ export default {
       if (cachedStatus) return new Response(cachedStatus, { headers: JSON_HEADERS });
       try {
         if (env.NEON_DATABASE_URL) {
+          try {
           const overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL, selectedSport, allSports);
           const state = overview.state;
           const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
@@ -1785,6 +1786,10 @@ export default {
           const json = JSON.stringify(statusBody);
           await env.CACHE.put(statusCacheKey, json, { expirationTtl: 1800 }).catch(() => undefined);
           return new Response(json, { headers: JSON_HEADERS });
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("M Sports status using D1 after Neon outage", String(error));
+          }
         }
         const loadTrainingCoverage = async () => {
           const cacheKey = "m-sports:data-coverage:v2";

@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { neon } from "@neondatabase/serverless";
+import { isTransientDatabaseFailure } from "./databaseFailover";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
@@ -543,11 +545,25 @@ export default {
       const cachedSports = await env.CACHE.get(sportsCacheKey);
       if (cachedSports) return new Response(cachedSports, { headers: JSON_HEADERS });
       try {
-        const result = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all();
-        const body = JSON.stringify({ sports: result.results ?? [] });
+        let rows: Array<{id:string;name:string;slug:string}> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            rows = await sql`SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name` as typeof rows;
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("Neon sports catalogue unavailable; using D1 fallback", String(error));
+          }
+        }
+        if (!rows.length) {
+          const result = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all<{id:string;name:string;slug:string}>();
+          rows = result.results ?? [];
+        }
+        const body = JSON.stringify({ sports: rows, source: env.NEON_DATABASE_URL && rows.length ? "neon" : "d1-fallback" });
         await env.CACHE.put(sportsCacheKey, body, { expirationTtl: 86400 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
+      } catch (error) {
+        console.error("Sports catalogue unavailable", error);
         return Response.json({ error: "Le catalogue sportif est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
       }
     }
@@ -965,8 +981,24 @@ export default {
       catch (cacheError) { console.warn("Competition directory cache unavailable; falling back to D1", sport, cacheError); }
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       try {
-        const rows = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
-        const competitions = (rows.results ?? []).map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: row.fixture_count }));
+        let competitionRows: Array<{id:string;name:string;country:string|null;fixture_count:number}> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            competitionRows = await sql`SELECT c.id, c.name, c.country, COUNT(f.id)::integer AS fixture_count
+              FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id
+              WHERE c.sport_id = ${sport} GROUP BY c.id, c.name, c.country
+              ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000` as typeof competitionRows;
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("Neon competition directory unavailable; using D1 fallback", sport, String(error));
+          }
+        }
+        if (!competitionRows.length) {
+          const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
+          competitionRows = legacy.results ?? [];
+        }
+        const competitions = competitionRows.map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: Number(row.fixture_count) }));
         const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
@@ -985,7 +1017,30 @@ export default {
       const cacheKey="m-sports:picks:v6:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
-        const fixtures=await env.DB.prepare("SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500").bind(sport,new Date().toISOString()).all<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}>();
+        const fixtureQuery = "SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500";
+        const fixtureNow = new Date().toISOString();
+        let fixtureRows: Array<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            fixtureRows = await sql`SELECT f.id, f.competition_id, f.sport_id AS sport, f.starts_at AS start_time,
+              f.status, f.provider, f.provider_fixture_id AS "providerFixtureId", h.name AS home_team,
+              a.name AS away_team, c.name AS competition
+              FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id
+              LEFT JOIN competitions c ON c.id=f.competition_id
+              WHERE f.sport_id=${sport} AND f.starts_at>${fixtureNow} AND f.home_score IS NULL AND f.away_score IS NULL
+              AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned')
+              ORDER BY f.starts_at ASC LIMIT 500` as typeof fixtureRows;
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("Neon fixture catalogue unavailable; using D1 fallback", sport, String(error));
+          }
+        }
+        if (!fixtureRows.length) {
+          const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
+          fixtureRows = legacy.results ?? [];
+        }
+        const fixtures = { results: fixtureRows };
         // Neon is the primary source for the active M Sports model. D1 is retained
         // as a compatibility fallback if Neon is unavailable or has no published
         // ratings for this discipline. The fixture catalogue remains in D1 for now.

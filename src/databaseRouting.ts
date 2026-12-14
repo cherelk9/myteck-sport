@@ -45,6 +45,30 @@ export function classifyDatabaseFailure(error: unknown): DatabaseHealth {
   return "unknown";
 }
 
+/** Execute an operation on its workload-owned store, then relay only on quota/outage.
+ * Identity and security operations deliberately fail closed.
+ */
+export async function executeWithDatabaseFallback<T>(
+  operation: DatabaseOperation,
+  preferredProvider: DatabaseProvider,
+  primary: () => Promise<T>,
+  fallback?: () => Promise<T>
+): Promise<{ value:T; provider:DatabaseProvider; usedFallback:boolean }> {
+  try {
+    return { value: await primary(), provider: preferredProvider, usedFallback: false };
+  } catch (primaryError) {
+    if (operation === "auth" || operation === "session" || operation === "account_security") throw primaryError;
+    const failure = classifyDatabaseFailure(primaryError);
+    if ((failure !== "quota_exceeded" && failure !== "unavailable") || !fallback) throw primaryError;
+    const other:DatabaseProvider = preferredProvider === "d1" ? "neon" : "d1";
+    try {
+      return { value: await fallback(), provider: other, usedFallback: true };
+    } catch (fallbackError) {
+      throw new AggregateError([primaryError, fallbackError], "Both database providers failed for " + operation);
+    }
+  }
+}
+
 const NEON_WORKLOADS = new Set<DatabaseOperation>([
   "sports_read", "sports_write", "match_history", "ai_analysis",
   "prediction", "model_training", "bulk_analytics"

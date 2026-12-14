@@ -24,3 +24,16 @@
 
 ## Operational limitation
 The journal is stored in D1 because it must remain writable while Neon is down. If D1 is itself over quota or unavailable, the Worker cannot safely accept a new fallback write. It must return a retryable service-unavailable response. Browser IndexedDB snapshots are read caches, not server-side write journals.
+
+## Verified implementation status — 2026-12-14
+
+This section is deliberately conservative. A green pull-request CI run is not a production cutover.
+
+- Phase A: implementation is present on the feature branch; migration `0016_database_failover_journal.sql` is **not yet applied to production D1**.
+- Phase B: replay adapters are present for `ai_predictions`, `sport_notifications`, `sport_daily_analyses`, `provider_fixture_bundle`, `m_sports_model_snapshot`, and `m_sports_training_fixture_batch`. Other journal entities remain quarantined until a reviewed adapter exists.
+- Phase C: partial. Multiple sports reads use Neon first with D1 fallback, and several fallback writes are journaled. The Worker still contains direct D1 access for authentication (intentionally), legacy/fallback reads, push subscriptions, provider diagnostics, and other sports paths. Do not call this phase complete.
+- Phase D: partial. Additive Neon prerequisites and selected row-count/key checks exist; complete per-table key/hash reconciliation and conflict resolution are still required. Existing data must remain untouched until a table-specific policy is approved.
+- Phase E: unit tests, TypeScript checks, production build, and SQL `EXPLAIN` checks have passed on the feature branch. Live two-direction outage/recovery tests and application HTTP smoke tests have **not** passed; the Cloudflare API execution environment blocks direct requests to the public Worker.
+- Phase F: not started. The feature branch remains a draft PR; no production D1 migration, merge, or deployment has been performed for this failover work.
+
+The `Cotes bookmakers` tab is present in the feature-branch UI. Production is still on the earlier deployment, and the deployed Worker currently has no `API_SPORTS_KEY` or `THE_ODDS_API_KEY` binding, so real bookmaker prices cannot be assumed available. The tab must be verified after a controlled deployment, and any real-odds provider must be explicitly configured before claiming bookmaker coverage.

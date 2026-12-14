@@ -100,6 +100,46 @@ async function replayPrediction(databaseUrl: string, record: JournalRecord): Pro
   }
 }
 
+type ModelSnapshotPayload = {
+  sport:string;
+  run:{id:string;startedAt:string;completedAt:string;source:string;sampleCount:number;trainCount:number;validationCount:number;accuracyPct:number|null;brierScore:number|null;status:"completed"};
+  ratings:Array<{sport:string;team:string;rating:number;matches:number}>;
+  state:Array<{key:string;value:string}>;
+};
+async function replayModelSnapshot(databaseUrl:string,record:JournalRecord):Promise<void>{
+ const sql=neon(databaseUrl);
+ const payload=record.payload as unknown as ModelSnapshotPayload;
+ if(!payload.sport||!payload.run?.id||payload.run.id!==record.rowKey||!Array.isArray(payload.ratings)||!Array.isArray(payload.state)){
+  throw new Error("Invalid m_sports_model_snapshot journal payload");
+ }
+ const payloadHash=await sha256Hex(JSON.stringify(record.payload));
+ const ratings=payload.ratings.map(row=>({sport:row.sport,team_name:row.team,rating:row.rating,matches:row.matches,updated_at:payload.run.completedAt}));
+ const state=[...payload.state.map(row=>({state_key:row.key,state_value:row.value,updated_at:payload.run.completedAt})),{state_key:"neon_mirror_completed_at",state_value:payload.run.completedAt,updated_at:payload.run.completedAt}];
+ await sql.transaction([
+  sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+    VALUES (${record.operationId},'m_sports_model_snapshot',${record.rowKey},${payloadHash})
+    ON CONFLICT (operation_id) DO NOTHING`,
+  sql`INSERT INTO m_sports_team_ratings (sport,team_name,rating,matches,updated_at)
+    SELECT x.sport,x.team_name,x.rating,x.matches,x.updated_at
+    FROM jsonb_to_recordset(${JSON.stringify(ratings)}::jsonb)
+      AS x(sport text,team_name text,rating double precision,matches integer,updated_at text)
+    ON CONFLICT (sport,team_name) DO UPDATE SET rating=EXCLUDED.rating,matches=EXCLUDED.matches,updated_at=EXCLUDED.updated_at
+    WHERE COALESCE(NULLIF(m_sports_team_ratings.updated_at,'')::timestamptz,'epoch'::timestamptz) < EXCLUDED.updated_at::timestamptz`,
+  sql`INSERT INTO m_sports_model_state (state_key,state_value,updated_at)
+    SELECT x.state_key,x.state_value,x.updated_at
+    FROM jsonb_to_recordset(${JSON.stringify(state)}::jsonb)
+      AS x(state_key text,state_value text,updated_at text)
+    ON CONFLICT (state_key) DO UPDATE SET state_value=EXCLUDED.state_value,updated_at=EXCLUDED.updated_at
+    WHERE COALESCE(NULLIF(m_sports_model_state.updated_at,'')::timestamptz,'epoch'::timestamptz) < EXCLUDED.updated_at::timestamptz`,
+  sql`INSERT INTO m_sports_training_runs
+    (id,started_at,completed_at,source,sample_count,train_count,validation_count,accuracy_pct,brier_score,status,error_message)
+    VALUES (${payload.run.id},${payload.run.startedAt},${payload.run.completedAt},${payload.run.source},${payload.run.sampleCount},${payload.run.trainCount},${payload.run.validationCount},${payload.run.accuracyPct},${payload.run.brierScore},${payload.run.status},NULL)
+    ON CONFLICT (id) DO NOTHING`
+ ]);
+ const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+ if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash)throw new Error("Model snapshot receipt hash mismatch");
+}
+
 async function replayProviderFixtureBundle(databaseUrl: string, record: JournalRecord): Promise<void> {
   const sql = neon(databaseUrl);
   const payload = record.payload as unknown as ProviderFixtureBundle;

@@ -51,7 +51,9 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
     return;
   }
   if (record.operation === "delete") {
-    const payload = record.payload as {id?:string;all?:boolean};
+    const payload = record.payload as {id?:string;ids?:string[];all?:boolean};
+    const ids = payload.ids ?? (payload.id ? [payload.id] : []);
+    if (!ids.length) throw new Error("Notification delete journal must contain the exact ids captured at deletion time");
     const payloadHash = await sha256Hex(JSON.stringify(record.payload));
     await sql`WITH receipt AS (
       INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
@@ -61,7 +63,7 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
       RETURNING operation_id
     )
     DELETE FROM sport_notifications WHERE EXISTS (SELECT 1 FROM receipt)
-      AND (${payload.all === true} OR id=${payload.id ?? ""})`;
+      AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`;
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification delete receipt hash mismatch");
     return;

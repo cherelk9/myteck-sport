@@ -1222,7 +1222,6 @@ export default {
         const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(prediction_key) DO UPDATE SET league=excluded.league,game=excluded.game,game_time_utc=excluded.game_time_utc,market=excluded.market,selection=excluded.selection,model_probability_pct=excluded.model_probability_pct,fair_odds=excluded.fair_odds,confidence=excluded.confidence,verdict=excluded.verdict,provider=excluded.provider,model_version=excluded.model_version,bookmaker_odds=COALESCE(excluded.bookmaker_odds,ai_predictions.bookmaker_odds),bookmaker_name=COALESCE(excluded.bookmaker_name,ai_predictions.bookmaker_name),bookmaker_market=COALESCE(excluded.bookmaker_market,ai_predictions.bookmaker_market),bookmaker_probability_pct=COALESCE(excluded.bookmaker_probability_pct,ai_predictions.bookmaker_probability_pct),value_edge_pct=COALESCE(excluded.value_edge_pct,ai_predictions.value_edge_pct),expected_value_pct=COALESCE(excluded.expected_value_pct,ai_predictions.expected_value_pct),odds_provider=COALESCE(excluded.odds_provider,ai_predictions.odds_provider),odds_updated_at=COALESCE(excluded.odds_updated_at,ai_predictions.odds_updated_at)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
         const oddsUpdates=enrichedPicks.filter(p=>p.bookmakerOdds!==null&&p.oddsUpdatedAt).map(p=>env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)").bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,predictionKey(p),p.oddsUpdatedAt));
         const statements=[...inserts,...oddsUpdates];
-        let predictionPersistedInNeon = false;
         if (env.NEON_DATABASE_URL && enrichedPicks.length) {
           try {
             // Heavy prediction writes belong to Neon. D1 is used only as a
@@ -1238,7 +1237,6 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
-            predictionPersistedInNeon = true;
           } catch (neonWriteError) {
             if (!isTransientDatabaseFailure(neonWriteError)) {
               console.error("Neon prediction write rejected by a data/schema error", String(neonWriteError));

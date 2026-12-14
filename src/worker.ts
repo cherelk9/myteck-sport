@@ -2286,6 +2286,30 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
     expired: outcomes.filter((value) => value === "expired").length
   };
 }
+type DailyAnalysisRecord = { id:string; analysisDate:string; sport:string; provider:string; matchCount:number; analysisText:string; generatedAt:string };
+async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Promise<void> {
+  const mutation = env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(record.id,record.analysisDate,record.sport,record.provider,record.matchCount,record.analysisText,record.generatedAt);
+  if (env.NEON_DATABASE_URL) {
+    try {
+      const sql=neon(env.NEON_DATABASE_URL);
+      await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+        VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
+        ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
+      await mutation.run().catch(error=>console.warn("D1 daily analysis mirror deferred; Neon remains primary",String(error)));
+      return;
+    } catch(error) {
+      if (!isTransientDatabaseFailure(error)) throw error;
+      const operationId=await stableOperationId("sport_daily_analyses|"+JSON.stringify(record));
+      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
+        operationId,entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",payload:record as unknown as Record<string,unknown>
+      });
+      return;
+    }
+  }
+  await mutation.run();
+}
+
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();
   const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -2434,8 +2458,7 @@ async function generateDailyAnalyses(env: Env) {
         const status = sourceMatches.length
           ? "Aucune rencontre future vérifiée n'a été transmise pour cette discipline aujourd'hui."
           : "Les sources gratuites n'ont transmis aucun événement pour cette discipline aujourd'hui. Aucun score ni pronostic n'a été inventé.";
-        await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
-          .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, status).run();
+        await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:status,generatedAt:new Date().toISOString()});
         continue;
       }
       const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
@@ -2456,12 +2479,10 @@ async function generateDailyAnalyses(env: Env) {
       const model = "M Sports local Elo";
 
       if (!analysis.trim()) {
-        await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
-          .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.").run();
+        await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:"M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.",generatedAt:new Date().toISOString()});
         continue;
       }
-      await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)")
-        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider + " + " + model, upcoming.length, analysis).run();
+      await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider+" + "+model,matchCount:upcoming.length,analysisText:analysis,generatedAt:new Date().toISOString()});
       await storeSportNotification(
         env, sport, "analysis:" + analysisDate + ":" + sport, "analysis",
         "Nouvelle analyse M SPORT",
@@ -2470,8 +2491,7 @@ async function generateDailyAnalyses(env: Env) {
       );
     } catch (error) {
       console.error("Daily M SPORT analysis failed", sport, error);
-      await env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id, analysis_date, sport, provider, match_count, analysis_text, generated_at) VALUES (?, ?, ?, ?, 0, ?, CURRENT_TIMESTAMP)")
-        .bind(crypto.randomUUID(), analysisDate, sport, analysisProvider, "L'analyse automatique n'a pas pu être terminée aujourd'hui. Réessaie plus tard.").run().catch(() => undefined);
+      await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:"L'analyse automatique n'a pas pu être terminée aujourd'hui. Réessaie plus tard.",generatedAt:new Date().toISOString()}).catch(()=>undefined);
     }
   }
 }

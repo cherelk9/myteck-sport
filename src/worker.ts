@@ -3338,8 +3338,13 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
   if (env.NEON_DATABASE_URL) {
-    await runNeonMSportsTraining(env, syncSport, refreshHistory);
-    return;
+    try {
+      await runNeonMSportsTraining(env, syncSport, refreshHistory);
+      return;
+    } catch (error) {
+      if (!isTransientDatabaseFailure(error)) throw error;
+      console.warn("Neon training unavailable; switching this training run to journaled D1 fallback", String(error));
+    }
   }
   const startedAt = new Date().toISOString();
   const runId = crypto.randomUUID();
@@ -3481,7 +3486,32 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId),
       env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId)
     ];
-    await env.DB.batch(publishStatements);
+    if (env.NEON_DATABASE_URL) {
+      const snapshot = {
+        sport:selectedSport,
+        run:{
+          id:runId,startedAt,completedAt:trained.trainedAt,
+          source:(syncSport||"football")+" · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
+          sampleCount:trained.sampleCount,trainCount:trained.trainCount,
+          validationCount:trained.validationCount,
+          accuracyPct:validationIsLargeEnough?trained.accuracyPct:null,
+          brierScore:validationIsLargeEnough?trained.brierScore:null,
+          status:"completed" as const
+        },
+        ratings:trained.ratings,
+        state:state.map(([key,value])=>({key,value}))
+      };
+      await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase,[{
+        mutations:publishStatements as unknown as D1FailoverStatement[],
+        entry:{
+          operationId:await stableOperationId("m_sports_model_snapshot|"+runId),
+          entity:"m_sports_model_snapshot",rowKey:runId,operation:"insert",
+          payload:snapshot as unknown as Record<string,unknown>
+        }
+      }]);
+    } else {
+      await env.DB.batch(publishStatements);
+    }
     await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
     await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
     // Neon is an optional, non-blocking archive. D1 remains the sole runtime source

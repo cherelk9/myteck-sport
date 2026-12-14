@@ -2433,8 +2433,20 @@ async function generateDailyAnalyses(env: Env) {
   for (const sport of orderedAnalysisSports) {
     let analysisProvider = "Sources gratuites";
     try {
-      const existing = await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate, sport).first<{ id: string }>();
-      if (existing) continue;
+      let existing: {id:string}|null=null;
+      if(env.NEON_DATABASE_URL) {
+        try {
+          const sql=neon(env.NEON_DATABASE_URL);
+          const rows=await sql`SELECT id FROM sport_daily_analyses WHERE analysis_date=${analysisDate} AND sport=${sport} LIMIT 1`;
+          existing=(rows[0] as {id:string}|undefined)??null;
+        } catch(error) {
+          if(!isTransientDatabaseFailure(error)) throw error;
+          existing=await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate,sport).first<{id:string}>();
+        }
+      } else {
+        existing=await env.DB.prepare("SELECT id FROM sport_daily_analyses WHERE analysis_date = ? AND sport = ?").bind(analysisDate,sport).first<{id:string}>();
+      }
+      if(existing) continue;
       let sourceMatches: FeedMatch[] = [];
       if (LIVE_SPORTS.has(sport)) {
         const feed = await fetchWithTimeout("https://sportscore.com/api/widget/matches/?sport=" + sport + "&limit=50&src=myteck-sport", { headers: { Accept: "application/json" } });

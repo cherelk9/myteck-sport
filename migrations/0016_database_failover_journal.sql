@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS database_failover_state (
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT OR IGNORE INTO database_failover_state (id, mode, neon_healthy, updated_at)
-VALUES (1, 'neon_primary', 0, CURRENT_TIMESTAMP);
+VALUES (1, 'd1_fallback', 0, CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS database_sync_journal (
   operation_id TEXT PRIMARY KEY, entity TEXT NOT NULL, row_key TEXT NOT NULL,
   operation TEXT NOT NULL CHECK (operation IN ('insert', 'update', 'delete')),

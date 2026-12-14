@@ -1038,7 +1038,7 @@ export default {
       // The competition directory changes only when fixture/provider data changes.
       // Reuse the shared edge cache across page refreshes instead of re-running
       // the aggregate JOIN against D1 on every visit.
-      const cacheKey = "m-sports:competition-directory:v1:" + sport;
+      const cacheKey = "m-sports:competition-directory:v2:" + sport;
       let cached: string | null = null;
       // KV is an optimization only: if it is unavailable, continue to D1.
       try { cached = await env.CACHE.get(cacheKey); }
@@ -1086,7 +1086,7 @@ export default {
       const league=leagueRaw.toLowerCase();
       const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
-      const cacheKey="m-sports:picks:v6:"+sport+":"+encodeURIComponent(leagueRaw);
+      const cacheKey="m-sports:picks:v7:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL) {

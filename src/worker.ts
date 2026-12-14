@@ -561,11 +561,12 @@ export default {
             console.warn("Neon sports catalogue unavailable; using D1 fallback", String(error));
           }
         }
-        if (!rows.length) {
-          const result = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all<{id:string;name:string;slug:string}>();
-          rows = result.results ?? [];
-        }
-        const body = JSON.stringify({ sports: rows, source: env.NEON_DATABASE_URL && rows.length ? "neon" : "d1-fallback" });
+        const legacy = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all<{id:string;name:string;slug:string}>();
+        // During reconciliation, retain D1-only catalog rows while preferring Neon for matching IDs.
+        const mergedSports = new Map((legacy.results ?? []).map(row => [row.id, row]));
+        for (const row of rows) mergedSports.set(row.id, row);
+        rows = [...mergedSports.values()].sort((left,right)=>left.name.localeCompare(right.name));
+        const body = JSON.stringify({ sports: rows, source: env.NEON_DATABASE_URL ? "neon+d1-reconciliation-read" : "d1-fallback" });
         await env.CACHE.put(sportsCacheKey, body, { expirationTtl: 86400 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
@@ -1000,10 +1001,11 @@ export default {
             console.warn("Neon competition directory unavailable; using D1 fallback", sport, String(error));
           }
         }
-        if (!competitionRows.length) {
-          const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
-          competitionRows = legacy.results ?? [];
-        }
+        const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
+        // Keep D1-only competitions visible until row-level reconciliation is complete.
+        const mergedCompetitions = new Map((legacy.results ?? []).map(row => [row.id, row]));
+        for (const row of competitionRows) mergedCompetitions.set(row.id, row);
+        competitionRows = [...mergedCompetitions.values()].sort((left,right)=>left.name.localeCompare(right.name));
         const competitions = competitionRows.map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: Number(row.fixture_count) }));
         const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
@@ -1051,10 +1053,11 @@ export default {
             console.warn("Neon fixture catalogue unavailable; using D1 fallback", sport, String(error));
           }
         }
-        if (!fixtureRows.length) {
-          const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
-          fixtureRows = legacy.results ?? [];
-        }
+        const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
+        // Union by stable fixture ID. Neon wins duplicate IDs; D1-only rows are preserved.
+        const mergedFixtures = new Map((legacy.results ?? []).map(row => [row.id, row]));
+        for (const row of fixtureRows) mergedFixtures.set(row.id, row);
+        fixtureRows = [...mergedFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
         const fixtures = { results: fixtureRows };
         // Neon is the primary source for the active M Sports model. D1 is retained
         // as a compatibility fallback if Neon is unavailable or has no published

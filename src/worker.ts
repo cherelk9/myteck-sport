@@ -2721,8 +2721,21 @@ async function generateDailyAnalyses(env: Env) {
         await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:status,generatedAt:new Date().toISOString()});
         continue;
       }
-      const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
-      const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      let ratingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+      if (env.NEON_DATABASE_URL) {
+        try {
+          const storedRatings = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1500);
+          ratingRows = storedRatings.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches}));
+        } catch (error) {
+          if (!isTransientDatabaseFailure(error)) throw error;
+          console.warn("Neon ratings unavailable; using D1 relay for daily analysis", String(error));
+        }
+      }
+      if (!ratingRows.length) {
+        const fallbackRatings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+        ratingRows = fallbackRatings.results ?? [];
+      }
+      const ratingFor = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
         const prediction = buildPrediction({

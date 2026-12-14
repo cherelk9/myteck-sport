@@ -3491,7 +3491,7 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
         sport:selectedSport,
         run:{
           id:runId,startedAt,completedAt:trained.trainedAt,
-          source:(syncSport||"football")+" · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
+          source:selectedSport+" · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
           sampleCount:trained.sampleCount,trainCount:trained.trainCount,
           validationCount:trained.validationCount,
           accuracyPct:validationIsLargeEnough?trained.accuracyPct:null,

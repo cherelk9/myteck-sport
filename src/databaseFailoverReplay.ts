@@ -28,6 +28,28 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+type DailyAnalysisPayload = { id:string; analysisDate:string; sport:string; provider:string; matchCount:number; analysisText:string; generatedAt:string };
+
+async function replayDailyAnalysis(databaseUrl: string, record: JournalRecord): Promise<void> {
+  const sql=neon(databaseUrl);
+  const payload=record.payload as unknown as DailyAnalysisPayload;
+  if (!payload.id || !payload.analysisDate || !payload.sport || typeof payload.analysisText!=="string") {
+    throw new Error("Invalid sport_daily_analyses journal payload");
+  }
+  const payloadHash=await sha256Hex(JSON.stringify(record.payload));
+  await sql.transaction([
+    sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+      VALUES (${record.operationId},'sport_daily_analyses',${record.rowKey},${payloadHash})
+      ON CONFLICT (operation_id) DO NOTHING`,
+    sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+      VALUES (${payload.id},${payload.analysisDate},${payload.sport},${payload.provider},${payload.matchCount},${payload.analysisText},${payload.generatedAt})
+      ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
+        match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`
+  ]);
+  const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+  if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash) throw new Error("Daily analysis operation receipt hash mismatch");
+}
+
 async function replayPrediction(databaseUrl: string, record: JournalRecord): Promise<void> {
   const sql = neon(databaseUrl);
   const payload = record.payload as unknown as PredictionPayload;
@@ -122,13 +144,14 @@ export async function replayPendingSportsJournal(
   for (const record of records) {
     try {
       await markFallbackWrite(d1, record.operationId, "processing");
-      if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle")) {
+      if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses")) {
         await markFallbackWrite(d1, record.operationId, "conflict", "No approved replay adapter for " + record.entity + "/" + record.operation);
         conflicts++;
         continue;
       }
       if (record.entity === "ai_predictions") await replayPrediction(databaseUrl, record);
-      else await replayProviderFixtureBundle(databaseUrl, record);
+      else if (record.entity === "provider_fixture_bundle") await replayProviderFixtureBundle(databaseUrl, record);
+      else await replayDailyAnalysis(databaseUrl, record);
       await markFallbackWrite(d1, record.operationId, "applied");
       applied++;
     } catch (error) {

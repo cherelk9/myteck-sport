@@ -968,7 +968,7 @@ export default function App() {
   }, [authEmail, authStatus]);
 
   useEffect(() => {
-    if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
+    if (activePage !== "picks" && activePage !== "odds" && activePage !== "selections" && activePage !== "pronostic-ia") return;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
     const restoreCachedPicks = (): string | null => {
       try {
@@ -1857,13 +1857,13 @@ export default function App() {
       </header>
       {(() => {
         const waiting = ((activePage === "home" || activePage === "sport") && loading && Object.keys(items).length === 0)
-          || (activePage === "picks" && picksLoading && picks.length === 0)
+          || ((activePage === "picks" || activePage === "odds") && picksLoading && picks.length === 0)
           || (activePage === "news" && newsLoading && newsArticles.length === 0)
           || (activePage === "stats" && standingsLoading && !standingsPayload)
           || (activePage === "tv" && tvDetailsLoading)
           || (activePage === "analysis" && dailyAnalysisLoading && !dailyAnalysis);
         if (!waiting) return null;
-        const label = activePage === "picks" ? "Analyse des rencontres et probabilités…"
+        const label = activePage === "odds" ? "Chargement des matchs et des cotes…" : activePage === "picks" ? "Analyse des rencontres et probabilités…"
           : activePage === "news" ? "Actualisation des informations sportives…"
           : activePage === "stats" ? "Chargement des statistiques…"
           : activePage === "tv" ? "Préparation du centre de match…"
@@ -1912,7 +1912,7 @@ export default function App() {
         <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
         <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
         <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
-        <button className={activePage === "odds" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("odds"); setSidebarOpen(false); setPicksLeague("all"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Cotes</b><small>Matchs, marchés et prix bookmakers vérifiés</small></div></button>
+        <button className={activePage === "odds" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("odds"); setSidebarOpen(false); setPicksLeague("all"); window.history.pushState({}, "", "/?page=odds&sport="+encodeURIComponent(picksSport)); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Cotes</b><small>Matchs, marchés et prix bookmakers vérifiés</small></div></button>
         <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
         <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
         <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>

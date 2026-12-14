@@ -3479,6 +3479,16 @@ export class SportsScheduler extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = new Date();
     try {
+      // Drain the durable D1 outbox on the recurring scheduler, not only when a
+      // user opens the predictions page. Unregistered entities remain quarantined.
+      if (this.env.NEON_DATABASE_URL) {
+        try {
+          const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, this.env.DB as unknown as D1FailoverDatabase, 100);
+          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", replay);
+        } catch (replayError) {
+          console.warn("Scheduled sports journal replay deferred", String(replayError));
+        }
+      }
       const initialSyncKey = "sports-scheduler:initial-fixtures";
       if (!(await this.env.CACHE.get(initialSyncKey))) {
         await syncScheduledFixtures(this.env);

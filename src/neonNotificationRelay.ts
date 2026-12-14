@@ -144,7 +144,7 @@ export async function replayNeonNotificationOutboxToD1(
 export async function expireD1Notifications(
   db:D1DatabaseLike, cutoffIso:string, operationIdFor:(key:string)=>Promise<string>
 ):Promise<number>{
-  const rows=await db.prepare("SELECT id,event_key FROM sport_notifications WHERE created_at < ? ORDER BY created_at LIMIT 500")
+  const rows=await db.prepare("SELECT id,event_key FROM sport_notifications WHERE created_at IS NULL OR trim(created_at)='' OR datetime(created_at) < datetime(?) ORDER BY created_at LIMIT 500")
     .bind(cutoffIso).all<{id:string;event_key:string}>();
   const expired=rows.results??[];
   if(!expired.length)return 0;

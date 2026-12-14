@@ -1376,6 +1376,17 @@ export default {
 
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       try {
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            const notifications = await sql`SELECT id,sport,kind,title,message,target_url AS href,created_at AS "createdAt"
+              FROM sport_notifications ORDER BY created_at DESC LIMIT 50`;
+            return Response.json({ notifications }, { headers: JSON_HEADERS });
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("Notifications using D1 after Neon outage", String(error));
+          }
+        }
         const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
         return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
       } catch {
@@ -1386,13 +1397,31 @@ export default {
     if (url.pathname === "/api/notifications" && request.method === "DELETE") {
       try {
         const id = (url.searchParams.get("id") || "").trim();
-        if (id) {
-          if (!/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
-          await env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id).run();
-          return Response.json({ deleted: 1, id }, { headers: JSON_HEADERS });
+        if (id && !/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
+        const mutation = id
+          ? env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id)
+          : env.DB.prepare("DELETE FROM sport_notifications");
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            const deleted = id
+              ? await sql`DELETE FROM sport_notifications WHERE id = ${id} RETURNING id`
+              : await sql`DELETE FROM sport_notifications RETURNING id`;
+            await mutation.run().catch(error => console.warn("D1 notification delete mirror deferred; Neon remains primary", String(error)));
+            return Response.json({ deleted: deleted.length, ...(id ? { id } : { all: true }) }, { headers: JSON_HEADERS });
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            const rowKey = id || "*";
+            const operationId = await stableOperationId("sport_notifications|delete|" + rowKey + "|" + (id ? "one" : "all"));
+            await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+              operationId, entity: "sport_notifications", rowKey, operation: "delete",
+              payload: id ? { id } : { all: true }
+            });
+            return Response.json({ deleted: id ? 1 : 0, ...(id ? { id } : { all: true }), pendingSync: true }, { headers: JSON_HEADERS });
+          }
         }
-        const result = await env.DB.prepare("DELETE FROM sport_notifications").run();
-        return Response.json({ deleted: result.meta?.changes ?? 0, all: true }, { headers: JSON_HEADERS });
+        const result = await mutation.run();
+        return Response.json({ deleted: result.meta?.changes ?? 0, ...(id ? { id } : { all: true }) }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Suppression des notifications impossible." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -2380,9 +2409,31 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();
-  const inserted = await env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, sport, eventKey, kind, title, message, targetUrl).run();
-  const created = (inserted.meta?.changes ?? 0) > 0;
+  const payload = { id, sport, eventKey, kind, title, message, targetUrl };
+  const mutation = env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, sport, eventKey, kind, title, message, targetUrl);
+  let created = false;
+  if (env.NEON_DATABASE_URL) {
+    try {
+      const sql = neon(env.NEON_DATABASE_URL);
+      const rows = await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
+        VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
+        ON CONFLICT (event_key) DO NOTHING RETURNING id`;
+      created = rows.length > 0;
+      await mutation.run().catch(error => console.warn("D1 notification mirror deferred; Neon remains primary", String(error)));
+    } catch (error) {
+      if (!isTransientDatabaseFailure(error)) throw error;
+      const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
+      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+        operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
+        payload: payload as unknown as Record<string, unknown>
+      });
+      created = true;
+    }
+  } else {
+    const inserted = await mutation.run();
+    created = (inserted.meta?.changes ?? 0) > 0;
+  }
   if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
   return created;
 }

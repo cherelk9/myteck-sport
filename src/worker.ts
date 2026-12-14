@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
-import { appendFallbackWrites, isTransientDatabaseFailure, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
+import { appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
@@ -2646,8 +2646,15 @@ async function syncNewsEvents(env: Env) {
 
 type PersistableFixture = Record<string, unknown>;
 
+type ProviderFixtureBundle = {
+  competition:{id:string;sportId:string;name:string;country:string|null;provider:string;providerCompetitionId:string};
+  homeTeam:{id:string;sportId:string;name:string;shortName:string|null;logoUrl:string|null;provider:string;providerTeamId:string};
+  awayTeam:{id:string;sportId:string;name:string;shortName:string|null;logoUrl:string|null;provider:string;providerTeamId:string};
+  fixture:{id:string;competitionId:string;sportId:string;homeTeamId:string;awayTeamId:string;startsAt:string;status:string;homeScore:number|null;awayScore:number|null;provider:string;providerFixtureId:string};
+};
 async function persistProviderFixtures(env: Env, sport: string, provider: string, fixtures: unknown[]) {
   const statements: D1PreparedStatement[] = [];
+  const bundles: Array<{bundle:ProviderFixtureBundle;entry:FallbackWrite;mutations:D1PreparedStatement[]}> = [];
   for (const item of fixtures) {
     if (!item || typeof item !== "object") continue;
     const fixture = item as PersistableFixture;
@@ -2655,9 +2662,7 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
     const teams = feedTeams(fixture);
     if (!rawFixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
     // ESPN IDs are only unique inside an ESPN sport namespace, while our D1 unique keys are provider-wide.
-    // Prefix those external IDs with the sport to prevent cross-sport collisions and dangling foreign keys.
     const fixtureId = provider === "ESPN" ? sport + ":" + rawFixtureId : rawFixtureId;
-
     const competitionName = feedText(fixture.competition ?? fixture.strLeague ?? fixture.league, "Compétition non précisée").slice(0, 160);
     const rawCompetitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
     const competitionProviderId = provider === "ESPN" ? sport + ":" + rawCompetitionProviderId : rawCompetitionProviderId;
@@ -2681,28 +2686,72 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
       const parsed = Number(value);
       return value === null || value === undefined || value === "" || !Number.isFinite(parsed) ? null : parsed;
     };
-    const homeScore = scoreNumber(fixture.home_score ?? fixture.home_goals ?? fixture.intHomeScore ?? fixture.score_home);
-    const awayScore = scoreNumber(fixture.away_score ?? fixture.away_goals ?? fixture.intAwayScore ?? fixture.score_away);
     const homeLogo = feedText(fixture.home_team_logo ?? fixture.strHomeTeamBadge ?? fixture.homeLogo, "");
     const awayLogo = feedText(fixture.away_team_logo ?? fixture.strAwayTeamBadge ?? fixture.awayLogo, "");
     const country = feedText(fixture.country ?? fixture.strCountry, "");
-    statements.push(
+    const homeShortName = feedText(fixture.home_team_short, "").slice(0,30)||null;
+    const awayShortName = feedText(fixture.away_team_short, "").slice(0,30)||null;
+    const homeScore = scoreNumber(fixture.home_score ?? fixture.home_goals ?? fixture.intHomeScore ?? fixture.score_home);
+    const awayScore = scoreNumber(fixture.away_score ?? fixture.away_goals ?? fixture.intAwayScore ?? fixture.score_away);
+    const row: ProviderFixtureBundle = {
+      competition:{id:competitionId,sportId:sport,name:competitionName,country:country||null,provider,providerCompetitionId:competitionProviderId},
+      homeTeam:{id:homeId,sportId:sport,name:teams.home.slice(0,120),shortName:homeShortName,logoUrl:homeLogo||null,provider,providerTeamId:homeProviderId},
+      awayTeam:{id:awayId,sportId:sport,name:teams.away.slice(0,120),shortName:awayShortName,logoUrl:awayLogo||null,provider,providerTeamId:awayProviderId},
+      fixture:{id:sport+":"+provider+":fixture:"+fixtureId,competitionId,sportId:sport,homeTeamId:homeId,awayTeamId:awayId,startsAt,status,homeScore,awayScore,provider,providerFixtureId:fixtureId}
+    };
+    const mutations = [
       env.DB.prepare("INSERT INTO competitions (id, sport_id, name, country, provider, provider_competition_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_competition_id) DO UPDATE SET name = excluded.name, country = excluded.country")
-        .bind(competitionId, sport, competitionName, country || null, provider, competitionProviderId),
+        .bind(row.competition.id,row.competition.sportId,row.competition.name,row.competition.country,row.competition.provider,row.competition.providerCompetitionId),
       env.DB.prepare("INSERT INTO teams (id, sport_id, name, short_name, logo_url, provider, provider_team_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_team_id) DO UPDATE SET name = excluded.name, logo_url = COALESCE(excluded.logo_url, teams.logo_url)")
-        .bind(homeId, sport, teams.home.slice(0, 120), feedText(fixture.home_team_short, "").slice(0, 30) || null, homeLogo || null, provider, homeProviderId),
+        .bind(row.homeTeam.id,row.homeTeam.sportId,row.homeTeam.name,row.homeTeam.shortName,row.homeTeam.logoUrl,row.homeTeam.provider,row.homeTeam.providerTeamId),
       env.DB.prepare("INSERT INTO teams (id, sport_id, name, short_name, logo_url, provider, provider_team_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, provider_team_id) DO UPDATE SET name = excluded.name, logo_url = COALESCE(excluded.logo_url, teams.logo_url)")
-        .bind(awayId, sport, teams.away.slice(0, 120), feedText(fixture.away_team_short, "").slice(0, 30) || null, awayLogo || null, provider, awayProviderId),
+        .bind(row.awayTeam.id,row.awayTeam.sportId,row.awayTeam.name,row.awayTeam.shortName,row.awayTeam.logoUrl,row.awayTeam.provider,row.awayTeam.providerTeamId),
       env.DB.prepare("INSERT INTO fixtures (id, competition_id, sport_id, home_team_id, away_team_id, starts_at, status, home_score, away_score, provider, provider_fixture_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(provider, provider_fixture_id) DO UPDATE SET competition_id = excluded.competition_id, home_team_id = excluded.home_team_id, away_team_id = excluded.away_team_id, starts_at = excluded.starts_at, status = excluded.status, home_score = excluded.home_score, away_score = excluded.away_score, updated_at = CURRENT_TIMESTAMP")
-        .bind(sport + ":" + provider + ":fixture:" + fixtureId, competitionId, sport, homeId, awayId, startsAt, status, homeScore, awayScore, provider, fixtureId)
-    );
+        .bind(row.fixture.id,row.fixture.competitionId,row.fixture.sportId,row.fixture.homeTeamId,row.fixture.awayTeamId,row.fixture.startsAt,row.fixture.status,row.fixture.homeScore,row.fixture.awayScore,row.fixture.provider,row.fixture.providerFixtureId)
+    ];
+    statements.push(...mutations);
+    const rowKey=row.fixture.id;
+    const operationId=await stableOperationId("provider_fixture_bundle|"+rowKey+"|"+JSON.stringify(row));
+    bundles.push({bundle:row,mutations,entry:{operationId,entity:"provider_fixture_bundle",rowKey,operation:"insert",payload:row as unknown as Record<string,unknown>}});
   }
-  for (let index = 0; index < statements.length; index += 80) {
-    await env.DB.batch(statements.slice(index, index + 80));
+
+  if (env.NEON_DATABASE_URL && bundles.length) {
+    try {
+      const sql=neon(env.NEON_DATABASE_URL);
+      // Batch several complete fixture bundles per HTTP transaction to avoid
+      // one round-trip per match while preserving FK order and atomic receipts.
+      for (let offset=0;offset<bundles.length;offset+=12) {
+        const group=bundles.slice(offset,offset+12);
+        const queries = group.flatMap(({bundle,entry})=>[
+          sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+            VALUES (${entry.operationId},'provider_fixture_bundle',${entry.rowKey},${await stableOperationId(JSON.stringify(bundle))})
+            ON CONFLICT (operation_id) DO NOTHING`,
+          sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
+            VALUES (${bundle.competition.id},${bundle.competition.sportId},${bundle.competition.name},${bundle.competition.country},${bundle.competition.provider},${bundle.competition.providerCompetitionId})
+            ON CONFLICT (provider,provider_competition_id) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country`,
+          sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+            VALUES (${bundle.homeTeam.id},${bundle.homeTeam.sportId},${bundle.homeTeam.name},${bundle.homeTeam.shortName},${bundle.homeTeam.logoUrl},${bundle.homeTeam.provider},${bundle.homeTeam.providerTeamId})
+            ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+          sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+            VALUES (${bundle.awayTeam.id},${bundle.awayTeam.sportId},${bundle.awayTeam.name},${bundle.awayTeam.shortName},${bundle.awayTeam.logoUrl},${bundle.awayTeam.provider},${bundle.awayTeam.providerTeamId})
+            ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+          sql`INSERT INTO fixtures (id,competition_id,sport_id,home_team_id,away_team_id,starts_at,status,home_score,away_score,provider,provider_fixture_id,updated_at)
+            VALUES (${bundle.fixture.id},${bundle.fixture.competitionId},${bundle.fixture.sportId},${bundle.fixture.homeTeamId},${bundle.fixture.awayTeamId},${bundle.fixture.startsAt},${bundle.fixture.status},${bundle.fixture.homeScore},${bundle.fixture.awayScore},${bundle.fixture.provider},${bundle.fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
+            ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
+        ]);
+        await sql.transaction(queries);
+      }
+      for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+    } catch (error) {
+      if (!isTransientDatabaseFailure(error)) throw error;
+      console.warn("Neon provider fixture write unavailable; persisting D1 fallback journal",sport,provider,String(error));
+      await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase,bundles.map(({mutations,entry})=>({mutations:mutations as unknown as D1FailoverStatement[],entry})));
+    }
+  } else {
+    for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
   }
   // Provider fixture writes can change competition membership/counts.
-  // Invalidate only this sport's directory; unrelated sports stay cached.
-  await env.CACHE.delete("m-sports:competition-directory:v1:" + sport).catch(() => undefined);
+  await env.CACHE.delete("m-sports:competition-directory:v2:" + sport).catch(() => undefined);
 }
 
 async function syncScheduledFixtures(env: Env) {

@@ -28,6 +28,47 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+type NotificationPayload = { id:string; sport:string; eventKey:string; kind:string; title:string; message:string; targetUrl:string };
+
+async function replayNotification(databaseUrl: string, record: JournalRecord): Promise<void> {
+  const sql = neon(databaseUrl);
+  if (record.operation === "insert") {
+    const payload = record.payload as unknown as NotificationPayload;
+    if (!payload.id || !payload.eventKey || !payload.sport || !payload.title) throw new Error("Invalid sport_notifications insert payload");
+    const payloadHash = await sha256Hex(JSON.stringify(record.payload));
+    await sql`WITH receipt AS (
+      INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+      VALUES (${record.operationId},'sport_notifications',${record.rowKey},${payloadHash})
+      ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+        WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256
+      RETURNING operation_id
+    )
+    INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
+    SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},CURRENT_TIMESTAMP::text
+    FROM receipt ON CONFLICT (event_key) DO NOTHING`;
+    const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+    if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification insert receipt hash mismatch");
+    return;
+  }
+  if (record.operation === "delete") {
+    const payload = record.payload as {id?:string;all?:boolean};
+    const payloadHash = await sha256Hex(JSON.stringify(record.payload));
+    await sql`WITH receipt AS (
+      INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+      VALUES (${record.operationId},'sport_notifications',${record.rowKey},${payloadHash})
+      ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+        WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256
+      RETURNING operation_id
+    )
+    DELETE FROM sport_notifications WHERE EXISTS (SELECT 1 FROM receipt)
+      AND (${payload.all === true} OR id=${payload.id ?? ""})`;
+    const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+    if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification delete receipt hash mismatch");
+    return;
+  }
+  throw new Error("Unsupported sport_notifications operation");
+}
+
 type DailyAnalysisPayload = { id:string; analysisDate:string; sport:string; provider:string; matchCount:number; analysisText:string; generatedAt:string };
 
 async function replayDailyAnalysis(databaseUrl: string, record: JournalRecord): Promise<void> {
@@ -192,12 +233,12 @@ export async function replayPendingSportsJournal(
   for (const record of records) {
     try {
       await markFallbackWrite(d1, record.operationId, "processing");
-      if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses")) {
+      if (record.entity === "sport_notifications") await replayNotification(databaseUrl, record);
+      else if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses")) {
         await markFallbackWrite(d1, record.operationId, "conflict", "No approved replay adapter for " + record.entity + "/" + record.operation);
         conflicts++;
         continue;
-      }
-      if (record.entity === "ai_predictions") await replayPrediction(databaseUrl, record);
+      } else if (record.entity === "ai_predictions") await replayPrediction(databaseUrl, record);
       else if (record.entity === "provider_fixture_bundle") await replayProviderFixtureBundle(databaseUrl, record);
       else await replayDailyAnalysis(databaseUrl, record);
       await markFallbackWrite(d1, record.operationId, "applied");

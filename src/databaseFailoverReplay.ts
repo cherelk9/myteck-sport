@@ -200,6 +200,43 @@ async function replayModelSnapshot(databaseUrl:string,record:JournalRecord):Prom
  if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash)throw new Error("Model snapshot receipt hash mismatch");
 }
 
+type TrainingFixtureBatchPayload = {
+  fixtures:Array<{id:string;sport:string;competition:string;home:string;away:string;startsAt:string;homeScore:number;awayScore:number;source:string}>;
+};
+async function replayTrainingFixtureBatch(databaseUrl:string,record:JournalRecord):Promise<void>{
+ const sql=neon(databaseUrl);
+ const payload=record.payload as unknown as TrainingFixtureBatchPayload;
+ if(!Array.isArray(payload.fixtures)||!payload.fixtures.length||payload.fixtures.some(row=>!row.id||!row.sport||!row.home||!row.away||!row.startsAt||!Number.isFinite(row.homeScore)||!Number.isFinite(row.awayScore))){
+  throw new Error("Invalid m_sports_training_fixture_batch payload");
+ }
+ const payloadHash=await sha256Hex(JSON.stringify(record.payload));
+ const rows=payload.fixtures.map(row=>({fixture_key:row.id,sport:row.sport,competition:row.competition,home_team:row.home,away_team:row.away,starts_at:row.startsAt,home_score:row.homeScore,away_score:row.awayScore,source:row.source}));
+ await sql.transaction([
+  sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+    VALUES (${record.operationId},'m_sports_training_fixture_batch',${record.rowKey},${payloadHash})
+    ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+    WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256`,
+  sql`INSERT INTO m_sports_training_fixtures
+    (fixture_key,sport,competition,home_team,away_team,starts_at,home_score,away_score,source)
+    SELECT x.fixture_key,x.sport,x.competition,x.home_team,x.away_team,x.starts_at,x.home_score,x.away_score,x.source
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+      AS x(fixture_key text,sport text,competition text,home_team text,away_team text,starts_at text,home_score integer,away_score integer,source text)
+    WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
+    ON CONFLICT (fixture_key) DO NOTHING`
+ ]);
+ const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
+ if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash)throw new Error("Training fixture batch receipt hash mismatch");
+ const mismatches=await sql`SELECT x.fixture_key FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+   AS x(fixture_key text,sport text,competition text,home_team text,away_team text,starts_at text,home_score integer,away_score integer,source text)
+   JOIN m_sports_training_fixtures f USING(fixture_key)
+   WHERE f.sport IS DISTINCT FROM x.sport OR f.competition IS DISTINCT FROM x.competition
+     OR f.home_team IS DISTINCT FROM x.home_team OR f.away_team IS DISTINCT FROM x.away_team
+     OR f.starts_at IS DISTINCT FROM x.starts_at OR f.home_score IS DISTINCT FROM x.home_score
+     OR f.away_score IS DISTINCT FROM x.away_score OR f.source IS DISTINCT FROM x.source
+   LIMIT 1` as unknown as Array<{fixture_key:string}>;
+ if(mismatches.length)throw new Error("Training fixture key collision with different row content: "+mismatches[0].fixture_key);
+}
+
 async function replayProviderFixtureBundle(databaseUrl: string, record: JournalRecord): Promise<void> {
   const sql = neon(databaseUrl);
   const payload = record.payload as unknown as ProviderFixtureBundle;
@@ -255,7 +292,8 @@ export async function replayPendingSportsJournal(
       await markFallbackWrite(d1, record.operationId, "processing");
       if (record.entity === "sport_notifications") await replayNotification(databaseUrl, record);
       else if (record.entity === "m_sports_model_snapshot") await replayModelSnapshot(databaseUrl, record);
-      else if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses")) {
+      else if (record.entity === "m_sports_training_fixture_batch") await replayTrainingFixtureBatch(databaseUrl, record);
+      else if (record.operation === "delete" || (record.entity !== "ai_predictions" && record.entity !== "provider_fixture_bundle" && record.entity !== "sport_daily_analyses" && record.entity !== "m_sports_training_fixture_batch")) {
         await markFallbackWrite(d1, record.operationId, "conflict", "No approved replay adapter for " + record.entity + "/" + record.operation);
         conflicts++;
         continue;

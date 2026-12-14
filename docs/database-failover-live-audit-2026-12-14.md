@@ -64,3 +64,50 @@ Both databases contain unique records not reflected in the other. A safe reconci
 ## Gate before cutover
 
 Do not switch production to Neon until all sports routes use the repository layer, every fallback mutation writes a journal entry atomically, all journal entities have replay adapters with transactional receipts, key/content reconciliation is complete, and outage/recovery tests pass in both directions. A successful build alone is not sufficient.
+
+
+## Controlled reconciliation checkpoint — 2026-12-14 (not deployed)
+
+The following additive / timestamp-aware reconciliation was performed against production D1 and Neon. No production rows were deleted or truncated.
+
+### Verified aligned tables
+
+| Table | D1 | Neon | Result |
+|---|---:|---:|---|
+| sports | 20 | 20 | Counts aligned |
+| competitions | 53 | 53 | Keys and business fields aligned |
+| teams | 438 | 438 | Keys and business fields aligned |
+| fixtures | 336 | 336 | Keys, match fields and updated_at aligned |
+| ai_predictions | 112 | 112 | prediction_key and business fields aligned |
+| sport_daily_analyses | 68 | 68 | IDs and full content aligned |
+| m_sports_training_runs | 84 | 84 | IDs aligned |
+
+Additional checks:
+- 1 D1-only competition, 6 teams and 3 fixtures were added to Neon without replacing existing records.
+- 22 fixture result/status records were refreshed in Neon only where D1's updated_at was newer. A subsequent comparison confirmed the fixture fields and updated_at values match.
+- 8 D1-only daily analyses were copied to Neon; a full content comparison then matched all 68 records.
+- 21 Neon-only training-run records were copied to D1; IDs now match.
+- 27 older D1 prediction versions were archived before being updated from newer Neon records. Four same-version/same-time conflicts were also archived and resolved in favor of Neon, the designated primary.
+- The old D1 prediction versions are retained in ai_predictions_reconciliation_archive. The reconciliation ledger is retained in ai_predictions_reconciliation_conflicts with resolved status.
+- 27 superseded D1 model-state values were archived before timestamp-aware updates. All overlapping state keys now match; the D1-only training_requested_football control key was deliberately preserved.
+- D1's team-rating keys are a subset of Neon for the shared sports checked; rating and match values match. Neon has additional sports/ratings.
+
+### Still not fully reconciled
+
+| Table | D1 | Neon | Remaining limitation |
+|---|---:|---:|---|
+| m_sports_team_ratings | 1,622 | 2,811 | D1 is a verified subset for shared sports; Neon has additional rows/sports |
+| m_sports_training_fixtures | 235,313 | 262,314 | D1 contains 3 sports, Neon 7; sampled D1 keys exist in Neon, but a full key/content comparison has not completed |
+| sport_notifications | 780 | 1,535 | Historical notification sets are still divergent; they are not yet fully reconciled |
+| push_subscriptions | 1 | 0 | D1 remains the authority; do not copy push endpoints blindly |
+
+D1's database_sync_journal currently has zero pending entries. The journal and Neon receipt schema are additive prerequisites, not proof of a completed two-way cutover.
+
+### Code and rollout status
+
+- Cotes UI now includes the complete upcoming-match market list, including matches for which the model abstains. It is in this branch only.
+- Live bookmaker odds remain unavailable unless API_SPORTS_KEY or THE_ODDS_API_KEY is configured. Fair model odds are not bookmaker prices.
+- Replay adapters now cover provider fixture bundles, predictions, daily analyses, notifications (including snapshot-safe delete-all), and trained model snapshots.
+- Model snapshot replay is timestamp-aware and receipt-gated. Notification delete-all replays only the exact IDs captured at deletion time.
+- CI passed on the latest PR head recorded at this checkpoint. Production deployment was not performed; the latest confirmed Worker deployment remains 2026-12-13 07:56:34 UTC.
+- The PR remains a draft. Do not merge or deploy until the remaining training-fixture comparison, notification policy, Neon-to-D1 recovery path, and two-direction failure/recovery tests are complete.

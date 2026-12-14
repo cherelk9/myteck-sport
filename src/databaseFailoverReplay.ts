@@ -37,15 +37,18 @@ async function replayDailyAnalysis(databaseUrl: string, record: JournalRecord): 
     throw new Error("Invalid sport_daily_analyses journal payload");
   }
   const payloadHash=await sha256Hex(JSON.stringify(record.payload));
-  await sql.transaction([
-    sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+  await sql`WITH receipt AS (
+      INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
       VALUES (${record.operationId},'sport_daily_analyses',${record.rowKey},${payloadHash})
-      ON CONFLICT (operation_id) DO NOTHING`,
-    sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
-      VALUES (${payload.id},${payload.analysisDate},${payload.sport},${payload.provider},${payload.matchCount},${payload.analysisText},${payload.generatedAt})
-      ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
-        match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`
-  ]);
+      ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+        WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256
+      RETURNING operation_id
+    )
+    INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+    SELECT ${payload.id},${payload.analysisDate},${payload.sport},${payload.provider},${payload.matchCount},${payload.analysisText},${payload.generatedAt}
+    FROM receipt
+    ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
+      match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
   const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
   if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash) throw new Error("Daily analysis operation receipt hash mismatch");
 }

@@ -22,7 +22,7 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function replayPrediction(sql: ReturnType<typeof neon>, record: JournalRecord): Promise<void> {
+async function replayPrediction<T extends ReturnType<typeof neon>>(sql: T, record: JournalRecord): Promise<void> {
   const payload = record.payload as unknown as PredictionPayload;
   if (!payload.id || !payload.predictionKey || !payload.sport || !payload.game || !payload.market) {
     throw new Error("Invalid ai_predictions journal payload");
@@ -62,7 +62,7 @@ async function replayPrediction(sql: ReturnType<typeof neon>, record: JournalRec
     WHERE EXCLUDED.odds_updated_at IS NOT NULL
       AND (ai_predictions.odds_updated_at IS NULL
         OR ai_predictions.odds_updated_at < EXCLUDED.odds_updated_at)`;
-  const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id = ${record.operationId} LIMIT 1`;
+  const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id = ${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
   if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) {
     throw new Error("Journal operation id already exists with a different payload hash");
   }

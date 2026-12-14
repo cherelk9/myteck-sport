@@ -4,14 +4,15 @@
  */
 export type DatabaseMode = "neon_primary" | "d1_fallback" | "reconciling";
 export type JournalStatus = "pending" | "processing" | "applied" | "conflict";
+export interface D1FailoverStatement {
+  bind(...values: unknown[]): D1FailoverStatement;
+  run(): Promise<unknown>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+}
 export interface D1FailoverDatabase {
-  prepare(query: string): {
-    bind(...values: unknown[]): {
-      run(): Promise<unknown>;
-      all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-      first<T = Record<string, unknown>>(): Promise<T | null>;
-    };
-  };
+  prepare(query: string): D1FailoverStatement;
+  batch(statements: D1FailoverStatement[]): Promise<unknown[]>;
 }
 export interface FailoverState {
   mode: DatabaseMode; neonHealthy: boolean;
@@ -50,7 +51,7 @@ export async function readFailoverState(db: D1FailoverDatabase): Promise<Failove
   const row = await db.prepare(
     "SELECT mode, neon_healthy, last_neon_success_at, last_neon_failure_at, updated_at FROM database_failover_state WHERE id = 1"
   ).bind().first<Record<string, unknown>>();
-  if (!row) return { mode: "neon_primary", neonHealthy: false, lastNeonSuccessAt: null, lastNeonFailureAt: null, updatedAt: new Date(0).toISOString() };
+  if (!row) return { mode: "d1_fallback", neonHealthy: false, lastNeonSuccessAt: null, lastNeonFailureAt: null, updatedAt: new Date(0).toISOString() };
   const mode = String(row.mode);
   return {
     mode: mode === "d1_fallback" || mode === "reconciling" ? mode : "neon_primary",
@@ -70,13 +71,14 @@ export async function persistFailoverState(db: D1FailoverDatabase, mode: Databas
       updated_at = excluded.updated_at`)
     .bind(mode, neonHealthy ? 1 : 0, neonHealthy ? checkedAt : null, neonHealthy ? null : checkedAt, checkedAt).run();
 }
-/** Call in the same D1 batch/transaction as the fallback data mutation. */
-export async function appendFallbackWrite(db: D1FailoverDatabase, entry: FallbackWrite): Promise<void> {
+/** Atomically commit the D1 fallback mutation and its replay journal entry. */
+export async function appendFallbackWrite(db: D1FailoverDatabase, mutation: D1FailoverStatement, entry: FallbackWrite): Promise<void> {
   if (!entry.operationId || !entry.entity || !entry.rowKey) throw new Error("Stable operationId, entity and rowKey are required");
-  await db.prepare(`INSERT INTO database_sync_journal
+  const journal = db.prepare(`INSERT INTO database_sync_journal
     (operation_id, entity, row_key, operation, payload_json, status, attempts, created_at)
     VALUES (?, ?, ?, ?, ?, 'pending', 0, ?) ON CONFLICT(operation_id) DO NOTHING`)
-    .bind(entry.operationId, entry.entity, entry.rowKey, entry.operation, JSON.stringify(entry.payload), entry.createdAt ?? new Date().toISOString()).run();
+    .bind(entry.operationId, entry.entity, entry.rowKey, entry.operation, JSON.stringify(entry.payload), entry.createdAt ?? new Date().toISOString());
+  await db.batch([mutation, journal]);
 }
 export async function listPendingFallbackWrites(db: D1FailoverDatabase, limit = 100): Promise<JournalRecord[]> {
   const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));

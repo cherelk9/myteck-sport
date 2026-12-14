@@ -2486,41 +2486,24 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
   const mutation = env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)")
     .bind(record.id,record.analysisDate,record.sport,record.provider,record.matchCount,record.analysisText,record.generatedAt);
   if (env.NEON_DATABASE_URL) {
-    const operationId=await stableOperationId("sport_daily_analyses|"+record.analysisDate+"|"+record.sport+"|"+record.generatedAt);
-    const rowKey=record.analysisDate+"|"+record.sport;
-    const payloadJson=JSON.stringify(record);
-    const payloadHash=await stableOperationId(payloadJson);
+    const operationId = await stableOperationId("sport_daily_analyses|" + record.analysisDate + "|" + record.sport + "|" + record.generatedAt);
+    const rowKey = record.analysisDate + "|" + record.sport;
     try {
-      const sql=neon(env.NEON_DATABASE_URL);
-      // AI analysis is a heavy workload: Neon stores it first. The reverse
-      // outbox is committed in the same transaction as the Neon row.
-      await sql.transaction([
-        sql`INSERT INTO database_sync_outbox(operation_id,entity,operation,row_key,payload_json,status)
-          VALUES (\${operationId},'sport_daily_analyses','update',\${rowKey},\${payloadJson}::jsonb,'pending')
-          ON CONFLICT(operation_id) DO NOTHING`,
-        sql`INSERT INTO database_sync_receipts(operation_id,entity,row_key,payload_sha256)
-          VALUES (\${operationId},'sport_daily_analyses',\${rowKey},\${payloadHash})
-          ON CONFLICT(operation_id) DO NOTHING`,
-        sql`INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
-          VALUES (\${record.id},\${record.analysisDate},\${record.sport},\${record.provider},\${record.matchCount},\${record.analysisText},\${record.generatedAt})
-          ON CONFLICT(analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
-            match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at
-          WHERE COALESCE(NULLIF(sport_daily_analyses.generated_at,'')::timestamptz,'epoch'::timestamptz)
-            <= EXCLUDED.generated_at::timestamptz`
-      ]);
-      try {
-        await mutation.run();
-      } catch (d1Error) {
-        // Neon has the durable row and reverse outbox; D1 is repaired by the
-        // scheduled replay when its quota/service recovers.
-        console.warn("Daily analysis safely retained in Neon; D1 mirror deferred",String(d1Error));
-      }
+      const sql = neon(env.NEON_DATABASE_URL);
+      // Daily AI analysis is Neon-owned. Avoid duplicating heavy writes into D1.
+      await sql`INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+        VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
+        ON CONFLICT(analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
+          match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at
+        WHERE COALESCE(NULLIF(sport_daily_analyses.generated_at,'')::timestamptz,'epoch'::timestamptz)
+          <= EXCLUDED.generated_at::timestamptz`;
       return;
-    } catch(error) {
-      if(!isTransientDatabaseFailure(error)) throw error;
-      console.warn("Neon daily analysis quota/outage; relaying to D1",String(error));
-      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
-        operationId,entity:"sport_daily_analyses",rowKey,operation:"update",payload:record as unknown as Record<string,unknown>
+    } catch (error) {
+      if (!isTransientDatabaseFailure(error)) throw error;
+      console.warn("Neon daily analysis quota/outage; relaying to D1", String(error));
+      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+        operationId, entity:"sport_daily_analyses", rowKey, operation:"update",
+        payload:record as unknown as Record<string,unknown>
       });
       return;
     }

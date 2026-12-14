@@ -3051,7 +3051,8 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
         }
         await sql.transaction(queries);
       }
-      for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+      // Provider fixtures are bulk sports data owned by Neon. Do not duplicate
+      // every successful ingestion into D1; the D1 journal is used only on fallback.
     } catch (error) {
       if (!isTransientDatabaseFailure(error)) throw error;
       console.warn("Neon provider fixture write unavailable; persisting D1 fallback journal",sport,provider,String(error));

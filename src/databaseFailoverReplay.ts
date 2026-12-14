@@ -91,7 +91,8 @@ async function replayDailyAnalysis(databaseUrl: string, record: JournalRecord): 
     SELECT ${payload.id},${payload.analysisDate},${payload.sport},${payload.provider},${payload.matchCount},${payload.analysisText},${payload.generatedAt}
     FROM receipt
     ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,
-      match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
+      match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at
+    WHERE COALESCE(NULLIF(sport_daily_analyses.generated_at,'')::timestamptz,'epoch'::timestamptz) < EXCLUDED.generated_at::timestamptz`;
   const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
   if(!receipts.length||String(receipts[0].payload_sha256)!==payloadHash) throw new Error("Daily analysis operation receipt hash mismatch");
 }

@@ -77,8 +77,11 @@ export function parseOpenFootballSeason(season: string, league: string, payload:
 function expectedScore(difference: number): number {
   return 1 / (1 + Math.pow(10, -difference / 400));
 }
-function outcome(homeScore: number, awayScore: number): number {
-  return homeScore > awayScore ? 1 : homeScore < awayScore ? 0 : 0.5;
+function homeResult(homeScore: number, awayScore: number, sport: string): number {
+  const direction = getSportModelProfile(sport)?.scoreDirection ?? "higher";
+  const homeWon = direction === "lower" ? homeScore < awayScore : homeScore > awayScore;
+  const awayWon = direction === "lower" ? awayScore < homeScore : awayScore > homeScore;
+  return homeWon ? 1 : awayWon ? 0 : 0.5;
 }
 
 /** FiveThirtyEight-style margin-of-victory multiplier for basketball Elo updates. */
@@ -150,9 +153,12 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   let brierTotal = 0;
   let brierMatches = 0;
   const classCount = (sport: string) => (getSportModelProfile(sport)?.drawBase ?? 0) > 0 ? 3 : 2;
-  const actualClass = (fixture: LearningFixture) => (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
-    ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
-    : fixture.homeScore > fixture.awayScore ? 0 : 1;
+  const actualClass = (fixture: LearningFixture) => {
+    const result = homeResult(fixture.homeScore, fixture.awayScore, fixture.sport);
+    return (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
+      ? result === 1 ? 0 : result === 0.5 ? 1 : 2
+      : result === 1 ? 0 : 1;
+  };
   const baselineCounts = new Map<string, number[]>();
   for (const fixture of ordered.slice(0, split)) {
     const counts = baselineCounts.get(fixture.sport) ?? Array(classCount(fixture.sport)).fill(0);
@@ -200,9 +206,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       bayesianShrinkRating(homeRating + adjustment, counts.get(homeKey) ?? 0, profile.priorMatches),
       bayesianShrinkRating(awayRating, counts.get(awayKey) ?? 0, profile.priorMatches), fixture.sport
     ), profile.calibrationTemperature);
+    const result = homeResult(fixture.homeScore, fixture.awayScore, fixture.sport);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
-      ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
-      : fixture.homeScore > fixture.awayScore ? 0 : 1;
+      ? result === 1 ? 0 : result === 0.5 ? 1 : 2
+      : result === 1 ? 0 : 1;
     if (index >= split) {
       const predicted = probs.indexOf(Math.max(...probs));
       const sportCount = classCount(fixture.sport);
@@ -223,7 +230,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       brierMatches += 1;
       sportValidation.set(fixture.sport, metrics);
     }
-    const actualHome = outcome(fixture.homeScore, fixture.awayScore);
+    const actualHome = homeResult(fixture.homeScore, fixture.awayScore, fixture.sport);
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
     const adaptiveK = Math.max(profile.kFactor * 0.82, profile.kFactor - Math.min(20, experience) * 0.2);

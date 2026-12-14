@@ -7,6 +7,64 @@ export type NeonHistoricalFixture = LearningFixture & {
   source: string;
 };
 
+export type NeonTrainingFixtureRow = {
+  id: string; sport: string; startsAt: string; homeScore: number; awayScore: number;
+  home: string; away: string; competition: string | null;
+};
+
+/** Read the internal historical archive used by the Neon model engine. */
+export async function listNeonTrainingFixtureResults(
+  databaseUrl: string, sport: string, limit = 3000, days = 365
+): Promise<NeonTrainingFixtureRow[]> {
+  if (!databaseUrl) return [];
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(3000, Math.floor(limit)));
+  const boundedDays = Math.max(1, Math.min(3650, Math.floor(days)));
+  const since = new Date(Date.now() - boundedDays * 86400000).toISOString();
+  return await sql`SELECT fixture_key AS id, sport, starts_at AS "startsAt",
+      home_score AS "homeScore", away_score AS "awayScore",
+      home_team AS home, away_team AS away, competition
+    FROM m_sports_training_fixtures
+    WHERE sport = ${sport} AND home_score IS NOT NULL AND away_score IS NOT NULL
+      AND starts_at >= ${since}
+    ORDER BY starts_at DESC LIMIT ${boundedLimit}` as NeonTrainingFixtureRow[];
+}
+
+export type NeonModelInsightsData = {
+  finished: NeonTrainingFixtureRow[];
+  upcoming: Array<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>;
+  ratings: Array<{sport:string;team:string;rating:number;matches:number}>;
+  state: Record<string,string>;
+};
+
+/** Single-source Neon snapshot for the model laboratory and insight pages. */
+export async function loadNeonModelInsightsData(
+  databaseUrl: string, sport = "all", limit = 3000
+): Promise<NeonModelInsightsData> {
+  if (!databaseUrl) throw new Error("NEON_DATABASE_URL is not configured");
+  const sql = neon(databaseUrl);
+  const boundedLimit = Math.max(1, Math.min(5000, Math.floor(limit)));
+  const since = new Date(Date.now() - 365 * 86400000).toISOString();
+  const [finished, upcoming, ratings, stateRows] = await Promise.all([
+    sport === "all"
+      ? sql`SELECT fixture_key AS id,sport,starts_at AS "startsAt",home_score AS "homeScore",away_score AS "awayScore",home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE home_score IS NOT NULL AND away_score IS NOT NULL AND starts_at >= ${since} ORDER BY starts_at DESC LIMIT ${boundedLimit}`
+      : sql`SELECT fixture_key AS id,sport,starts_at AS "startsAt",home_score AS "homeScore",away_score AS "awayScore",home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE sport=${sport} AND home_score IS NOT NULL AND away_score IS NOT NULL AND starts_at >= ${since} ORDER BY starts_at DESC LIMIT ${boundedLimit}`,
+    sport === "all"
+      ? sql`SELECT f.id,f.sport_id AS sport,f.starts_at AS "startsAt",h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.starts_at > NOW() AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(COALESCE(f.status,''))) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT ${boundedLimit}`
+      : sql`SELECT f.id,f.sport_id AS sport,f.starts_at AS "startsAt",h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=${sport} AND f.starts_at > NOW() AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(COALESCE(f.status,''))) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT ${boundedLimit}`,
+    sport === "all"
+      ? sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings ORDER BY rating DESC LIMIT ${boundedLimit}`
+      : sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings WHERE sport=${sport} ORDER BY rating DESC LIMIT ${boundedLimit}`,
+    sql`SELECT state_key,state_value FROM m_sports_model_state`
+  ]);
+  return {
+    finished: finished as NeonTrainingFixtureRow[],
+    upcoming: upcoming as Array<{id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null}>,
+    ratings: ratings as Array<{sport:string;team:string;rating:number;matches:number}>,
+    state: Object.fromEntries((stateRows as Array<{state_key:string;state_value:string}>).map(row=>[row.state_key,row.state_value]))
+  };
+}
+
 export type NeonPromotionDecision = "promote" | "provisional" | "reject";
 
 /** Never replace an existing model unless independent validation beats baseline and does not regress against the published reference. */
@@ -106,7 +164,9 @@ export async function trainAndPublishNeonSportModel(
     console.warn("M Sports Neon prediction feedback settlement unavailable", sport, String(feedbackError));
   }
 
-  const historyLimit = sport === "football" ? 120000 : 60000;
+  // Cover the complete current internal archive: the football history alone
+  // exceeds the former 120k cap. The bounded limits still protect Worker memory.
+  const historyLimit = sport === "football" ? 200000 : 75000;
   // Select the most recent bounded history first, then restore chronological
   // order for Elo replay. An ascending LIMIT would accidentally train on the
   // oldest fixtures and discard the newest seasons for football.

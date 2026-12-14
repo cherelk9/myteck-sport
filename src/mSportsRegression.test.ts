@@ -35,12 +35,12 @@ describe("M Sports confidence and current-season context", () => {
   it("never labels a prediction high-confidence from team match count alone", () => {
     const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362}, "football");
     expect(prediction).not.toBeNull();
-    expect(prediction!.confidence).toBe("modérée");
+    expect(prediction!.confidence).toBe("faible");
     expect(prediction!.explanation).toContain("aucune validation indépendante");
   });
 
   it("requires independent holdout evidence before allowing high confidence", () => {
-    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_brier_score:0.48}, "football");
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_balanced_accuracy_pct:61,model_validation_baseline_balanced_accuracy_pct:50,model_validation_brier_score:0.48,model_validation_at:new Date().toISOString()}, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.confidence).toBe("bonne");
     expect(prediction!.explanation).toContain("Validation indépendante");
@@ -261,5 +261,95 @@ describe("Neon model promotion safety", () => {
 
   it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
     expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
+  });
+});
+
+
+describe("sport-specific score direction", () => {
+  it("learns lower time/position as a better result for cycling", () => {
+    const fixtures: LearningFixture[] = Array.from({ length: 30 }, (_, index) => ({
+      id: "cycling-" + index,
+      sport: "cycling",
+      home: "Rider Alpha",
+      away: "Rider Beta",
+      homeScore: 1,
+      awayScore: 2,
+      startsAt: new Date(Date.UTC(2025, 0, index + 1)).toISOString()
+    }));
+    const trained = trainEloModel(fixtures);
+    const home = trained.ratings.find(row => row.team === "Rider Alpha");
+    const away = trained.ratings.find(row => row.team === "Rider Beta");
+    expect(trained.sampleCount).toBe(30);
+    expect(home).toBeDefined();
+    expect(away).toBeDefined();
+    expect(home!.rating).toBeGreaterThan(away!.rating);
+  });
+
+  it("keeps every catalogue sport backed by a dedicated isolated profile", () => {
+    const catalogueSports = ["football","basketball","tennis","cricket","rugby","volleyball","handball","baseball","motorsport","boxing","mma","cycling","athletics","swimming","golf","hockey","table-tennis","badminton","esports","ski"];
+    for (const sport of catalogueSports) expect(SPORT_MODEL_REGISTRY[sport], sport).toBeDefined();
+  });
+});
+
+
+describe("prediction confidence validation guard", () => {
+  const baseMatch = {
+    status: "Scheduled", date: "2099-01-01",
+    home_team: "Team Alpha", away_team: "Team Beta",
+    home_elo_rating: 1650, away_elo_rating: 1500,
+    home_elo_matches: 120, away_elo_matches: 120
+  };
+
+  it("does not raise confidence from a large history without recent independent validation", () => {
+    const prediction = buildPrediction(baseMatch, "football");
+    expect(prediction?.sampleSize).toBe(120);
+    expect(prediction?.confidence).toBe("faible");
+  });
+
+  it("requires balanced accuracy, calibration and validation within 90 days", () => {
+    const now = new Date().toISOString();
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 64,
+      model_validation_baseline_accuracy_pct: 52,
+      model_validation_balanced_accuracy_pct: 61,
+      model_validation_baseline_balanced_accuracy_pct: 50,
+      model_validation_brier_score: 0.48,
+      model_validation_at: now
+    }, "football");
+    expect(prediction?.confidence).toBe("bonne");
+  });
+
+  it("keeps confidence low when overall accuracy hides weak balanced accuracy", () => {
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 72,
+      model_validation_baseline_accuracy_pct: 60,
+      model_validation_balanced_accuracy_pct: 47,
+      model_validation_baseline_balanced_accuracy_pct: 55,
+      model_validation_brier_score: 0.38,
+      model_validation_at: new Date().toISOString()
+    }, "football");
+    expect(prediction?.confidence).toBe("faible");
+  });
+
+  it("does not trust stale validation older than 90 days", () => {
+    const stale = new Date(Date.now() - 91 * 86400000).toISOString();
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 64,
+      model_validation_baseline_accuracy_pct: 52,
+      model_validation_balanced_accuracy_pct: 61,
+      model_validation_baseline_balanced_accuracy_pct: 50,
+      model_validation_brier_score: 0.48,
+      model_validation_at: stale
+    }, "football");
+    expect(prediction?.confidence).toBe("faible");
   });
 });

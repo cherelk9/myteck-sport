@@ -107,7 +107,13 @@ jobs:
             ["football", "M Football"], ["basketball", "M Basketball"],
             ["tennis", "M Tennis"], ["baseball", "M Baseball"],
             ["cricket", "M Cricket"], ["hockey", "M Hockey"],
-            ["rugby", "M Rugby"], ["motorsport", "M Motorsport"]
+            ["rugby", "M Rugby"], ["motorsport", "M Motorsport"],
+            ["handball", "M Handball"], ["volleyball", "M Volleyball"],
+            ["boxing", "M Boxing"], ["mma", "M MMA"],
+            ["cycling", "M Cycling"], ["athletics", "M Athletics"],
+            ["swimming", "M Swimming"], ["golf", "M Golf"],
+            ["table-tennis", "M Table Tennis"], ["badminton", "M Badminton"],
+            ["esports", "M Esports"], ["ski", "M Winter Sports"]
           ];
           for (const [sport, expectedName] of expectedModels) {
             const model = data.models?.find(item => item.sport === sport);

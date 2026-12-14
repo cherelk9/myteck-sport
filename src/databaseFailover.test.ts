@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTransientDatabaseFailure, nextDatabaseMode } from "./databaseFailover";
+import { appendFallbackWriteGroups, isTransientDatabaseFailure, nextDatabaseMode, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
 describe("database failover state machine", () => {
   it("falls back only for infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
@@ -18,5 +18,54 @@ describe("database failover state machine", () => {
   });
   it("returns to D1 fallback if Neon fails during replay", () => {
     expect(nextDatabaseMode({ current: "reconciling", neonHealthy: false, pendingWrites: 1 })).toBe("d1_fallback");
+  });
+});
+
+
+describe("durable fallback journal writes", () => {
+  class FakeStatement implements D1FailoverStatement {
+    values: unknown[] = [];
+    constructor(readonly query: string) {}
+    bind(...values: unknown[]) { this.values = values; return this; }
+    async run() { return { success: true }; }
+    async all<T>() { return { results: [] as T[] }; }
+    async first<T>() { return null as T | null; }
+  }
+  class FakeDatabase implements D1FailoverDatabase {
+    batches: FakeStatement[][] = [];
+    prepare(query: string) { return new FakeStatement(query); }
+    async batch(statements: D1FailoverStatement[]) {
+      this.batches.push(statements as FakeStatement[]);
+      return statements.map(() => ({ success: true }));
+    }
+  }
+  it("commits each fallback mutation with its journal row in the same D1 batch", async () => {
+    const db = new FakeDatabase();
+    const mutation = db.prepare("INSERT INTO ai_predictions VALUES (?)").bind("prediction-1");
+    await appendFallbackWriteGroups(db, [{
+      mutations: [mutation],
+      entry: { operationId: "op-1", entity: "ai_predictions", rowKey: "prediction-1", operation: "insert", payload: { id: "prediction-1" } }
+    }]);
+    expect(db.batches).toHaveLength(1);
+    expect(db.batches[0]).toHaveLength(2);
+    expect(db.batches[0][0].query).toContain("INSERT INTO ai_predictions");
+    expect(db.batches[0][1].query).toContain("INSERT INTO database_sync_journal");
+    expect(db.batches[0][1].values.slice(0, 5)).toEqual(["op-1", "ai_predictions", "prediction-1", "insert", JSON.stringify({ id: "prediction-1" })]);
+  });
+  it("keeps all mutations of one business operation adjacent to its single journal entry", async () => {
+    const db = new FakeDatabase();
+    await appendFallbackWriteGroups(db, [{
+      mutations: [db.prepare("UPDATE parent"), db.prepare("INSERT child")],
+      entry: { operationId: "op-bundle", entity: "provider_fixture_bundle", rowKey: "fixture-1", operation: "insert", payload: { fixture: { id: "fixture-1" } } }
+    }]);
+    expect(db.batches[0].map(statement => statement.query.includes("database_sync_journal"))).toEqual([false, false, true]);
+  });
+  it("rejects incomplete journal metadata before writing any mutation", async () => {
+    const db = new FakeDatabase();
+    await expect(appendFallbackWriteGroups(db, [{
+      mutations: [db.prepare("INSERT INTO ai_predictions")],
+      entry: { operationId: "", entity: "ai_predictions", rowKey: "p-1", operation: "insert", payload: {} }
+    }])).rejects.toThrow("Stable operationId");
+    expect(db.batches).toHaveLength(0);
   });
 });

@@ -232,7 +232,7 @@ async function replayTrainingFixtureBatch(databaseUrl:string,record:JournalRecor
    WHERE f.sport IS DISTINCT FROM x.sport OR f.competition IS DISTINCT FROM x.competition
      OR f.home_team IS DISTINCT FROM x.home_team OR f.away_team IS DISTINCT FROM x.away_team
      OR f.starts_at IS DISTINCT FROM x.starts_at OR f.home_score IS DISTINCT FROM x.home_score
-     OR f.away_score IS DISTINCT FROM x.away_score OR f.source IS DISTINCT FROM x.source
+     OR f.away_score IS DISTINCT FROM x.away_score
    LIMIT 1` as unknown as Array<{fixture_key:string}>;
  if(mismatches.length)throw new Error("Training fixture key collision with different row content: "+mismatches[0].fixture_key);
 }

@@ -94,7 +94,7 @@ export async function replayNeonNotificationOutboxToD1(
   const sql=neon(databaseUrl);
   const safeLimit=Math.max(1,Math.min(500,Math.floor(limit)));
   const rows=await sql`SELECT operation_id,operation,row_key,payload_json,created_at
-    FROM database_sync_outbox WHERE entity='sport_notifications'
+    FROM database_sync_outbox WHERE entity IN ('sport_notifications','sport_daily_analyses')
       AND status IN ('pending','processing')
     ORDER BY created_at,operation_id LIMIT ${safeLimit}` as unknown as Array<{
       operation_id:string;operation:string;row_key:string;payload_json:Record<string,unknown>|string;created_at:string
@@ -104,7 +104,10 @@ export async function replayNeonNotificationOutboxToD1(
     try{
       const payload=typeof row.payload_json==="string"?JSON.parse(row.payload_json):row.payload_json;
       const statements:D1Statement[]=[];
-      if(row.operation==="insert"){
+      if(row.entity==="sport_daily_analyses"){
+        const a=payload as {id:string;analysisDate:string;sport:string;provider:string;matchCount:number;analysisText:string;generatedAt:string};
+        statements.push(db.prepare("INSERT OR REPLACE INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)").bind(a.id,a.analysisDate,a.sport,a.provider,a.matchCount,a.analysisText,a.generatedAt));
+      }else if(row.operation==="insert"){
         const n=payload as NeonNotification;
         statements.push(db.prepare(`INSERT INTO sport_notifications(id,sport,event_key,kind,title,message,target_url,created_at)
           SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS(
@@ -120,7 +123,7 @@ export async function replayNeonNotificationOutboxToD1(
           statements.push(db.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(item.id));
         }
       }else{
-        throw new Error("Unsupported Neon notification outbox operation: "+row.operation);
+        throw new Error("Unsupported Neon outbox operation: "+row.operation);
       }
       statements.push(db.prepare("INSERT INTO neon_sync_receipts(operation_id) VALUES (?) ON CONFLICT(operation_id) DO NOTHING").bind(row.operation_id));
       await db.batch(statements);

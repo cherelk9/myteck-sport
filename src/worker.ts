@@ -1411,72 +1411,57 @@ export default {
       try {
         const id = (url.searchParams.get("id") || "").trim();
         if (id && !/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
-        if (!env.NEON_DATABASE_URL) {
-          const result = id
-            ? await env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id).run()
-            : await env.DB.prepare("DELETE FROM sport_notifications").run();
-          return Response.json({ deleted: result.meta?.changes ?? 0, ...(id ? { id } : { all: true }) }, { headers: JSON_HEADERS });
-        }
-        const sql = neon(env.NEON_DATABASE_URL);
-        if (id) {
-          try {
-            const deleted = await sql`DELETE FROM sport_notifications WHERE id = ${id} RETURNING id`;
-            const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
-            try { await mutation.run(); } catch (mirrorError) {
-              console.warn("D1 notification delete mirror deferred", String(mirrorError));
-              await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
-                operationId: await stableOperationId("sport_notifications|delete|" + id), entity: "sport_notifications", rowKey: id, operation: "delete", payload: { id }
-              }).catch(journalError => console.warn("Could not journal D1 notification delete mirror", String(journalError)));
-            }
-            return Response.json({ deleted: deleted.length, id }, { headers: JSON_HEADERS });
-          } catch (error) {
-            if (!isTransientDatabaseFailure(error)) throw error;
-            const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
-            await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
-              operationId: await stableOperationId("sport_notifications|delete|" + id), entity: "sport_notifications", rowKey: id, operation: "delete", payload: { id }
-            });
-            return Response.json({ deleted: 1, id, pendingSync: true }, { headers: JSON_HEADERS });
-          }
-        }
-        const d1Rows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
-        const d1Ids = (d1Rows.results ?? []).map(row => row.id);
-        const d1MutationsFor = (ids: string[]) => {
-          const mutations: D1PreparedStatement[] = [];
-          for (let offset = 0; offset < ids.length; offset += 100) {
-            const chunk = ids.slice(offset, offset + 100);
-            mutations.push(env.DB.prepare("DELETE FROM sport_notifications WHERE id IN (" + chunk.map(() => "?").join(",") + ")").bind(...chunk));
-          }
-          return mutations;
-        };
+        let d1Rows:Array<{id:string;event_key:string}>=[];
+        let neonRows:Array<{id:string;event_key:string}>=[];
+        let d1Available=true, neonAvailable=Boolean(env.NEON_DATABASE_URL);
         try {
-          const neonRows = await sql`SELECT id FROM sport_notifications` as unknown as Array<{id:string}>;
-          const ids = [...new Set([...d1Ids, ...neonRows.map(row => row.id)])].sort();
-          if (!ids.length) return Response.json({ deleted: 0, all: true }, { headers: JSON_HEADERS });
-          const deleted = await sql`DELETE FROM sport_notifications WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)) RETURNING id`;
-          const mutations = d1MutationsFor(ids);
-          try { if (mutations.length) await env.DB.batch(mutations); } catch (mirrorError) {
-            console.warn("D1 bulk notification delete mirror deferred", String(mirrorError));
-            const operationId = await stableOperationId("sport_notifications|delete|all|" + ids.join("|"));
-            await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
-              mutations: mutations as unknown as D1FailoverStatement[],
-              entry: { operationId, entity: "sport_notifications", rowKey: "all:" + ids.length, operation: "delete", payload: { ids } }
-            }]).catch(journalError => console.warn("Could not journal D1 bulk notification delete", String(journalError)));
-          }
-          return Response.json({ deleted: deleted.length, all: true }, { headers: JSON_HEADERS });
-        } catch (error) {
-          if (!isTransientDatabaseFailure(error)) throw error;
-          const ids = [...new Set(d1Ids)].sort();
-          if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: false }, { headers: JSON_HEADERS });
-          const mutations = d1MutationsFor(ids);
-          const operationId = await stableOperationId("sport_notifications|delete|all|" + ids.join("|"));
-          await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
-            mutations: mutations as unknown as D1FailoverStatement[],
-            entry: { operationId, entity: "sport_notifications", rowKey: "all:" + ids.length, operation: "delete", payload: { ids } }
-          }]);
-          return Response.json({ deleted: ids.length, all: true, pendingSync: true }, { headers: JSON_HEADERS });
+          const rows=await env.DB.prepare("SELECT id,event_key FROM sport_notifications"+(id?" WHERE id = ?":"")+" LIMIT 500")
+            .bind(...(id?[id]:[])).all<{id:string;event_key:string}>();
+          d1Rows=rows.results??[];
+        } catch(error) {
+          if(!isTransientDatabaseFailure(error)) throw error;
+          d1Available=false;
         }
-      } catch {
-        return Response.json({ error: "Suppression des notifications impossible." }, { status: 503, headers: JSON_HEADERS });
+        if(env.NEON_DATABASE_URL) {
+          try {
+            const sql=neon(env.NEON_DATABASE_URL);
+            neonRows=(await sql`SELECT id,event_key FROM sport_notifications
+              ${id?sql`WHERE id=${id}`:sql``} ORDER BY created_at DESC LIMIT 500`) as unknown as Array<{id:string;event_key:string}>;
+          } catch(error) {
+            if(!isTransientDatabaseFailure(error)) throw error;
+            neonAvailable=false;
+          }
+        }
+        const byId=new Map([...d1Rows,...neonRows].map(row=>[row.id,row]));
+        const records=[...byId.values()];
+        if(!records.length) {
+          if(!d1Available&&!neonAvailable) throw new Error("Both notification stores are unavailable");
+          return Response.json({deleted:0,...(id?{id}:{all:true})},{headers:JSON_HEADERS});
+        }
+        const ids=records.map(row=>row.id);
+        const operationId=await stableOperationId("sport_notifications|user_delete|"+records.map(row=>row.event_key).sort().join("|"));
+        if(neonAvailable&&env.NEON_DATABASE_URL) {
+          await deleteNeonNotificationsFallback(env.NEON_DATABASE_URL,ids,operationId,"user_delete",records);
+        }
+        if(d1Available) {
+          const groups=records.map(row=>({
+            mutations:[
+              env.DB.prepare("INSERT INTO notification_tombstones(event_key,notification_id,reason) VALUES (?,?,'user_delete') ON CONFLICT(event_key) DO NOTHING").bind(row.event_key,row.id),
+              env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(row.id)
+            ] as unknown as D1FailoverStatement[],
+            entry:{
+              operationId: "op_"+row.event_key,
+              entity:"sport_notifications",rowKey:row.event_key,operation:"delete" as const,
+              payload:{notifications:[{id:row.id,event_key:row.event_key}],reason:"user_delete"}
+            }
+          }));
+          await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase,groups);
+        }
+        if(!d1Available&&!neonAvailable) throw new Error("No database accepted notification deletion");
+        return Response.json({deleted:records.length,...(id?{id}:{all:true}),pendingSync:!d1Available||!neonAvailable},{headers:JSON_HEADERS});
+      } catch(error) {
+        console.error("Notification deletion failed",String(error));
+        return Response.json({error:"Suppression des notifications impossible pour le moment."},{status:503,headers:JSON_HEADERS});
       }
     }
     if (url.pathname === "/api/stats/history" && request.method === "GET") {

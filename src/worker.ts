@@ -1139,6 +1139,7 @@ export default {
             const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000);
             ratingRows = neonRows.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches}));
           } catch (neonError) {
+            if (!isTransientDatabaseFailure(neonError)) throw neonError;
             console.warn("Primary Neon prediction model unavailable; using preserved D1 model snapshot", sport, String(neonError));
           }
         }

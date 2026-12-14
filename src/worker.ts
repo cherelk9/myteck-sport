@@ -1023,6 +1023,15 @@ export default {
       const cacheKey="m-sports:picks:v6:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const replay = await replayPendingSportsJournal(env.NEON_DATABASE_URL, env.DB as unknown as D1FailoverDatabase, 100);
+            if (replay.applied || replay.conflicts) console.log("M Sports fallback journal replay", replay);
+          } catch (replayError) {
+            if (!isTransientDatabaseFailure(replayError)) console.error("M Sports fallback journal replay paused", String(replayError));
+            else console.warn("M Sports fallback journal replay will retry", String(replayError));
+          }
+        }
         const fixtureQuery = "SELECT f.id,f.competition_id AS competition_id,f.sport_id AS sport,f.starts_at AS start_time,f.status,f.provider,f.provider_fixture_id AS providerFixtureId,h.name AS home_team,a.name AS away_team,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE f.sport_id=? AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','cancelled','canceled','postponed','abandoned') ORDER BY f.starts_at ASC LIMIT 500";
         const fixtureNow = new Date().toISOString();
         let fixtureRows: Array<{id:string;competition_id:string|null;sport:string;start_time:string;status:string;provider:string;providerFixtureId:string|null;home_team:string;away_team:string;competition:string}> = [];

@@ -3296,7 +3296,22 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
             " ON CONFLICT(fixture_key) DO UPDATE SET competition=excluded.competition, home_team=excluded.home_team, away_team=excluded.away_team, starts_at=excluded.starts_at, home_score=excluded.home_score, away_score=excluded.away_score, updated_at=CURRENT_TIMESTAMP";
           statements.push(env.DB.prepare(sql).bind(...values));
         }
-        if (statements.length) await env.DB.batch(statements);
+        if (statements.length) {
+          if (env.NEON_DATABASE_URL) {
+            await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
+              mutations: statements as unknown as D1FailoverStatement[],
+              entry: {
+                operationId: await stableOperationId("m_sports_training_fixture_batch|" + season + "|" + league),
+                entity: "m_sports_training_fixture_batch",
+                rowKey: season + ":" + league,
+                operation: "insert",
+                payload: { fixtures: matches }
+              }
+            }]);
+          } else {
+            await env.DB.batch(statements);
+          }
+        }
         successfulFiles += 1;
         imported += matches.length;
       } catch (error) { console.warn("OpenFootball import failed", season, league, String(error)); }

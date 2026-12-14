@@ -1012,7 +1012,7 @@ export default function App() {
     const loadPicks = async () => {
       if (cancelled || requestInFlight) return;
       requestInFlight = true;
-      if (firstLoad) { setPicksLoading(true); setPicksError(""); }
+      if (firstLoad) { setPicksLoading(true); setPicksError(""); setMarketMatches([]); setMarketMatchesPage(0); setOddsCoverage(null); }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
         const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
@@ -2161,8 +2161,8 @@ export default function App() {
         <div className="picks-key"><span><i className="high"/>Confiance élevée</span><span><i className="lean"/>Tendance</span><span><i className="low"/>Faible confiance</span></div>
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}
         {picksError && <div className="empty-state">{picksError}</div>}
-        {!picksLoading && !picksError && !picks.length && <div className="empty-state">Aucune estimation suffisamment fiable n’est disponible pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
-        {picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Autres rencontres suivies par M SPORT</h3><p>{picksWatchlist.length} rencontre(s) conservée(s) dans la couverture. Une probabilité n'est publiée que lorsque les données du modèle sont suffisantes et validées.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
+        {picksTab==="predictions" && !picksLoading && !picksError && !picks.length && <div className="empty-state">Aucune estimation suffisamment fiable n’est disponible pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
+        {picksTab==="predictions" && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Autres rencontres suivies par M SPORT</h3><p>{picksWatchlist.length} rencontre(s) conservée(s) dans la couverture. Une probabilité n'est publiée que lorsque les données du modèle sont suffisantes et validées.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
         {picksTab==="predictions" && <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
           <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>

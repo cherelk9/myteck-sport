@@ -1425,8 +1425,9 @@ export default {
         if(env.NEON_DATABASE_URL) {
           try {
             const sql=neon(env.NEON_DATABASE_URL);
-            neonRows=(await sql`SELECT id,event_key FROM sport_notifications
-              ${id?sql`WHERE id=${id}`:sql``} ORDER BY created_at DESC LIMIT 500`) as unknown as Array<{id:string;event_key:string}>;
+            neonRows=(id
+              ? await sql`SELECT id,event_key FROM sport_notifications WHERE id=${id} LIMIT 1` as unknown as Array<{id:string;event_key:string}>
+              : await sql`SELECT id,event_key FROM sport_notifications ORDER BY created_at DESC LIMIT 500` as unknown as Array<{id:string;event_key:string}>);
           } catch(error) {
             if(!isTransientDatabaseFailure(error)) throw error;
             neonAvailable=false;
@@ -1444,17 +1445,20 @@ export default {
           await deleteNeonNotificationsFallback(env.NEON_DATABASE_URL,ids,operationId,"user_delete",records);
         }
         if(d1Available) {
-          const groups=records.map(row=>({
-            mutations:[
-              env.DB.prepare("INSERT INTO notification_tombstones(event_key,notification_id,reason) VALUES (?,?,'user_delete') ON CONFLICT(event_key) DO NOTHING").bind(row.event_key,row.id),
-              env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(row.id)
-            ] as unknown as D1FailoverStatement[],
-            entry:{
-              operationId: "op_"+row.event_key,
-              entity:"sport_notifications",rowKey:row.event_key,operation:"delete" as const,
-              payload:{notifications:[{id:row.id,event_key:row.event_key}],reason:"user_delete"}
-            }
-          }));
+          const groups=[];
+          for(const row of records){
+            groups.push({
+              mutations:[
+                env.DB.prepare("INSERT INTO notification_tombstones(event_key,notification_id,reason) VALUES (?,?,'user_delete') ON CONFLICT(event_key) DO NOTHING").bind(row.event_key,row.id),
+                env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(row.id)
+              ] as unknown as D1FailoverStatement[],
+              entry:{
+                operationId:await stableOperationId("sport_notifications|user_delete|"+row.event_key),
+                entity:"sport_notifications",rowKey:row.event_key,operation:"delete" as const,
+                payload:{notifications:[{id:row.id,event_key:row.event_key}],reason:"user_delete"}
+              }
+            });
+          }
           await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase,groups);
         }
         if(!d1Available&&!neonAvailable) throw new Error("No database accepted notification deletion");

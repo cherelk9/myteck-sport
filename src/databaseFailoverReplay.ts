@@ -146,7 +146,7 @@ async function replayPrediction(databaseUrl: string, record: JournalRecord): Pro
       expected_value_pct = COALESCE(EXCLUDED.expected_value_pct,ai_predictions.expected_value_pct),
       odds_provider = COALESCE(EXCLUDED.odds_provider,ai_predictions.odds_provider),
       odds_updated_at = COALESCE(EXCLUDED.odds_updated_at,ai_predictions.odds_updated_at)
-    WHERE ${record.operation === "insert"}
+    WHERE (${record.operation === "insert"} AND COALESCE(NULLIF(ai_predictions.created_at,'')::timestamptz,'epoch'::timestamptz) <= ${record.createdAt ?? "1970-01-01T00:00:00.000Z"}::timestamptz)
       OR (EXCLUDED.odds_updated_at IS NOT NULL
         AND (ai_predictions.odds_updated_at IS NULL
           OR ai_predictions.odds_updated_at < EXCLUDED.odds_updated_at))`;

@@ -382,6 +382,7 @@ export default function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [picksSport, setPicksSport] = useState("football");
   const [oddsExpandedMatch, setOddsExpandedMatch] = useState<string | null>(null);
+  const [oddsMatches, setOddsMatches] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;modelled:boolean}>>([]);
   const [aiTicketPeriod, setAiTicketPeriod] = useState<"today"|"3days"|"week">("today");
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
@@ -974,9 +975,10 @@ export default function App() {
       try {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
-        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; savedAt?: string };
+        const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?: typeof oddsMatches; savedAt?: string };
         if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
+        if (Array.isArray(cached.marketMatches)) setOddsMatches(cached.marketMatches);
         return cached.savedAt ?? null;
       } catch { return null; }
     };
@@ -1002,14 +1004,16 @@ export default function App() {
       if (firstLoad) { setPicksLoading(true); setPicksError(""); }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
-        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
+        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?: typeof oddsMatches; error?: string };
         if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
         if (cancelled) return;
         const nextPicks = payload.picks ?? [];
         const nextWatchlist = payload.watchlist ?? [];
-        const next = { picks: nextPicks, watchlist: nextWatchlist, savedAt: new Date().toISOString() };
+        const nextMatches = payload.marketMatches ?? [];
+        const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches: nextMatches, savedAt: new Date().toISOString() };
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
+        setOddsMatches(nextMatches);
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
         void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
 
@@ -2100,7 +2104,7 @@ export default function App() {
           <div className="eyebrow">MYTECK SPORT · MARCHÉ DES COTES</div>
           <h1>Cotes <span>sportives</span></h1>
           <p>Retrouve les rencontres à venir, les marchés disponibles et les cotations réellement reçues. Les prix non fournis par une source ne sont jamais inventés.</p>
-          <div className="odds-hero-stats"><div><b>{picks.length + picksWatchlist.length}</b><small>RENCONTRES SUIVIES</small></div><div><b>{picks.filter(item=>item.bookmakerOdds!=null).length}</b><small>COTES RÉELLES REÇUES</small></div><div><b>{picksWatchlist.length}</b><small>EN ATTENTE DE DONNÉES</small></div></div>
+          <div className="odds-hero-stats"><div><b>{oddsMatches.length || picks.length + picksWatchlist.length}</b><small>RENCONTRES SUIVIES</small></div><div><b>{picks.filter(item=>item.bookmakerOdds!=null).length}</b><small>COTES RÉELLES REÇUES</small></div><div><b>{picksWatchlist.length}</b><small>EN ATTENTE DE DONNÉES</small></div></div>
         </div>
         <div className="odds-controls">
           <div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);setOddsExpandedMatch(null);}}><i>{s.icon}</i>{s.name}</button>)}</div>
@@ -2133,7 +2137,7 @@ export default function App() {
               {pick.bookmakerOdds==null&&<p className="odds-no-price">Aucune cotation bookmaker authentifiée n'a été reçue pour ce match. La cote équitable est une estimation mathématique du modèle, pas un prix de bookmaker.</p>}
             </div>}
           </article>;
-        })}{picksWatchlist.map(item=><article className="odds-match-card odds-watchlist-card" key={item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Rencontre suivie · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote non reçue</small></div></div><p>{item.reason}</p></article>)}</div>
+        })}{oddsMatches.filter(item=>!item.modelled).map(item=><article className="odds-match-card odds-watchlist-card" key={"all-"+item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Historique insuffisant · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote bookmaker non reçue</small></div></div><p>M Sports suit cette rencontre mais ne dispose pas encore d'éléments historiques suffisants pour publier une probabilité. Aucune cote n'est inventée.</p></article>)}{picksWatchlist.map(item=><article className="odds-match-card odds-watchlist-card" key={item.id}><div className="odds-watchlist-row"><div className="odds-match-time">{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}<small>{item.competition||"Compétition non précisée"}</small></div><div className="odds-match-teams"><b>{item.game}</b><small>Rencontre suivie · probabilité non publiée</small></div><div className="odds-bookmaker-price"><b>—</b><small>Cote non reçue</small></div></div><p>{item.reason}</p></article>)}</div>
         <p className="data-note">Couverture dépendante des fournisseurs et compétitions connectés. Une cote réelle n'est affichée que lorsqu'elle provient d'un flux authentifié et horodaté. Les probabilités sont des estimations, pas des garanties ni des conseils de mise.</p>
       </section>}
       {activePage === "picks" && <section className="picks-page section">

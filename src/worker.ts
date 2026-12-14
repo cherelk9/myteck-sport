@@ -1221,6 +1221,8 @@ export default {
         const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(prediction_key) DO UPDATE SET league=excluded.league,game=excluded.game,game_time_utc=excluded.game_time_utc,market=excluded.market,selection=excluded.selection,model_probability_pct=excluded.model_probability_pct,fair_odds=excluded.fair_odds,confidence=excluded.confidence,verdict=excluded.verdict,provider=excluded.provider,model_version=excluded.model_version,bookmaker_odds=COALESCE(excluded.bookmaker_odds,ai_predictions.bookmaker_odds),bookmaker_name=COALESCE(excluded.bookmaker_name,ai_predictions.bookmaker_name),bookmaker_market=COALESCE(excluded.bookmaker_market,ai_predictions.bookmaker_market),bookmaker_probability_pct=COALESCE(excluded.bookmaker_probability_pct,ai_predictions.bookmaker_probability_pct),value_edge_pct=COALESCE(excluded.value_edge_pct,ai_predictions.value_edge_pct),expected_value_pct=COALESCE(excluded.expected_value_pct,ai_predictions.expected_value_pct),odds_provider=COALESCE(excluded.odds_provider,ai_predictions.odds_provider),odds_updated_at=COALESCE(excluded.odds_updated_at,ai_predictions.odds_updated_at)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
         const oddsUpdates=enrichedPicks.filter(p=>p.bookmakerOdds!==null&&p.oddsUpdatedAt).map(p=>env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)").bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,predictionKey(p),p.oddsUpdatedAt));
         const statements=[...inserts,...oddsUpdates];
+        // Commit authoritative prediction rows in D1 before attempting the Neon replica.
+        for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
         if (env.NEON_DATABASE_URL && enrichedPicks.length) {
           try {
             // D1 is authoritative for this feature. Neon receives a best-effort
@@ -1236,7 +1238,6 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
-            await env.DB.batch(statements).catch(error => console.warn("Neon prediction mirror deferred; D1 remains authoritative", String(error)));
           } catch (neonWriteError) {
             if (!isTransientDatabaseFailure(neonWriteError)) {
               console.error("Neon prediction write rejected by a data/schema error", String(neonWriteError));
@@ -1292,8 +1293,6 @@ export default {
               throw new Error("Neon est indisponible et le journal D1 n'a pas pu confirmer l'écriture. Réessaie : aucune confirmation de sauvegarde n'est affichée.");
             }
           }
-        } else {
-          for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
         }
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
         const pickByFixtureId=new Map(publicPicks.map(p=>[p.id,p]));
@@ -2491,24 +2490,24 @@ type DailyAnalysisRecord = { id:string; analysisDate:string; sport:string; provi
 async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Promise<void> {
   const mutation = env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)")
     .bind(record.id,record.analysisDate,record.sport,record.provider,record.matchCount,record.analysisText,record.generatedAt);
-  if (env.NEON_DATABASE_URL) {
-    try {
-      const sql=neon(env.NEON_DATABASE_URL);
-      await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
-        VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
-        ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
-      await mutation.run().catch(error=>console.warn("Neon daily analysis mirror deferred; D1 remains authoritative",String(error)));
-      return;
-    } catch(error) {
-      if (!isTransientDatabaseFailure(error)) throw error;
-      const operationId=await stableOperationId("sport_daily_analyses|"+JSON.stringify(record));
-      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
-        operationId,entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",payload:record as unknown as Record<string,unknown>
-      });
+  // D1 commits first: it remains the authoritative copy even when Neon is unavailable.
+  await mutation.run();
+  if (!env.NEON_DATABASE_URL) return;
+  try {
+    const sql=neon(env.NEON_DATABASE_URL);
+    await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
+      VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
+      ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
+  } catch(error) {
+    if (!isTransientDatabaseFailure(error)) {
+      console.error("Neon daily-analysis replica rejected the D1-authoritative record",String(error));
       return;
     }
+    const operationId=await stableOperationId("sport_daily_analyses|"+JSON.stringify(record));
+    await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
+      operationId,entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",payload:record as unknown as Record<string,unknown>
+    });
   }
-  await mutation.run();
 }
 
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
@@ -2516,27 +2515,26 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
   const payload = { id, sport, eventKey, kind, title, message, targetUrl };
   const mutation = env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(id, sport, eventKey, kind, title, message, targetUrl);
-  let created = false;
-  if (env.NEON_DATABASE_URL) {
+  // Determine creation from D1, not from the replica, so push delivery is stable.
+  const inserted = await mutation.run();
+  const created = (inserted.meta?.changes ?? 0) > 0;
+  if (created && env.NEON_DATABASE_URL) {
     try {
       const sql = neon(env.NEON_DATABASE_URL);
-      const rows = await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
+      await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
         VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
-        ON CONFLICT (event_key) DO NOTHING RETURNING id`;
-      created = rows.length > 0;
-      await mutation.run().catch(error => console.warn("Neon notification mirror deferred; D1 remains authoritative", String(error)));
+        ON CONFLICT (event_key) DO NOTHING`;
     } catch (error) {
-      if (!isTransientDatabaseFailure(error)) throw error;
-      const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
-      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
-        operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
-        payload: payload as unknown as Record<string, unknown>
-      });
-      created = true;
+      if (!isTransientDatabaseFailure(error)) {
+        console.error("Neon notification replica rejected the D1-authoritative record",String(error));
+      } else {
+        const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
+        await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+          operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
+          payload: payload as unknown as Record<string, unknown>
+        });
+      }
     }
-  } else {
-    const inserted = await mutation.run();
-    created = (inserted.meta?.changes ?? 0) > 0;
   }
   if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
   return created;

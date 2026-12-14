@@ -617,9 +617,22 @@ export default {
         const localSport = SPORTS[sport] ? sport : "";
         const modelProfile = getSportModelProfile(localSport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour cette discipline. Sélectionne un sport pris en charge." }, { status: 400, headers: JSON_HEADERS });
-        const localRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
+        let localRatingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, localSport, 1000);
+            localRatingRows = neonRows.map(row=>({team_name:row.team,rating:row.rating,matches:row.matches}));
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("M Sports chat using D1 ratings after Neon outage", localSport, String(error));
+          }
+        }
+        if (!localRatingRows.length) {
+          const legacy = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
+          localRatingRows = legacy.results ?? [];
+        }
         const questionKey = teamIdentity(question);
-        const namedTeams = (localRows.results ?? []).map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
+        const namedTeams = localRatingRows.map(row => ({...row,key:teamIdentity(row.team_name),position:questionKey.indexOf(teamIdentity(row.team_name))}))
           .filter(row => row.key.length >= 4 && row.position >= 0).sort((a,b)=>a.position-b.position);
         const localIntent = /\b(top|meilleur|meilleure|fort|forte|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques|analyse|comparer|comparaison|contre|vs|match)\b/i.test(question);
         if (localIntent && (namedTeams.length > 0 || /top|classement|elo|modèle|modele|apprentissage|entraînement|entrainement|précision|precision|pronostic|prédiction|prediction|probabilité|probabilite|statistique|statistiques/i.test(question))) {
@@ -633,15 +646,42 @@ export default {
           } else if (namedTeams.length) {
             answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par "+modelProfile.name+" à partir des résultats terminés enregistrés.";
           } else {
-            const top = (localRows.results ?? []).slice(0,10);
-            const stateRows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')").all<{state_key:string;state_value:string}>();
-            const state = Object.fromEntries((stateRows.results ?? []).map(row=>[row.state_key,row.state_value]));
+            const top = localRatingRows.slice(0,10);
+            let modelStateRows: Array<{state_key:string;state_value:string}> = [];
+            if (env.NEON_DATABASE_URL) {
+              try {
+                const sql = neon(env.NEON_DATABASE_URL);
+                modelStateRows = await sql`SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')` as typeof modelStateRows;
+              } catch (error) {
+                if (!isTransientDatabaseFailure(error)) throw error;
+                console.warn("M Sports model state using D1 after Neon outage", String(error));
+              }
+            }
+            if (!modelStateRows.length) {
+              const legacyState = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')").all<{state_key:string;state_value:string}>();
+              modelStateRows = legacyState.results ?? [];
+            }
+            const state = Object.fromEntries(modelStateRows.map(row=>[row.state_key,row.state_value]));
             let validationBySport: Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}> = {};
             try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
             const rawValidation = validationBySport[localSport];
             const validation = rawValidation && hasReliableValidationSample(rawValidation.sampleCount) ? rawValidation : null;
-            const trainingCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
-            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+(trainingCount?.total ?? 0)+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+            let trainingTotal = 0;
+            if (env.NEON_DATABASE_URL) {
+              try {
+                const sql = neon(env.NEON_DATABASE_URL);
+                const countRows = await sql`SELECT COUNT(*)::integer AS total FROM m_sports_training_fixtures WHERE sport = ${localSport}`;
+                trainingTotal = Number(countRows[0]?.total ?? 0);
+              } catch (error) {
+                if (!isTransientDatabaseFailure(error)) throw error;
+                console.warn("M Sports training count using D1 after Neon outage", String(error));
+              }
+            }
+            if (!trainingTotal) {
+              const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
+              trainingTotal = Number(legacyCount?.total ?? 0);
+            }
+            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }
@@ -689,10 +729,20 @@ export default {
         }
         const modelProfile = getSportModelProfile(matchData.sport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour ce sport. Aucune autre discipline ne sera utilisée en remplacement." }, { status: 400, headers: JSON_HEADERS });
-        const ratings = env.NEON_DATABASE_URL
-          ? await loadNeonRatings(env.NEON_DATABASE_URL, matchData.sport, 1500)
-          : await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-        let ratingRows = Array.isArray(ratings) ? ratings.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches})) : ratings.results ?? [];
+        let ratingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const ratings = await loadNeonRatings(env.NEON_DATABASE_URL, matchData.sport, 1500);
+            ratingRows = ratings.map(row=>({team_name:row.team,rating:row.rating,matches:row.matches}));
+          } catch (error) {
+            if (!isTransientDatabaseFailure(error)) throw error;
+            console.warn("M Sports match analysis using D1 ratings after Neon outage", String(error));
+          }
+        }
+        if (!ratingRows.length) {
+          const legacy = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
+          ratingRows = legacy.results ?? [];
+        }
         const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
         let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);
         // Consult Neon only for missing D1 ratings. It is a best-effort fallback:

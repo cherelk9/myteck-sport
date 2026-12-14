@@ -1223,8 +1223,8 @@ export default {
         const statements=[...inserts,...oddsUpdates];
         if (env.NEON_DATABASE_URL && enrichedPicks.length) {
           try {
-            // Neon is the primary store for this feature. Only use D1 as a
-            // bounded availability fallback when Neon is unreachable.
+            // D1 is authoritative for this feature. Neon receives a best-effort
+            // replica after the D1 transaction commits.
             await mirrorNeonPredictions(env.NEON_DATABASE_URL, enrichedPicks.map(p => ({
               id: crypto.randomUUID(), predictionKey: predictionKey(p), sport,
               league: p.competition || leagueRaw, game: p.game, gameTimeUtc: p.gameTimeUtc,
@@ -1236,7 +1236,7 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
-            await env.DB.batch(statements).catch(error => console.warn("D1 prediction mirror deferred; Neon remains primary", String(error)));
+            await env.DB.batch(statements).catch(error => console.warn("Neon prediction mirror deferred; D1 remains authoritative", String(error)));
           } catch (neonWriteError) {
             if (!isTransientDatabaseFailure(neonWriteError)) {
               console.error("Neon prediction write rejected by a data/schema error", String(neonWriteError));
@@ -2497,7 +2497,7 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
       await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
         VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
         ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
-      await mutation.run().catch(error=>console.warn("D1 daily analysis mirror deferred; Neon remains primary",String(error)));
+      await mutation.run().catch(error=>console.warn("Neon daily analysis mirror deferred; D1 remains authoritative",String(error)));
       return;
     } catch(error) {
       if (!isTransientDatabaseFailure(error)) throw error;
@@ -2524,7 +2524,7 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
         VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
         ON CONFLICT (event_key) DO NOTHING RETURNING id`;
       created = rows.length > 0;
-      await mutation.run().catch(error => console.warn("D1 notification mirror deferred; Neon remains primary", String(error)));
+      await mutation.run().catch(error => console.warn("Neon notification mirror deferred; D1 remains authoritative", String(error)));
     } catch (error) {
       if (!isTransientDatabaseFailure(error)) throw error;
       const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
@@ -3826,7 +3826,7 @@ export class SportsScheduler extends DurableObject<Env> {
           if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
         } catch (replayError) {
           if (isTransientDatabaseFailure(replayError)) {
-            await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_fallback",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
+            await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_primary",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
           }
           console.warn("Scheduled sports journal replay deferred", String(replayError));
         }

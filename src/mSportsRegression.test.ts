@@ -35,12 +35,12 @@ describe("M Sports confidence and current-season context", () => {
   it("never labels a prediction high-confidence from team match count alone", () => {
     const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362}, "football");
     expect(prediction).not.toBeNull();
-    expect(prediction!.confidence).toBe("modérée");
+    expect(prediction!.confidence).toBe("faible");
     expect(prediction!.explanation).toContain("aucune validation indépendante");
   });
 
   it("requires independent holdout evidence before allowing high confidence", () => {
-    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_brier_score:0.48}, "football");
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_balanced_accuracy_pct:61,model_validation_baseline_balanced_accuracy_pct:50,model_validation_brier_score:0.48,model_validation_at:new Date().toISOString()}, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.confidence).toBe("bonne");
     expect(prediction!.explanation).toContain("Validation indépendante");

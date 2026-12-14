@@ -1,7 +1,7 @@
 -- Append-only control state and fallback journal. Auth tables are untouched.
 CREATE TABLE IF NOT EXISTS database_failover_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  mode TEXT NOT NULL CHECK (mode IN ('d1_primary', 'neon_continuity', 'reconciling')),
+  mode TEXT NOT NULL CHECK (mode IN ('d1_primary', 'neon_continuity', 'reconciling', 'unavailable')),
   neon_healthy INTEGER NOT NULL DEFAULT 0 CHECK (neon_healthy IN (0, 1)),
   last_neon_success_at TEXT,
   last_neon_failure_at TEXT,

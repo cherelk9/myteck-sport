@@ -992,6 +992,8 @@ export default function App() {
       } catch { return null; }
     };
     if (!online) {
+      setMarketMatches([]);
+      setOddsCoverage(null);
       setPicksLoading(false);
       const savedAt = restoreCachedPicks();
       if (savedAt) {

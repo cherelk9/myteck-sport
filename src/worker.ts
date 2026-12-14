@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
-import { isTransientDatabaseFailure } from "./databaseFailover";
+import { appendFallbackWrites, isTransientDatabaseFailure, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
+import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
@@ -31,6 +32,11 @@ interface Env {
 }
 
 
+async function stableOperationId(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "op_" + hex;
+}
 type OddsSide = "home" | "draw" | "away";
 type OddsMarketInput = { bookmaker: string; market: string; updatedAt: string; provider: string; values: Array<{ label: string; odd: number }> };
 type OddsValueResult = { bookmakerOdds: number; bookmakerName: string; bookmakerMarket: string; bookmakerProbabilityPct: number; valueEdgePct: number; expectedValuePct: number; oddsProvider: string; oddsUpdatedAt: string };
@@ -1147,10 +1153,59 @@ export default {
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
           } catch (neonWriteError) {
-            // Do not silently write to D1 when Neon is configured as primary:
-            // without a durable outbox and reconciliation this would split data.
-            console.error("Neon prediction write failed; refusing an unsafe D1 fallback", String(neonWriteError));
-            throw new Error("Le stockage Neon est momentanément indisponible. Aucune écriture de secours non synchronisée n'a été effectuée.");
+            if (!isTransientDatabaseFailure(neonWriteError)) {
+              console.error("Neon prediction write rejected by a data/schema error", String(neonWriteError));
+              throw new Error("Neon a rejeté l'écriture pour une raison liée aux données. Aucune bascule automatique n'a été effectuée.");
+            }
+            console.warn("Neon unavailable; committing prediction writes with D1 journal", String(neonWriteError));
+            try {
+              const fallbackWrites: Array<{mutation:D1FailoverStatement;entry:FallbackWrite}> = [];
+              for (const p of enrichedPicks) {
+                const key = predictionKey(p);
+                const id = crypto.randomUUID();
+                const payload = {
+                  id, predictionKey:key, sport, league:p.competition||leagueRaw, game:p.game,
+                  gameTimeUtc:p.gameTimeUtc, market:p.market, selection:p.selection,
+                  modelProbabilityPct:p.modelProbabilityPct, fairOdds:p.fairOdds,
+                  confidence:p.confidence, verdict:p.verdict, provider:"M Sports local",
+                  modelVersion:p.modelVersion, bookmakerOdds:p.bookmakerOdds,
+                  bookmakerName:p.bookmakerName, bookmakerMarket:p.bookmakerMarket,
+                  bookmakerProbabilityPct:p.bookmakerProbabilityPct, valueEdgePct:p.valueEdgePct,
+                  expectedValuePct:p.expectedValuePct, oddsProvider:p.oddsProvider,
+                  oddsUpdatedAt:p.oddsUpdatedAt
+                };
+                const insert = env.DB.prepare("INSERT OR IGNORE INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                  .bind(id,key,sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt);
+                fallbackWrites.push({
+                  mutation:insert as unknown as D1FailoverStatement,
+                  entry:{operationId:await stableOperationId("ai_predictions|insert|"+key),entity:"ai_predictions",rowKey:key,operation:"insert",payload}
+                });
+              }
+              for (const p of enrichedPicks.filter(item=>item.bookmakerOdds!==null&&item.oddsUpdatedAt)) {
+                const key = predictionKey(p);
+                const payload = {
+                  id:"fallback-update-"+key, predictionKey:key, sport, league:p.competition||leagueRaw, game:p.game,
+                  gameTimeUtc:p.gameTimeUtc, market:p.market, selection:p.selection,
+                  modelProbabilityPct:p.modelProbabilityPct, fairOdds:p.fairOdds,
+                  confidence:p.confidence, verdict:p.verdict, provider:"M Sports local",
+                  modelVersion:p.modelVersion, bookmakerOdds:p.bookmakerOdds,
+                  bookmakerName:p.bookmakerName, bookmakerMarket:p.bookmakerMarket,
+                  bookmakerProbabilityPct:p.bookmakerProbabilityPct, valueEdgePct:p.valueEdgePct,
+                  expectedValuePct:p.expectedValuePct, oddsProvider:p.oddsProvider,
+                  oddsUpdatedAt:p.oddsUpdatedAt
+                };
+                const update = env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)")
+                  .bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,key,p.oddsUpdatedAt);
+                fallbackWrites.push({
+                  mutation:update as unknown as D1FailoverStatement,
+                  entry:{operationId:await stableOperationId("ai_predictions|odds|"+key+"|"+p.oddsUpdatedAt),entity:"ai_predictions",rowKey:key,operation:"update",payload}
+                });
+              }
+              await appendFallbackWrites(env.DB as unknown as D1FailoverDatabase,fallbackWrites);
+            } catch (journalError) {
+              console.error("D1 fallback journal commit failed", String(journalError));
+              throw new Error("Neon est indisponible et le journal D1 n'a pas pu confirmer l'écriture. Réessaie : aucune confirmation de sauvegarde n'est affichée.");
+            }
           }
         } else {
           for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));

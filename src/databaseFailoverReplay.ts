@@ -162,22 +162,26 @@ async function replayModelSnapshot(databaseUrl:string,record:JournalRecord):Prom
  await sql.transaction([
   sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
     VALUES (${record.operationId},'m_sports_model_snapshot',${record.rowKey},${payloadHash})
-    ON CONFLICT (operation_id) DO NOTHING`,
+    ON CONFLICT (operation_id) DO UPDATE SET operation_id=EXCLUDED.operation_id
+    WHERE database_sync_receipts.payload_sha256=EXCLUDED.payload_sha256`,
   sql`INSERT INTO m_sports_team_ratings (sport,team_name,rating,matches,updated_at)
     SELECT x.sport,x.team_name,x.rating,x.matches,x.updated_at
     FROM jsonb_to_recordset(${JSON.stringify(ratings)}::jsonb)
       AS x(sport text,team_name text,rating double precision,matches integer,updated_at text)
+    WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
     ON CONFLICT (sport,team_name) DO UPDATE SET rating=EXCLUDED.rating,matches=EXCLUDED.matches,updated_at=EXCLUDED.updated_at
     WHERE COALESCE(NULLIF(m_sports_team_ratings.updated_at,'')::timestamptz,'epoch'::timestamptz) < EXCLUDED.updated_at::timestamptz`,
   sql`INSERT INTO m_sports_model_state (state_key,state_value,updated_at)
     SELECT x.state_key,x.state_value,x.updated_at
     FROM jsonb_to_recordset(${JSON.stringify(state)}::jsonb)
       AS x(state_key text,state_value text,updated_at text)
+    WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
     ON CONFLICT (state_key) DO UPDATE SET state_value=EXCLUDED.state_value,updated_at=EXCLUDED.updated_at
     WHERE COALESCE(NULLIF(m_sports_model_state.updated_at,'')::timestamptz,'epoch'::timestamptz) < EXCLUDED.updated_at::timestamptz`,
   sql`INSERT INTO m_sports_training_runs
     (id,started_at,completed_at,source,sample_count,train_count,validation_count,accuracy_pct,brier_score,status,error_message)
-    VALUES (${payload.run.id},${payload.run.startedAt},${payload.run.completedAt},${payload.run.source},${payload.run.sampleCount},${payload.run.trainCount},${payload.run.validationCount},${payload.run.accuracyPct},${payload.run.brierScore},${payload.run.status},NULL)
+    SELECT ${payload.run.id},${payload.run.startedAt},${payload.run.completedAt},${payload.run.source},${payload.run.sampleCount},${payload.run.trainCount},${payload.run.validationCount},${payload.run.accuracyPct},${payload.run.brierScore},${payload.run.status},NULL
+    WHERE EXISTS (SELECT 1 FROM database_sync_receipts WHERE operation_id=${record.operationId} AND payload_sha256=${payloadHash})
     ON CONFLICT (id) DO NOTHING`
  ]);
  const receipts=await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;

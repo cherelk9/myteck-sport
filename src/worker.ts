@@ -1412,7 +1412,7 @@ export default {
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
             const rowKey = id || "*";
-            const operationId = await stableOperationId("sport_notifications|delete|" + rowKey + "|" + (id ? "one" : "all"));
+            const operationId = await stableOperationId("sport_notifications|delete|" + rowKey + "|" + crypto.randomUUID());
             await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
               operationId, entity: "sport_notifications", rowKey, operation: "delete",
               payload: id ? { id } : { all: true }

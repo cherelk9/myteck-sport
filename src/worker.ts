@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
 import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
+import { persistNeonNotificationFallback, deleteNeonNotificationsFallback, replayNeonNotificationOutboxToD1, expireD1Notifications } from "./neonNotificationRelay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
@@ -1221,12 +1222,11 @@ export default {
         const inserts=enrichedPicks.map(p=>env.DB.prepare("INSERT INTO ai_predictions (id,prediction_key,sport,league,game,game_time_utc,market,selection,model_probability_pct,fair_odds,confidence,verdict,provider,model_version,bookmaker_odds,bookmaker_name,bookmaker_market,bookmaker_probability_pct,value_edge_pct,expected_value_pct,odds_provider,odds_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(prediction_key) DO UPDATE SET league=excluded.league,game=excluded.game,game_time_utc=excluded.game_time_utc,market=excluded.market,selection=excluded.selection,model_probability_pct=excluded.model_probability_pct,fair_odds=excluded.fair_odds,confidence=excluded.confidence,verdict=excluded.verdict,provider=excluded.provider,model_version=excluded.model_version,bookmaker_odds=COALESCE(excluded.bookmaker_odds,ai_predictions.bookmaker_odds),bookmaker_name=COALESCE(excluded.bookmaker_name,ai_predictions.bookmaker_name),bookmaker_market=COALESCE(excluded.bookmaker_market,ai_predictions.bookmaker_market),bookmaker_probability_pct=COALESCE(excluded.bookmaker_probability_pct,ai_predictions.bookmaker_probability_pct),value_edge_pct=COALESCE(excluded.value_edge_pct,ai_predictions.value_edge_pct),expected_value_pct=COALESCE(excluded.expected_value_pct,ai_predictions.expected_value_pct),odds_provider=COALESCE(excluded.odds_provider,ai_predictions.odds_provider),odds_updated_at=COALESCE(excluded.odds_updated_at,ai_predictions.odds_updated_at)").bind(crypto.randomUUID(),predictionKey(p),sport,p.competition||leagueRaw,p.game,p.gameTimeUtc,p.market,p.selection,p.modelProbabilityPct,p.fairOdds,p.confidence,p.verdict,"M Sports local",p.modelVersion,p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt));
         const oddsUpdates=enrichedPicks.filter(p=>p.bookmakerOdds!==null&&p.oddsUpdatedAt).map(p=>env.DB.prepare("UPDATE ai_predictions SET bookmaker_odds=?,bookmaker_name=?,bookmaker_market=?,bookmaker_probability_pct=?,value_edge_pct=?,expected_value_pct=?,odds_provider=?,odds_updated_at=? WHERE prediction_key=? AND (odds_updated_at IS NULL OR odds_updated_at < ?)").bind(p.bookmakerOdds,p.bookmakerName,p.bookmakerMarket,p.bookmakerProbabilityPct,p.valueEdgePct,p.expectedValuePct,p.oddsProvider,p.oddsUpdatedAt,predictionKey(p),p.oddsUpdatedAt));
         const statements=[...inserts,...oddsUpdates];
-        // Commit authoritative prediction rows in D1 before attempting the Neon replica.
-        for(let offset=0;offset<statements.length;offset+=80)await env.DB.batch(statements.slice(offset,offset+80));
+        let predictionPersistedInNeon = false;
         if (env.NEON_DATABASE_URL && enrichedPicks.length) {
           try {
-            // D1 is authoritative for this feature. Neon receives a best-effort
-            // replica after the D1 transaction commits.
+            // Heavy prediction writes belong to Neon. D1 is used only as a
+            // compatible relay when Neon is quota-limited or unavailable.
             await mirrorNeonPredictions(env.NEON_DATABASE_URL, enrichedPicks.map(p => ({
               id: crypto.randomUUID(), predictionKey: predictionKey(p), sport,
               league: p.competition || leagueRaw, game: p.game, gameTimeUtc: p.gameTimeUtc,
@@ -1238,6 +1238,7 @@ export default {
               expectedValuePct: p.expectedValuePct, oddsProvider: p.oddsProvider,
               oddsUpdatedAt: p.oddsUpdatedAt
             })));
+            predictionPersistedInNeon = true;
           } catch (neonWriteError) {
             if (!isTransientDatabaseFailure(neonWriteError)) {
               console.error("Neon prediction write rejected by a data/schema error", String(neonWriteError));
@@ -1292,6 +1293,14 @@ export default {
               console.error("D1 fallback journal commit failed", String(journalError));
               throw new Error("Neon est indisponible et le journal D1 n'a pas pu confirmer l'écriture. Réessaie : aucune confirmation de sauvegarde n'est affichée.");
             }
+          }
+        }
+        if (!env.NEON_DATABASE_URL || predictionPersistedInNeon) {
+          try {
+            for(let offset=0;offset<statements.length;offset+=80) await env.DB.batch(statements.slice(offset,offset+80));
+          } catch (d1MirrorError) {
+            if (!predictionPersistedInNeon) throw d1MirrorError;
+            console.warn("Predictions are safely stored in Neon; D1 mirror will be retried", String(d1MirrorError));
           }
         }
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
@@ -1382,14 +1391,16 @@ export default {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
             const notifications = await sql`SELECT id,sport,kind,title,message,target_url AS href,created_at AS "createdAt"
-              FROM sport_notifications ORDER BY created_at DESC LIMIT 50`;
+              FROM sport_notifications n WHERE n.created_at::timestamptz >= now() - interval '72 hours'
+                AND NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
+              ORDER BY created_at DESC LIMIT 50`;
             return Response.json({ notifications }, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
             console.warn("Notifications using D1 after Neon outage", String(error));
           }
         }
-        const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
+        const result = await env.DB.prepare("SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt FROM sport_notifications n WHERE n.created_at >= datetime('now','-72 hours') AND NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key) ORDER BY n.created_at DESC LIMIT 50").all();
         return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
@@ -2512,31 +2523,36 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
   const id = crypto.randomUUID();
-  const payload = { id, sport, eventKey, kind, title, message, targetUrl };
-  const mutation = env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, sport, eventKey, kind, title, message, targetUrl);
-  // Determine creation from D1, not from the replica, so push delivery is stable.
-  const inserted = await mutation.run();
-  const created = (inserted.meta?.changes ?? 0) > 0;
+  const payload = { id, sport, eventKey, kind, title, message, targetUrl, createdAt: new Date().toISOString() };
+  const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
+  const mutation = env.DB.prepare(`INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url)
+    SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones WHERE event_key = ?)`)
+    .bind(id, sport, eventKey, kind, title, message, targetUrl, eventKey);
+  let created = false;
+  try {
+    const inserted = await mutation.run();
+    created = (inserted.meta?.changes ?? 0) > 0;
+  } catch (d1Error) {
+    if (!env.NEON_DATABASE_URL || !isTransientDatabaseFailure(d1Error)) throw d1Error;
+    created = await persistNeonNotificationFallback(env.NEON_DATABASE_URL, payload, operationId);
+    if (created) console.warn("Notification accepted by Neon relay because D1 is quota-limited/unavailable", String(d1Error));
+  }
   if (created && env.NEON_DATABASE_URL) {
     try {
       const sql = neon(env.NEON_DATABASE_URL);
       await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
-        VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
+        SELECT ${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},${payload.createdAt}
+        WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones WHERE event_key=${eventKey})
         ON CONFLICT (event_key) DO NOTHING`;
     } catch (error) {
-      if (!isTransientDatabaseFailure(error)) {
-        console.error("Neon notification replica rejected the D1-authoritative record",String(error));
-      } else {
-        const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
-        await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
-          operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
-          payload: payload as unknown as Record<string, unknown>
-        });
-      }
+      if (!isTransientDatabaseFailure(error)) console.error("Neon notification mirror rejected", String(error));
+      else if (created) await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+        operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
+        payload: payload as unknown as Record<string, unknown>
+      }).catch(journalError => console.warn("Notification D1 journal deferred", String(journalError)));
     }
   }
-  if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
+  if (created) await sendSportPush(env, { id, title, message, href: targetUrl }).catch(error => console.warn("Push delivery deferred", String(error)));
   return created;
 }
 function scoreAlertTitle(sport: string): string {
@@ -3821,6 +3837,45 @@ export class SportsScheduler extends DurableObject<Env> {
           if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", replay);
         } catch (replayError) {
           console.warn("Scheduled sports journal replay deferred", String(replayError));
+        }
+      }
+      if (this.env.NEON_DATABASE_URL) {
+        try {
+          const reverse = await replayNeonNotificationOutboxToD1(
+            this.env.NEON_DATABASE_URL, this.env.DB as unknown as D1FailoverDatabase, 100
+          );
+          if (reverse.applied || reverse.failed) console.log("Scheduled Neon notification outbox replay", reverse);
+        } catch (reverseError) {
+          console.warn("Neon notification outbox replay deferred", String(reverseError));
+        }
+      }
+      if (now.getUTCMinutes() % 15 === 0) {
+        const cutoff = new Date(now.getTime() - 72 * 60 * 60 * 1000).toISOString();
+        try {
+          const removedD1 = await expireD1Notifications(
+            this.env.DB as unknown as D1FailoverDatabase, cutoff,
+            (key) => stableOperationId(key)
+          );
+          if (removedD1) console.log("Expired D1 notifications", removedD1);
+        } catch (cleanupError) {
+          console.warn("D1 notification TTL cleanup deferred", String(cleanupError));
+        }
+        if (this.env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(this.env.NEON_DATABASE_URL);
+            const stale = await sql`SELECT id FROM sport_notifications
+              WHERE created_at::timestamptz < ${cutoff}::timestamptz ORDER BY created_at LIMIT 500` as unknown as Array<{id:string}>;
+            if (stale.length) {
+              const removed = await deleteNeonNotificationsFallback(
+                this.env.NEON_DATABASE_URL, stale.map(row => row.id),
+                await stableOperationId("sport_notifications|ttl|" + cutoff + "|" + stale.map(row=>row.id).join("|")),
+                "ttl_expired"
+              );
+              console.log("Expired Neon notifications", removed);
+            }
+          } catch (cleanupError) {
+            console.warn("Neon notification TTL cleanup deferred", String(cleanupError));
+          }
         }
       }
       const initialSyncKey = "sports-scheduler:initial-fixtures";

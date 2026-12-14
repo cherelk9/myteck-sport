@@ -13,6 +13,9 @@ describe("database failover state machine", () => {
   it("uses Neon only as continuity storage when D1 is unavailable", () => {
     expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: false, neonHealthy: true, pendingWrites: 0 })).toBe("neon_continuity");
   });
+  it("reports unavailable when both databases are down", () => {
+    expect(nextDatabaseMode({ current: "d1_primary", d1Healthy: false, neonHealthy: false, pendingWrites: 0 })).toBe("unavailable");
+  });
   it("requires replay and independent verification before restoring D1 as active authority", () => {
     expect(nextDatabaseMode({ current: "neon_continuity", d1Healthy: true, neonHealthy: true, pendingWrites: 0, reconciliationVerified: false })).toBe("reconciling");
     expect(nextDatabaseMode({ current: "reconciling", d1Healthy: true, neonHealthy: true, pendingWrites: 2, reconciliationVerified: true })).toBe("reconciling");

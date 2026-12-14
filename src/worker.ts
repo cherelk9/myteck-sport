@@ -2722,23 +2722,27 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
       // one round-trip per match while preserving FK order and atomic receipts.
       for (let offset=0;offset<bundles.length;offset+=12) {
         const group=bundles.slice(offset,offset+12);
-        const queries = group.flatMap(({bundle,entry})=>[
-          sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
-            VALUES (${entry.operationId},'provider_fixture_bundle',${entry.rowKey},${(await stableOperationId(JSON.stringify(bundle))).slice(3)})
-            ON CONFLICT (operation_id) DO NOTHING`,
-          sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
-            VALUES (${bundle.competition.id},${bundle.competition.sportId},${bundle.competition.name},${bundle.competition.country},${bundle.competition.provider},${bundle.competition.providerCompetitionId})
-            ON CONFLICT (provider,provider_competition_id) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country`,
-          sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
-            VALUES (${bundle.homeTeam.id},${bundle.homeTeam.sportId},${bundle.homeTeam.name},${bundle.homeTeam.shortName},${bundle.homeTeam.logoUrl},${bundle.homeTeam.provider},${bundle.homeTeam.providerTeamId})
-            ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
-          sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
-            VALUES (${bundle.awayTeam.id},${bundle.awayTeam.sportId},${bundle.awayTeam.name},${bundle.awayTeam.shortName},${bundle.awayTeam.logoUrl},${bundle.awayTeam.provider},${bundle.awayTeam.providerTeamId})
-            ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
-          sql`INSERT INTO fixtures (id,competition_id,sport_id,home_team_id,away_team_id,starts_at,status,home_score,away_score,provider,provider_fixture_id,updated_at)
-            VALUES (${bundle.fixture.id},${bundle.fixture.competitionId},${bundle.fixture.sportId},${bundle.fixture.homeTeamId},${bundle.fixture.awayTeamId},${bundle.fixture.startsAt},${bundle.fixture.status},${bundle.fixture.homeScore},${bundle.fixture.awayScore},${bundle.fixture.provider},${bundle.fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
-            ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
-        ]);
+        const queries = [];
+        for (const {bundle,entry} of group) {
+          const payloadHash = (await stableOperationId(JSON.stringify(bundle))).slice(3);
+          queries.push(
+            sql`INSERT INTO database_sync_receipts (operation_id,entity,row_key,payload_sha256)
+              VALUES (${entry.operationId},'provider_fixture_bundle',${entry.rowKey},${payloadHash})
+              ON CONFLICT (operation_id) DO NOTHING`,
+            sql`INSERT INTO competitions (id,sport_id,name,country,provider,provider_competition_id)
+              VALUES (${bundle.competition.id},${bundle.competition.sportId},${bundle.competition.name},${bundle.competition.country},${bundle.competition.provider},${bundle.competition.providerCompetitionId})
+              ON CONFLICT (provider,provider_competition_id) DO UPDATE SET name=EXCLUDED.name,country=EXCLUDED.country`,
+            sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+              VALUES (${bundle.homeTeam.id},${bundle.homeTeam.sportId},${bundle.homeTeam.name},${bundle.homeTeam.shortName},${bundle.homeTeam.logoUrl},${bundle.homeTeam.provider},${bundle.homeTeam.providerTeamId})
+              ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+            sql`INSERT INTO teams (id,sport_id,name,short_name,logo_url,provider,provider_team_id)
+              VALUES (${bundle.awayTeam.id},${bundle.awayTeam.sportId},${bundle.awayTeam.name},${bundle.awayTeam.shortName},${bundle.awayTeam.logoUrl},${bundle.awayTeam.provider},${bundle.awayTeam.providerTeamId})
+              ON CONFLICT (provider,provider_team_id) DO UPDATE SET name=EXCLUDED.name,logo_url=COALESCE(EXCLUDED.logo_url,teams.logo_url)`,
+            sql`INSERT INTO fixtures (id,competition_id,sport_id,home_team_id,away_team_id,starts_at,status,home_score,away_score,provider,provider_fixture_id,updated_at)
+              VALUES (${bundle.fixture.id},${bundle.fixture.competitionId},${bundle.fixture.sportId},${bundle.fixture.homeTeamId},${bundle.fixture.awayTeamId},${bundle.fixture.startsAt},${bundle.fixture.status},${bundle.fixture.homeScore},${bundle.fixture.awayScore},${bundle.fixture.provider},${bundle.fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
+              ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
+          );
+        }
         await sql.transaction(queries);
       }
       for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));

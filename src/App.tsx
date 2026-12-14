@@ -2107,7 +2107,7 @@ export default function App() {
           <div className="odds-hero-stats"><div><b>{oddsMatches.length || picks.length + picksWatchlist.length}</b><small>RENCONTRES SUIVIES</small></div><div><b>{picks.filter(item=>item.bookmakerOdds!=null).length}</b><small>COTES RÉELLES REÇUES</small></div><div><b>{picksWatchlist.length}</b><small>EN ATTENTE DE DONNÉES</small></div></div>
         </div>
         <div className="odds-controls">
-          <div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);setOddsExpandedMatch(null);}}><i>{s.icon}</i>{s.name}</button>)}</div>
+          <div className="daily-analysis-sports">{SPORT_CATALOG.filter(s=>LOCAL_PREDICTION_SPORTS.has(s.slug)).map(s=><button key={s.slug} className={picksSport===s.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setPicksSport(s.slug);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);setOddsMatches([]);setOddsExpandedMatch(null);}}><i>{s.icon}</i>{s.name}</button>)}</div>
           <button className="ai-ticket-refresh" onClick={()=>void refreshAiTickets()} disabled={!online||picksLoading}>{picksLoading?"Actualisation…":"↻ Actualiser les cotes"}</button>
         </div>
         {picksLoading&&<div className="empty-state">Chargement des rencontres et des marchés…</div>}

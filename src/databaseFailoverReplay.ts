@@ -127,17 +127,29 @@ async function replayPrediction(databaseUrl: string, record: JournalRecord): Pro
       ${payload.oddsProvider}, ${payload.oddsUpdatedAt}
     FROM receipt
     ON CONFLICT (prediction_key) DO UPDATE SET
-      bookmaker_odds = EXCLUDED.bookmaker_odds,
-      bookmaker_name = EXCLUDED.bookmaker_name,
-      bookmaker_market = EXCLUDED.bookmaker_market,
-      bookmaker_probability_pct = EXCLUDED.bookmaker_probability_pct,
-      value_edge_pct = EXCLUDED.value_edge_pct,
-      expected_value_pct = EXCLUDED.expected_value_pct,
-      odds_provider = EXCLUDED.odds_provider,
-      odds_updated_at = EXCLUDED.odds_updated_at
-    WHERE EXCLUDED.odds_updated_at IS NOT NULL
-      AND (ai_predictions.odds_updated_at IS NULL
-        OR ai_predictions.odds_updated_at < EXCLUDED.odds_updated_at)`;
+      league = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.league ELSE ai_predictions.league END,
+      game = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.game ELSE ai_predictions.game END,
+      game_time_utc = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.game_time_utc ELSE ai_predictions.game_time_utc END,
+      market = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.market ELSE ai_predictions.market END,
+      selection = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.selection ELSE ai_predictions.selection END,
+      model_probability_pct = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.model_probability_pct ELSE ai_predictions.model_probability_pct END,
+      fair_odds = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.fair_odds ELSE ai_predictions.fair_odds END,
+      confidence = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.confidence ELSE ai_predictions.confidence END,
+      verdict = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.verdict ELSE ai_predictions.verdict END,
+      provider = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.provider ELSE ai_predictions.provider END,
+      model_version = CASE WHEN ${record.operation === "insert"} THEN EXCLUDED.model_version ELSE ai_predictions.model_version END,
+      bookmaker_odds = COALESCE(EXCLUDED.bookmaker_odds,ai_predictions.bookmaker_odds),
+      bookmaker_name = COALESCE(EXCLUDED.bookmaker_name,ai_predictions.bookmaker_name),
+      bookmaker_market = COALESCE(EXCLUDED.bookmaker_market,ai_predictions.bookmaker_market),
+      bookmaker_probability_pct = COALESCE(EXCLUDED.bookmaker_probability_pct,ai_predictions.bookmaker_probability_pct),
+      value_edge_pct = COALESCE(EXCLUDED.value_edge_pct,ai_predictions.value_edge_pct),
+      expected_value_pct = COALESCE(EXCLUDED.expected_value_pct,ai_predictions.expected_value_pct),
+      odds_provider = COALESCE(EXCLUDED.odds_provider,ai_predictions.odds_provider),
+      odds_updated_at = COALESCE(EXCLUDED.odds_updated_at,ai_predictions.odds_updated_at)
+    WHERE ${record.operation === "insert"}
+      OR (EXCLUDED.odds_updated_at IS NOT NULL
+        AND (ai_predictions.odds_updated_at IS NULL
+          OR ai_predictions.odds_updated_at < EXCLUDED.odds_updated_at))`;
   const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id = ${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
   if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) {
     throw new Error("Journal operation id already exists with a different payload hash");

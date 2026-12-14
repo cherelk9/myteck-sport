@@ -290,3 +290,66 @@ describe("sport-specific score direction", () => {
     for (const sport of catalogueSports) expect(SPORT_MODEL_REGISTRY[sport], sport).toBeDefined();
   });
 });
+
+
+describe("prediction confidence validation guard", () => {
+  const baseMatch = {
+    status: "Scheduled", date: "2099-01-01",
+    home_team: "Team Alpha", away_team: "Team Beta",
+    home_elo_rating: 1650, away_elo_rating: 1500,
+    home_elo_matches: 120, away_elo_matches: 120
+  };
+
+  it("does not raise confidence from a large history without recent independent validation", () => {
+    const prediction = buildPrediction(baseMatch, "football");
+    expect(prediction?.sampleSize).toBe(120);
+    expect(prediction?.confidence).toBe("faible");
+  });
+
+  it("requires balanced accuracy, calibration and validation within 90 days", () => {
+    const now = new Date().toISOString();
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 64,
+      model_validation_baseline_accuracy_pct: 52,
+      model_validation_balanced_accuracy_pct: 61,
+      model_validation_baseline_balanced_accuracy_pct: 50,
+      model_validation_brier_score: 0.48,
+      model_validation_at: now
+    }, "football");
+    expect(prediction?.confidence).toBe("bonne");
+  });
+
+  it("keeps confidence low when overall accuracy hides weak balanced accuracy", () => {
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 72,
+      model_validation_baseline_accuracy_pct: 60,
+      model_validation_balanced_accuracy_pct: 47,
+      model_validation_baseline_balanced_accuracy_pct: 55,
+      model_validation_brier_score: 0.38,
+      model_validation_at: new Date().toISOString()
+    }, "football");
+    expect(prediction?.confidence).toBe("faible");
+  });
+
+  it("does not trust stale validation older than 90 days", () => {
+    const stale = new Date(Date.now() - 91 * 86400000).toISOString();
+    const prediction = buildPrediction({
+      ...baseMatch,
+      model_validation_ready: true,
+      model_validation_sample_count: 250,
+      model_validation_accuracy_pct: 64,
+      model_validation_baseline_accuracy_pct: 52,
+      model_validation_balanced_accuracy_pct: 61,
+      model_validation_baseline_balanced_accuracy_pct: 50,
+      model_validation_brier_score: 0.48,
+      model_validation_at: stale
+    }, "football");
+    expect(prediction?.confidence).toBe("faible");
+  });
+});

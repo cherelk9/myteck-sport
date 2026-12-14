@@ -93,11 +93,11 @@ export async function replayNeonNotificationOutboxToD1(
 ):Promise<{applied:number;failed:number}>{
   const sql=neon(databaseUrl);
   const safeLimit=Math.max(1,Math.min(500,Math.floor(limit)));
-  const rows=await sql`SELECT operation_id,operation,row_key,payload_json,created_at
+  const rows=await sql`SELECT operation_id,entity,operation,row_key,payload_json,created_at
     FROM database_sync_outbox WHERE entity IN ('sport_notifications','sport_daily_analyses')
       AND status IN ('pending','processing')
     ORDER BY created_at,operation_id LIMIT ${safeLimit}` as unknown as Array<{
-      operation_id:string;operation:string;row_key:string;payload_json:Record<string,unknown>|string;created_at:string
+      operation_id:string;entity:string;operation:string;row_key:string;payload_json:Record<string,unknown>|string;created_at:string
     }>;
   let applied=0,failed=0;
   for(const row of rows){
@@ -106,7 +106,7 @@ export async function replayNeonNotificationOutboxToD1(
       const statements:D1Statement[]=[];
       if(row.entity==="sport_daily_analyses"){
         const a=payload as {id:string;analysisDate:string;sport:string;provider:string;matchCount:number;analysisText:string;generatedAt:string};
-        statements.push(db.prepare("INSERT OR REPLACE INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)").bind(a.id,a.analysisDate,a.sport,a.provider,a.matchCount,a.analysisText,a.generatedAt));
+        statements.push(db.prepare("INSERT INTO sport_daily_analyses(id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(analysis_date,sport) DO UPDATE SET id=excluded.id,provider=excluded.provider,match_count=excluded.match_count,analysis_text=excluded.analysis_text,generated_at=excluded.generated_at WHERE sport_daily_analyses.generated_at <= excluded.generated_at").bind(a.id,a.analysisDate,a.sport,a.provider,a.matchCount,a.analysisText,a.generatedAt));
       }else if(row.operation==="insert"){
         const n=payload as NeonNotification;
         statements.push(db.prepare(`INSERT INTO sport_notifications(id,sport,event_key,kind,title,message,target_url,created_at)

@@ -44,7 +44,7 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
       RETURNING operation_id
     )
     INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
-    SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},CURRENT_TIMESTAMP::text
+    SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},${record.createdAt}::text
     FROM receipt ON CONFLICT (event_key) DO NOTHING`;
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification insert receipt hash mismatch");
@@ -219,7 +219,8 @@ async function replayProviderFixtureBundle(databaseUrl: string, record: JournalR
       ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET
         competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,
         starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,
-        away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
+        away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text
+      WHERE COALESCE(NULLIF(fixtures.updated_at,'' )::timestamptz,'epoch'::timestamptz) <= ${record.createdAt}::timestamptz`
   ]);
   const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
   if (!receipts.length || String(receipts[0].payload_sha256)!==payloadHash) {

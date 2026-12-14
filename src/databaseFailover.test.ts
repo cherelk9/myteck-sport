@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendFallbackWriteGroups, isTransientDatabaseFailure, nextDatabaseMode, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
+import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
 describe("database failover state machine", () => {
   it("falls back only for infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
@@ -67,5 +67,36 @@ describe("durable fallback journal writes", () => {
       entry: { operationId: "", entity: "ai_predictions", rowKey: "p-1", operation: "insert", payload: {} }
     }])).rejects.toThrow("Stable operationId");
     expect(db.batches).toHaveLength(0);
+  });
+});
+
+describe("journal crash recovery", () => {
+  it("re-queues processing rows after a Worker interruption", async () => {
+    const rows = [{
+      operationId: "op-interrupted",
+      entity: "ai_predictions",
+      rowKey: "prediction-1",
+      operation: "insert",
+      payloadJson: JSON.stringify({ id: "prediction-1" }),
+      status: "processing",
+      attempts: 2,
+      lastError: null,
+      createdAt: "2026-12-14T10:00:00.000Z"
+    }];
+    const db = {
+      prepare: () => ({
+        bind() { return this; },
+        async all<T>() { return { results: rows as unknown as T[] }; },
+        async first<T>() { return null as T | null; },
+        async run() { return { success: true }; }
+      }),
+      async batch() { return []; }
+    } as unknown as D1FailoverDatabase;
+    const pending = await listPendingFallbackWrites(db, 100);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].operationId).toBe("op-interrupted");
+    expect(pending[0].status).toBe("processing");
+    expect(pending[0].attempts).toBe(2);
+    expect(pending[0].payload).toEqual({ id: "prediction-1" });
   });
 });

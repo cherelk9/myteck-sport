@@ -114,7 +114,8 @@ export async function listPendingFallbackWrites(db: D1FailoverDatabase, limit = 
   }));
 }
 export async function markFallbackWrite(db: D1FailoverDatabase, operationId: string, status: Exclude<JournalStatus, "pending">, error?: string): Promise<void> {
-  await db.prepare(`UPDATE database_sync_journal SET status = ?, attempts = attempts + 1,
+  await db.prepare(`UPDATE database_sync_journal SET status = ?,
+    attempts = attempts + CASE WHEN ? = 'processing' THEN 1 ELSE 0 END,
     last_error = ?, updated_at = ? WHERE operation_id = ?`)
-    .bind(status, error?.slice(0, 1000) ?? null, new Date().toISOString(), operationId).run();
+    .bind(status, status, error?.slice(0, 1000) ?? null, new Date().toISOString(), operationId).run();
 }

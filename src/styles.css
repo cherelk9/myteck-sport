@@ -1472,29 +1472,52 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 }
 
 
-/* Dedicated bookmaker odds session */
-.odds-page{display:grid;gap:18px}
-.odds-hero{padding:clamp(22px,4vw,38px);border:1px solid var(--line,#dbe3ef);border-radius:26px;background:linear-gradient(135deg,rgba(19,91,75,.10),rgba(41,115,170,.07));}
-.odds-hero h1{font-size:clamp(2rem,5vw,3.2rem);margin:8px 0}
-.odds-hero h1 span{color:var(--accent,#16836b)}
-.odds-hero p{max-width:760px;color:var(--muted,#64748b);line-height:1.6}
-.odds-hero-stats{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
-.odds-hero-stats>div{min-width:120px;padding:12px 16px;border:1px solid var(--line,#dbe3ef);border-radius:16px;background:rgba(255,255,255,.7);display:grid;gap:4px}
-.odds-hero-stats b{font-size:1.45rem}.odds-hero-stats small,.odds-match-time small,.odds-probability small,.odds-bookmaker-price small,.odds-match-details small{font-size:.68rem;letter-spacing:.04em;color:var(--muted,#64748b)}
-.odds-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.odds-match-list{display:grid;gap:10px}
-.odds-match-card{border:1px solid var(--line,#dbe3ef);border-radius:18px;background:var(--surface,#fff);overflow:hidden}
-.odds-match-summary,.odds-watchlist-row{width:100%;display:grid;grid-template-columns:minmax(115px, .9fr) minmax(180px,2fr) minmax(95px,.7fr) minmax(115px,.8fr) 24px;gap:12px;align-items:center;padding:16px;text-align:left;background:transparent;border:0;color:inherit}
-.odds-match-summary{cursor:pointer}
-.odds-match-time,.odds-match-teams,.odds-probability,.odds-bookmaker-price{display:grid;gap:5px;min-width:0}
-.odds-match-teams b{overflow-wrap:anywhere}
-.odds-probability b,.odds-bookmaker-price b{font-size:1.1rem}
-.odds-probability.green b{color:#15803d}.odds-probability.orange b{color:#c77712}.odds-probability.red b{color:#dc2626}
-.odds-expand-icon{font-size:1.3rem;color:var(--muted,#64748b)}
-.odds-match-details{padding:16px;border-top:1px solid var(--line,#dbe3ef);display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:14px;background:rgba(100,116,139,.045)}
-.odds-match-details>div{display:grid;gap:5px}.odds-match-details b{font-size:.9rem;overflow-wrap:anywhere}
-.odds-match-details p{grid-column:1/-1;margin:0;line-height:1.55;color:var(--muted,#64748b)}
-.odds-match-details .odds-no-price{padding:12px;border-radius:12px;background:rgba(234,179,8,.10);color:var(--text,#334155)}
-.odds-watchlist-row{grid-template-columns:minmax(115px,.9fr) minmax(180px,2fr) minmax(115px,.8fr)}
-.odds-watchlist-card>p{margin:0;padding:0 16px 16px;color:var(--muted,#64748b);font-size:.86rem}
-@media(max-width:720px){.odds-match-summary{grid-template-columns:1fr 1fr;gap:10px}.odds-match-time{grid-column:1/-1}.odds-match-teams{grid-column:1/-1}.odds-expand-icon{justify-self:end;grid-column:2}.odds-watchlist-row{grid-template-columns:1fr 1fr}.odds-watchlist-row .odds-match-time,.odds-watchlist-row .odds-match-teams{grid-column:1/-1}.odds-controls{align-items:stretch}.odds-controls .ai-ticket-refresh{width:100%}}
+/* MYTECK SPORT — bookmaker markets, matching the existing calm interface. */
+.picks-view-switch{display:flex;gap:7px;margin:16px 0 18px;padding:5px;border:1px solid var(--line);border-radius:12px;background:var(--surface-soft,#f7f9fc)}
+.picks-view-switch button{flex:1;min-height:42px;padding:9px 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:12px;font-weight:800}
+.picks-view-switch button.active{background:var(--surface,#fff);color:var(--accent);box-shadow:0 2px 8px rgba(15,23,42,.06)}
+.bookmaker-match-list{display:grid;gap:8px;margin:14px 0}
+.bookmaker-section-intro{display:grid;gap:4px;padding:4px 2px 8px}
+.bookmaker-section-intro>b{font-size:14px;color:var(--ink)}
+.bookmaker-section-intro>span{font-size:10px;line-height:1.5;color:var(--muted)}
+.bookmaker-match-row{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto 18px;align-items:center;gap:12px;padding:14px;border:1px solid var(--line);border-radius:13px;background:var(--surface,#fff);color:var(--ink);text-align:left}
+.bookmaker-match-row:active{background:var(--surface-soft,#f7f9fc)}
+.bookmaker-match-teams{min-width:0;display:grid;gap:5px}
+.bookmaker-match-teams>b{font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+.bookmaker-match-teams>small,.bookmaker-match-summary>small{font-size:9px;line-height:1.4;color:var(--muted)}
+.bookmaker-match-summary{display:grid;justify-items:end;gap:4px}
+.bookmaker-match-summary>b{font-size:14px;color:var(--accent)}
+.bookmaker-match-row>i{font-size:21px;font-style:normal;color:var(--muted)}
+.bookmaker-detail-backdrop{position:fixed;inset:0;z-index:1600;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(15,23,42,.42);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.bookmaker-detail-sheet{width:min(100%,620px);max-height:min(88dvh,820px);overflow:auto;padding:17px;border:1px solid var(--line);border-radius:20px 20px 14px 14px;background:var(--surface,#fff);color:var(--ink);box-shadow:0 20px 70px rgba(15,23,42,.2);overscroll-behavior:contain}
+.bookmaker-detail-sheet>header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.bookmaker-detail-sheet>header>div{min-width:0}
+.bookmaker-detail-sheet>header small{font-size:9px;font-weight:900;letter-spacing:.13em;color:var(--accent)}
+.bookmaker-detail-sheet>header h2{margin:6px 0;font-size:19px;line-height:1.3;overflow-wrap:anywhere}
+.bookmaker-detail-sheet>header p{margin:0;color:var(--muted);font-size:10px}
+.bookmaker-detail-sheet>header>button{width:33px;height:33px;flex:0 0 33px;border:1px solid var(--line);border-radius:50%;background:var(--surface-soft,#f7f9fc);color:var(--ink);font-size:22px;line-height:1}
+.bookmaker-source-note{margin:12px 0;color:var(--muted);font-size:9px}
+.bookmaker-no-data{display:grid;gap:7px;margin:15px 0;padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--surface-soft,#f7f9fc);font-size:12px;line-height:1.55}
+.bookmaker-no-data small{font-size:10px;color:var(--muted)}
+.bookmaker-provider-card{margin:12px 0;padding:13px;border:1px solid var(--line);border-radius:13px;background:var(--surface,#fff)}
+.bookmaker-provider-card>h3{margin:0 0 10px;font-size:13px;color:var(--accent)}
+.bookmaker-market-block+.bookmaker-market-block{margin-top:12px;padding-top:11px;border-top:1px solid var(--line)}
+.bookmaker-market-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.bookmaker-market-heading>b{font-size:11px}
+.bookmaker-market-heading>small{font-size:9px;color:var(--muted)}
+.bookmaker-market-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.bookmaker-market-value{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft,#f7f9fc)}
+.bookmaker-selection{min-width:0;display:flex;align-items:center;gap:6px;font-size:10px;line-height:1.35;overflow-wrap:anywhere}
+.bookmaker-market-value>b{font-size:12px;color:var(--accent)}
+.bookmaker-market-value>small{grid-column:1/-1;color:var(--muted);font-size:8px;line-height:1.35}
+.bookmaker-market-value>em{grid-column:1/-1;color:#b45309;font-size:8px;font-style:normal}
+.bookmaker-probability-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#94a3b8}
+.bookmaker-probability-dot.green{background:#16a34a;box-shadow:0 0 0 3px rgba(22,163,74,.1)}
+.bookmaker-probability-dot.orange{background:#f59e0b;box-shadow:0 0 0 3px rgba(245,158,11,.12)}
+.bookmaker-probability-dot.red{background:#dc2626;box-shadow:0 0 0 3px rgba(220,38,38,.1)}
+.bookmaker-probability-dot.unknown{background:#94a3b8}
+@media(min-width:700px){.bookmaker-detail-backdrop{align-items:center}.bookmaker-detail-sheet{border-radius:18px}}
+@media(max-width:430px){.bookmaker-detail-sheet{padding:14px}.bookmaker-market-values{grid-template-columns:1fr}.bookmaker-match-row{gap:8px;padding:12px}.bookmaker-match-summary>b{font-size:12px}}
+
+.bookmaker-probability-legend{display:flex;flex-wrap:wrap;gap:7px 13px;margin:10px 0 13px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft,#f7f9fc)}
+.bookmaker-probability-legend>span{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:8px;font-weight:700}

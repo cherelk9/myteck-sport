@@ -22,7 +22,8 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function replayPrediction<T extends ReturnType<typeof neon>>(sql: T, record: JournalRecord): Promise<void> {
+async function replayPrediction(databaseUrl: string, record: JournalRecord): Promise<void> {
+  const sql = neon(databaseUrl);
   const payload = record.payload as unknown as PredictionPayload;
   if (!payload.id || !payload.predictionKey || !payload.sport || !payload.game || !payload.market) {
     throw new Error("Invalid ai_predictions journal payload");
@@ -75,7 +76,6 @@ export async function replayPendingSportsJournal(
   limit = 100
 ): Promise<{ applied: number; conflicts: number; pending: number }> {
   if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required for journal replay");
-  const sql = neon(databaseUrl);
   const records = await listPendingFallbackWrites(d1, limit);
   let applied = 0;
   let conflicts = 0;
@@ -87,7 +87,7 @@ export async function replayPendingSportsJournal(
         conflicts++;
         continue;
       }
-      await replayPrediction(sql, record);
+      await replayPrediction(databaseUrl, record);
       await markFallbackWrite(d1, record.operationId, "applied");
       applied++;
     } catch (error) {

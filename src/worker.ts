@@ -178,7 +178,7 @@ const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tenni
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
   football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores", "fifa.cwc", "uefa.euro", "concacaf.gold", "afc.asian.cup"] },
-  basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball"] },
+  basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball", "fiba", "nbl"] },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
   motorsport: { sport: "racing", league: "f1" }
@@ -3400,16 +3400,17 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
-      // TheSportsDB free demo returns at most three events. Keep it as a last fallback,
-      // never as the primary calendar when API-SPORTS or ESPN already supplied fixtures.
-      if (!apiSportsEvents.length && !espnEvents.length) {
+      // TheSportsDB is a free supplemental source (up to three events), not the only source.
+      // Merge it with ESPN/API-SPORTS so one source returning a single fixture cannot hide others.
+      try {
         const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
         const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
         if (response.ok) {
           const payload = await response.json() as { events?: FeedMatch[] | null };
           dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
         }
-      }
+      } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
+
 
       if (apiSportsEvents.length) await persistProviderFixtures(env, sport, "API-SPORTS", apiSportsEvents);
       if (espnEvents.length) await persistProviderFixtures(env, sport, "ESPN", espnEvents);
@@ -3452,7 +3453,8 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
   const leagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
   const results = await Promise.all(leagues.map(async (league) => {
     try {
-      const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + league + "/scoreboard?dates=" + compactDate;
+      const extraParams = "&limit=500" + (league === "mens-college-basketball" || league === "womens-college-basketball" ? "&groups=50" : "");
+      const endpoint = "https://site.api.espn.com/apis/site/v2/sports/" + mapping.sport + "/" + league + "/scoreboard?dates=" + compactDate + extraParams;
       const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
       let events: Array<Record<string, unknown>> = [];
       let leagueName = league.toUpperCase();

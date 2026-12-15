@@ -194,6 +194,45 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
     return bets.length?[{name:slug,bets}]:[];
   });
 }
+function theOddsApiSportKey(sport: string, competition: string): string {
+  const name = normalizeOddsName(competition);
+  if (sport === "basketball") {
+    if (/euroleague|euro cup/.test(name)) return "basketball_euroleague";
+    if (/wnba|women/.test(name)) return "basketball_wnba";
+    if (/ncaa|college/.test(name)) return "basketball_ncaab";
+    if (/nbl/.test(name)) return "basketball_nbl";
+    if (/nba/.test(name)) return "basketball_nba";
+    return "upcoming";
+  }
+  if (sport === "football") {
+    if (/champions league|ligue des champions/.test(name)) return "soccer_uefa_champs_league";
+    if (/europa conference/.test(name)) return "soccer_uefa_europa_conference_league";
+    if (/europa league/.test(name)) return "soccer_uefa_europa_league";
+    if (/premier league|epl/.test(name)) return "soccer_epl";
+    if (/fa cup/.test(name)) return "soccer_fa_cup";
+    if (/efl cup|carabao/.test(name)) return "soccer_england_efl_cup";
+    if (/championship/.test(name)) return "soccer_efl_champ";
+    if (/la liga|primera division spain/.test(name)) return "soccer_spain_la_liga";
+    if (/copa del rey/.test(name)) return "soccer_spain_copa_del_rey";
+    if (/serie a/.test(name)) return "soccer_italy_serie_a";
+    if (/bundesliga/.test(name)) return "soccer_germany_bundesliga";
+    if (/ligue 1/.test(name)) return "soccer_france_ligue_one";
+    if (/eredivisie/.test(name)) return "soccer_netherlands_eredivisie";
+    if (/primeira liga|portugal/.test(name)) return "soccer_portugal_primeira_liga";
+    if (/africa cup|afcon|coupe d afrique/.test(name)) return "soccer_africa_cup_of_nations";
+    if (/world cup|coupe du monde/.test(name)) return "soccer_fifa_world_cup";
+    if (/copa america/.test(name)) return "soccer_conmebol_copa_america";
+    if (/libertadores/.test(name)) return "soccer_conmebol_copa_libertadores";
+    if (/mls|major league soccer/.test(name)) return "soccer_usa_mls";
+    if (/saudi|pro league saudi/.test(name)) return "soccer_saudi_arabia_pro_league";
+    if (/scottish premiership|scottish premier/.test(name)) return "soccer_spl";
+    return "upcoming";
+  }
+  if (sport === "baseball") return "baseball_mlb";
+  if (sport === "hockey") return "icehockey_nhl";
+  if (sport === "rugby") return "rugbyunion_six_nations";
+  return "upcoming";
+}
 function oddsApiEventMatches(event: Record<string, unknown>, home: string, away: string, startsAt: string | null): boolean {
   const eventHome = normalizeOddsName(event.home_team);
   const eventAway = normalizeOddsName(event.away_team);
@@ -1870,6 +1909,7 @@ export default {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const home = url.searchParams.get("home") || "";
       const away = url.searchParams.get("away") || "";
+      const competition = url.searchParams.get("competition") || "";
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
       if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
@@ -2003,14 +2043,17 @@ export default {
           provider = "API-Football";
         }
         if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
-          const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
+          const oddsSportKey = theOddsApiSportKey(sport, competition);
+          const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
           let cachedOdds = await env.CACHE.get(oddsKey);
           if (!cachedOdds) {
-            const response = await oddsFetch("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } },3000);
-            if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
+            // "upcoming" only returns the next eight events across all sports.
+            // Query the actual league feed whenever the competition is known.
+            const response = await oddsFetch("https://api.the-odds-api.com/v4/sports/" + encodeURIComponent(oddsSportKey) + "/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } },3000);
+            if (!response.ok) throw new Error("The Odds API " + oddsSportKey + " HTTP " + response.status);
             const payload = await response.json() as Array<Record<string, unknown>>;
-            cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString() });
-            await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+            cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
+            await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
           }
           const parsed = JSON.parse(cachedOdds) as { events?:Array<Record<string,unknown>>;fetchedAt?:string };
           const events = Array.isArray(parsed.events) ? parsed.events : [];

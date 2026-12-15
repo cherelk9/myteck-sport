@@ -1379,7 +1379,7 @@ export default {
           for (const date of dates) {
             const oddsKey = "bookmaker-odds:api-football:date:v1:" + date;
             try {
-              let cachedOdds = forceOddsRefresh ? null : await env.CACHE.get(oddsKey);
+              let cachedOdds = await env.CACHE.get(oddsKey);
               if (!cachedOdds) {
                 const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?date=" + encodeURIComponent(date) + "&page=1", { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
                 if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);

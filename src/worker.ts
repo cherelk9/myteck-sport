@@ -1933,8 +1933,9 @@ export default {
       if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
       if (!fixtureId && !oddsFixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
       // FixtureOdds public demo remains available without an account or API key.
-      const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
-      const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
+      const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(competition),normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
+      // v4 discards the former global-upcoming cache, which only contained eight events across all sports.
+      const cacheKey = "bookmaker-odds:v4:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
       const oddsDeadline = Date.now() + 10000;

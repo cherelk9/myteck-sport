@@ -71,7 +71,8 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
     )
     DELETE FROM sport_notifications n USING target t
     WHERE n.id=t.id AND EXISTS (SELECT 1 FROM receipt)
-      AND EXISTS (SELECT 1 FROM notification_tombstones x WHERE x.event_key=t.event_key)`;
+      AND (EXISTS (SELECT 1 FROM tombstoned x WHERE x.event_key=t.event_key)
+        OR EXISTS (SELECT 1 FROM notification_tombstones x WHERE x.event_key=t.event_key))`;
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification delete receipt hash mismatch");
     return;

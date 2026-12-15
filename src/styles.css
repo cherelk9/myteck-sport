@@ -1873,3 +1873,12 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
   .bookmaker-market-value > b { font-size: 13px !important; }
   .bookmaker-selection { font-size: 8px !important; }
 }
+
+/* Keep normal vertical scrolling while preventing the browser's pull-to-refresh
+   gesture from reloading the app on touch devices. */
+html, body, #root {
+  overscroll-behavior-y: none;
+}
+body {
+  -webkit-overflow-scrolling: touch;
+}

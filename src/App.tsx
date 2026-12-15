@@ -491,7 +491,7 @@ export default function App() {
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
-  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
@@ -1699,6 +1699,7 @@ export default function App() {
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
+      if (selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
        if (forceRefresh) params.set("refresh","1");
       if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
@@ -2497,9 +2498,12 @@ export default function App() {
                             :bookmakerSelectionTeamSide(value.label,bet.name,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam);
                           // Only show probabilities actually returned by the M Sports model.
                           // Bookmaker-implied probabilities must never masquerade as model analysis.
-                          const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                          const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
-                            ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
+                          const directMarketProbability=value.modelProbabilityPct;
+                          const fallbackProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                          const modelProbability=directMarketProbability!==undefined&&directMarketProbability!==null&&Number.isFinite(Number(directMarketProbability))
+                            ?Number(directMarketProbability)
+                            :fallbackProbability!==null&&Number.isFinite(Number(fallbackProbability))
+                              ?(Number(fallbackProbability)>=0&&Number(fallbackProbability)<=1?Number(fallbackProbability)*100:Number(fallbackProbability)):null;
                           const band=oddsProbabilityBand(modelProbability);
                           const probabilityTitle=modelProbability===null
                             ?"M Sports n'a pas encore de modèle validé pour cette sélection."
@@ -2511,7 +2515,7 @@ export default function App() {
                               {side&&side!=="draw"&&<BookmakerTeamCrest name={side==="home"?bookmakerDetailMatch.homeTeam:bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={(side==="home"?bookmakerDetailMatch.homeLogo:bookmakerDetailMatch.awayLogo)||teamLogo(bookmakerDetailMatch as Match,side)}/>}
                               <span>{selectionLabel}</span>
                             </span>
-                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{modelProbability===null?"M Sports · Non évalué":"M Sports · "+modelProbability.toFixed(1)+" %"}</small>
+                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{modelProbability===null?"M Sports · Non évalué":"M Sports · "+modelProbability.toFixed(1)+" %"}</small>{modelProbability!==null&&value.valueEdgePct!=null&&<small className="bookmaker-probability-text">Écart marché {value.valueEdgePct>0?"+":""}{value.valueEdgePct.toFixed(1)} pts · EV {value.expectedValuePct==null?"—":(value.expectedValuePct>0?"+":"")+value.expectedValuePct.toFixed(1)+" %"}</small>}
                             <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                             {value.suspended&&<em>Suspended</em>}
                           </div>;

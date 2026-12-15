@@ -15,16 +15,15 @@ export function bookmakerMarketKind(label: string): "correct-score" | "three-way
 
 export function bookmakerMarketLabel(label: string): string {
   const value = normalizeOddsOutcome(label);
-  if (/correct score|score correct|score exact/.test(value)) return "Score exact · match entier";
-  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "Résultat · première mi-temps";
-  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Résultat · deuxième mi-temps";
-  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Résultat du match";
-  if (/both teams to score|btts/.test(value)) return "Les deux équipes marquent";
-  if (/double chance/.test(value)) return "Double chance";
-  if (/draw no bet/.test(value)) return "Remboursé si nul";
-  if (/corner/.test(value)) return "Total de corners";
-  if (/card|booking/.test(value)) return "Total de cartons";
-  if (/over under|totals?|total goals|goals over|team total/.test(value)) return "Total de buts";
+  if (/correct score|score correct|score exact/.test(value)) return "Correct Score · Full Time";
+  if (/over under|totals?|total goals|goals over|team total/.test(value) && /(first half|1st half|half time|second half|2nd half)/.test(value)) return label;
+  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "First Half Result";
+  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Second Half Result";
+  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Full Time Result";
+  if (/both teams to score|btts/.test(value)) return "Both Teams To Score";
+  if (/double chance/.test(value)) return "Double Chance";
+  if (/draw no bet/.test(value)) return "Draw No Bet";
+  if (/corner|card|booking|over under|totals?|total goals|goals over|team total/.test(value)) return label;
   return label || "Marché bookmaker";
 }
 
@@ -61,12 +60,9 @@ export function bookmakerSelectionLabel(label: string, home: string, away: strin
   }
   if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
   if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
-  const total = value.match(/^(over|under|plus de|moins de)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
-  const market = normalizeOddsOutcome(marketLabel);
-  const unit = /corner/.test(market) ? "corners" : /card|booking/.test(market) ? "cartons" : /point|basket|total runs/.test(market) ? "points" : "buts";
-  if (total) return (/^(over|plus de)$/.test(total[1]) ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + unit;
-  if (value === "over") return "Plus de " + unit;
-  if (value === "under") return "Moins de " + unit;
+  // Keep bookmaker totals in their original language. Translating "Over 1.5"
+  // without the exact period/metric can be misleading (especially first-half markets).
+  if (bookmakerMarketKind(marketLabel) === "totals") return label;
   return label;
 }
 

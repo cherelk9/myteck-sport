@@ -1686,11 +1686,13 @@ export default {
           }
           return Response.json({ deleted: deleted.length, all: true }, { headers: JSON_HEADERS });
         } catch (error) {
-          if (!isTransientDatabaseFailure(error)) throw error;
+          // A failed Neon bulk delete must not turn a successful local clear into
+          // a user-facing failure. Tombstone and journal the D1 side for replay.
+          console.warn("Neon bulk notification deletion deferred; using D1 journal fallback", String(error));
           const ids = [...new Set(d1Ids)].sort();
-          if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: false }, { headers: JSON_HEADERS });
+          if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: true }, { headers: JSON_HEADERS });
           await tombstoneSportNotificationIds(env, ids, "user_deleted", false);
-           const mutations = d1MutationsFor(ids);
+          const mutations = d1MutationsFor(ids);
           const operationId = await stableOperationId("sport_notifications|delete|all|" + ids.join("|"));
           await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
             mutations: mutations as unknown as D1FailoverStatement[],

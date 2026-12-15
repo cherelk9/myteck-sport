@@ -1568,6 +1568,21 @@ export default function App() {
     ["odds","oddsGame","oddsHome","oddsAway","oddsTime","oddsCompetition","oddsFixture","oddsFixtureProvider","oddsProb"].forEach(key=>routeUrl.searchParams.delete(key));
     window.history.replaceState({}, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
   };
+  const navigateToPage = (page: typeof activePage, hash = "") => {
+    if (bookmakerDetailMatch) closeBookmakerOdds();
+    const routeUrl = new URL(window.location.href);
+    ["odds","oddsGame","oddsHome","oddsAway","oddsTime","oddsCompetition","oddsFixture","oddsFixtureProvider","oddsProb"].forEach(key => routeUrl.searchParams.delete(key));
+    if (page === "home") {
+      routeUrl.searchParams.delete("page");
+      routeUrl.searchParams.delete("sport");
+    } else {
+      routeUrl.searchParams.set("page", page);
+    }
+    routeUrl.hash = hash;
+    window.history.replaceState(window.history.state, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
+    setActivePage(page);
+    setSidebarOpen(false);
+  };
   const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
     bookmakerRequestRef.current?.controller.abort();
     const requestId = ++bookmakerRequestIdRef.current;
@@ -2023,15 +2038,15 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => { if (bookmakerDetailMatch) { closeBookmakerOdds(); setSidebarOpen(true); } else setSidebarOpen((value) => !value); }}>☰</button>
-        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateToPage("home"); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={event => { event.preventDefault(); navigateToPage("home", "#scores"); }}>Scores</a><button onClick={() => navigateToPage("catalog")}>Sports</button><button onClick={() => navigateToPage("picks")}>Pronostics</button><button onClick={() => navigateToPage("stats")}>Statistiques</button><button onClick={() => {navigateToPage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => navigateToPage("news")}>Infos</button><button onClick={() => navigateToPage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); navigateToPage("tv"); }}>SPORT TV</button></nav>
         <div className="topbar-tools">
           <span className={"profile-presence " + (online ? "is-online" : "is-offline")} title={online ? "Connecté à Internet" : "Hors connexion"} aria-label={online ? "En ligne" : "Hors ligne"}></span>
           <button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => {setNotificationsOpen(value=>!value);setDownloadMenuOpen(false);}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button>
           <button type="button" className={"download-hub-button"+(downloadMenuOpen?" is-open":"")+(downloadProgress!==null?" is-downloading":"")+(downloadDone?" is-done":"")} style={downloadProgress!==null?{background:`conic-gradient(var(--accent) ${downloadProgress}%, #e5eee8 0)`}:undefined} aria-label="Centre de téléchargement" aria-expanded={downloadMenuOpen} title={downloadDone?"Téléchargement terminé":downloadProgress!==null?"Téléchargement en cours":"Télécharger"} onClick={()=>{setDownloadMenuOpen(value=>!value);setDownloadStage("kind");setNotificationsOpen(false);void refreshLocalArchive();}}>
             {downloadDone?<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>:<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>}
           </button>
-          <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
+          <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => navigateToPage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
           <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
           {downloadMenuOpen && createPortal(<section className="download-hub-menu" role="dialog" aria-label="Centre de téléchargement">
             <div className="download-hub-head"><div><span>MYTECK SPORT</span><b>{downloadStage==="kind"?"Centre de téléchargement":downloadStage==="sport"?"Choisir une discipline":"Choisir une période"}</b></div><button type="button" aria-label="Fermer" onClick={()=>setDownloadMenuOpen(false)}>×</button></div>

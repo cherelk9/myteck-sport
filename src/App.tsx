@@ -491,7 +491,7 @@ export default function App() {
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
-  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
@@ -1699,6 +1699,7 @@ export default function App() {
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
+      if (selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
        if (forceRefresh) params.set("refresh","1");
       if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
@@ -2497,8 +2498,9 @@ export default function App() {
                             :bookmakerSelectionTeamSide(value.label,bet.name,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam);
                           // Only show probabilities actually returned by the M Sports model.
                           // Bookmaker-implied probabilities must never masquerade as model analysis.
-                          const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                          const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
+                          const directMarketProbability=value.modelProbabilityPct;
+                          const rawProbability=directMarketProbability!==undefined?directMarketProbability:(side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null);
+                          const modelProbability=rawProbability!==null&&rawProbability!==undefined&&Number.isFinite(Number(rawProbability))
                             ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
                           const band=oddsProbabilityBand(modelProbability);
                           const probabilityTitle=modelProbability===null

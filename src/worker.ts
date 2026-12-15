@@ -1762,7 +1762,7 @@ export default {
       const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
-      const oddsDeadline = Date.now() + 12000;
+      const oddsDeadline = Date.now() + 6000;
       const oddsRemaining = () => oddsDeadline - Date.now();
       const oddsFetch = (input: RequestInfo | URL, init: RequestInit = {}, perCallMs = 3500) => {
         const remaining = oddsRemaining();

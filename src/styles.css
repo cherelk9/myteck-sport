@@ -1545,3 +1545,42 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 @keyframes bookmaker-progress{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
 @keyframes bookmaker-shimmer{to{background-position:-200% 0}}
 @media(max-width:420px){.bookmaker-loading-grid{grid-template-columns:1fr}.bookmaker-loading-card{grid-template-columns:1fr 1fr 1fr;align-items:center}.bookmaker-loading-card span{width:100%!important}}
+
+
+/* MyTeck Sport — compact, branded bookmaker sheet */
+.bookmaker-detail-backdrop{z-index:1600;align-items:flex-end;padding:0;background:rgba(8,18,15,.62);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
+.bookmaker-detail-sheet{position:relative;width:min(100%,660px);max-height:min(88dvh,860px);overflow:auto;padding:clamp(18px,4vw,26px);padding-bottom:calc(22px + env(safe-area-inset-bottom));border:1px solid rgba(20,103,74,.13);border-radius:26px 26px 0 0;background:linear-gradient(180deg,#fff 0%,#fbfdfb 100%);color:#17251f;box-shadow:0 -18px 70px rgba(4,20,13,.2);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.bookmaker-sheet-header{position:relative;display:grid;gap:13px;padding:3px 48px 18px 0;border-bottom:1px solid #e7eee9}
+.bookmaker-sheet-brand{font-size:10px;font-weight:900;letter-spacing:.18em;color:#126b4d}
+.bookmaker-sheet-brand span{color:#8a9a91}
+.bookmaker-matchup{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
+.bookmaker-team{min-width:0;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.bookmaker-team-mark{width:46px;height:46px;display:grid;place-items:center;border:1px solid #dcebe2;border-radius:15px;background:linear-gradient(145deg,#eff7f2,#e3f0e8);color:#126b4d;font-size:19px;font-weight:900;box-shadow:0 5px 14px rgba(18,107,77,.08)}
+.bookmaker-team>b{max-width:100%;font-size:clamp(13px,3.6vw,17px);line-height:1.25;font-weight:850;letter-spacing:-.025em;overflow-wrap:anywhere}
+.bookmaker-versus{padding:6px 9px;border:1px solid #e7eee9;border-radius:8px;background:#f7faf8;color:#87968d;font-size:9px;font-weight:900;letter-spacing:.12em}
+.bookmaker-match-meta{margin:0;color:#75847b;font-size:11px;line-height:1.5;text-align:center}
+.bookmaker-close-button{position:absolute;top:0;right:0;width:40px;height:40px;display:grid;place-items:center;border:1px solid #e4ece7;border-radius:50%;background:#f6faf7;color:#20332a;font-size:25px;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;z-index:5}
+.bookmaker-close-button:active{transform:scale(.94);background:#eaf4ed}
+.bookmaker-loading{gap:12px;padding:22px 0}
+.bookmaker-loading-heading{font-size:12px;color:#20332a}
+.bookmaker-loading-track{height:3px;background:#eaf0ec}
+.bookmaker-loading-track i{background:#16734f}
+.bookmaker-loading-card{border-color:#e8efea;border-radius:14px;background:#fff}
+.bookmaker-no-data{justify-items:center;gap:9px;margin:22px 0 8px;padding:25px 18px;border:1px solid #e5eee8;border-radius:17px;background:linear-gradient(145deg,#f8fbf9,#f1f7f3);text-align:center}
+.bookmaker-empty-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:50%;background:#e4f0e8;color:#176b4d;font-size:22px;font-weight:800}
+.bookmaker-no-data>b{font-size:15px;letter-spacing:-.02em;color:#20332a}
+.bookmaker-no-data>small{max-width:390px;font-size:11px;line-height:1.6;color:#738278}
+.bookmaker-source-note{margin:14px 0;padding:9px 11px;border:1px solid #e5eee8;border-radius:10px;background:#f7faf8;color:#6d7d73;font-size:10px}
+.bookmaker-provider-card{margin:12px 0;padding:15px;border:1px solid #e5eee8;border-radius:16px;background:#fff;box-shadow:0 5px 18px rgba(18,52,34,.035)}
+.bookmaker-provider-card>h3{display:flex;align-items:center;gap:8px;margin:0 0 12px;color:#176b4d;font-size:13px;font-weight:900;letter-spacing:-.01em}
+.bookmaker-provider-card>h3:before{content:"";width:7px;height:7px;border-radius:50%;background:#1a9a68;box-shadow:0 0 0 4px #e9f5ee}
+.bookmaker-market-heading{margin-bottom:9px}
+.bookmaker-market-heading>b{color:#283a30;font-size:11px;font-weight:850}
+.bookmaker-market-values{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bookmaker-market-value{padding:11px;border:1px solid #e8efea;border-radius:12px;background:#f9fbf9;gap:5px 9px}
+.bookmaker-selection{font-size:11px;font-weight:700;color:#45564b}
+.bookmaker-market-value>b{min-width:52px;padding:7px 9px;border:1px solid #d9ebe0;border-radius:9px;background:#edf7f0;color:#126b4d;font-size:15px;font-weight:900;text-align:center;font-variant-numeric:tabular-nums}
+.bookmaker-market-value>small{font-size:9px;color:#87948b}
+.bookmaker-probability-legend{display:flex;flex-wrap:wrap;gap:7px 12px;padding:11px 0;color:#78877e;font-size:9px}
+@media(min-width:700px){.bookmaker-detail-backdrop{align-items:center;padding:18px}.bookmaker-detail-sheet{border-radius:24px;max-height:86dvh}}
+@media(max-width:430px){.bookmaker-detail-sheet{padding:18px 15px calc(18px + env(safe-area-inset-bottom));border-radius:23px 23px 0 0}.bookmaker-team-mark{width:40px;height:40px;border-radius:13px}.bookmaker-market-values{grid-template-columns:1fr}.bookmaker-market-value{grid-template-columns:minmax(0,1fr) auto}.bookmaker-market-value>small{font-size:9px}}

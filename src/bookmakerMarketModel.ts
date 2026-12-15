@@ -98,9 +98,10 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
   return null;
 }
 export function analyzeOddsMarkets<T extends { name: string; values: Array<{label:string;odd:number}> }>(
-  markets: T[], input: GoalModelInput | null
+  markets: T[], input: GoalModelInput | null, historicalRates: GoalModelRates | null = null
 ): Array<Omit<T, "values"> & { values: ModelOddsValue[]; modelStatus: string }> {
-  const rates = input ? fitGoalModel(input) : null;
+  const rates = historicalRates ?? (input ? fitGoalModel(input) : null);
+  const modelMethod = historicalRates ? "M Sports · historique réel domicile/extérieur" : "M Sports · Poisson calibré sur le 1X2";
   return markets.map(market => {
     const validOdds = market.values.filter(value=>Number.isFinite(value.odd)&&value.odd>1);
     const impliedTotal = validOdds.reduce((sum,value)=>sum+1/value.odd,0);

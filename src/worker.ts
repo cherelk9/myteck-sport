@@ -133,7 +133,8 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
     endpoint.searchParams.set("from", from);
     endpoint.searchParams.set("to", to);
     endpoint.searchParams.set("statusId", "0");
-    endpoint.searchParams.set("hasOdds", "true");
+     endpoint.searchParams.set("hasOdds", "true");
+     endpoint.searchParams.set("language", "fr");
     endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
     const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 6000);
     if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
@@ -153,8 +154,8 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
       strHomeTeam: home,
       strAwayTeam: away,
       start_time: startTime,
-      strLeague: String(row.competitionName ?? row.leagueName ?? row.tournamentName ?? "Compétition bookmaker"),
-      competition_id: String(row.competitionId ?? row.leagueId ?? row.competitionName ?? "OddsPapi"),
+       strLeague: String(row.tournamentName ?? row.tournamentSlug ?? row.categoryName ?? row.leagueName ?? row.competitionName ?? "Compétition bookmaker"),
+       competition_id: String(row.tournamentId ?? row.tournamentSlug ?? row.competitionId ?? row.leagueId ?? row.tournamentName ?? "OddsPapi"),
       home_team_id: String(row.participant1Id ?? home),
       away_team_id: String(row.participant2Id ?? away),
       strStatus: "Not Started",
@@ -1846,7 +1847,7 @@ export default {
       const away = url.searchParams.get("away") || "";
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (oddsFixtureId && !/^[0-9]{1,16}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
       if (!fixtureId && !oddsFixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
       // FixtureOdds public demo remains available without an account or API key.
       const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
@@ -1902,7 +1903,7 @@ export default {
               if(!oddsRaw){
                 const oddsUrl=new URL("https://api.oddspapi.io/v4/odds");
                 oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
-                oddsUrl.searchParams.set("language","en"); oddsUrl.searchParams.set("verbosity","3");
+                 oddsUrl.searchParams.set("language","fr"); oddsUrl.searchParams.set("verbosity","3");
                 oddsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
                 const oddsResponse=await oddsFetch(oddsUrl.toString(),{headers:{Accept:"application/json"}},3500);
                 if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
@@ -1910,11 +1911,11 @@ export default {
                 await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
               }
               const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
-              const marketsCacheKey="oddspapi:markets:v1:en";
+               const marketsCacheKey="oddspapi:markets:v1:fr";
               let marketsRaw=await env.CACHE.get(marketsCacheKey);
               if(!marketsRaw){
                 const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
-                marketsUrl.searchParams.set("language","en");
+                 marketsUrl.searchParams.set("language","fr");
                 marketsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
                 const marketsResponse=await oddsFetch(marketsUrl.toString(),{headers:{Accept:"application/json"}},2500);
                 if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);

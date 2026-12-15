@@ -386,6 +386,7 @@ export default function App() {
   const [tvVideosLoading, setTvVideosLoading] = useState(false);
   const [tvExpandedVideo, setTvExpandedVideo] = useState<string | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
+  const onlineRef = useRef(navigator.onLine);
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
@@ -480,6 +481,10 @@ export default function App() {
     setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
     const update = () => {
       const connected = navigator.onLine;
+      // iOS can emit duplicate connectivity events while changing radio state.
+      // Revalidate the session only after an actual online/offline transition.
+      if (onlineRef.current === connected) return;
+      onlineRef.current = connected;
       setOnline(connected);
       setReconnectNonce((value) => value + 1);
     };
@@ -1096,7 +1101,7 @@ export default function App() {
         setPicksWatchlist(nextWatchlist);
         setMarketMatches(nextMarketMatches);
         setOddsCoverage(payload.oddsCoverage??null);
-        setMarketMatchesPage(0);
+        // Keep the current odds page stable after data refreshes; reset only when filters change.
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
         void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
 

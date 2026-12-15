@@ -438,6 +438,7 @@ export default function App() {
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
+  const skipNextPicksLoadRef = useRef(false);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [marketMatches,setMarketMatches] = useState<Array<{id:string;sport:string;game:string;homeTeam:string;awayTeam:string;gameTimeUtc:string;competition:string;providerFixtureId:string|null;fixtureProvider:string;modelled:boolean;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;marketProbabilities?:{home:number;draw:number|null;away:number}|null;bookmakerOdds?:number|null;bookmakerName?:string|null}>>([]);
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;oddsPapiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
@@ -487,12 +488,18 @@ export default function App() {
       // Wait for a stable state so transient events do not refetch every page.
       window.clearTimeout(connectivityTimer);
       connectivityTimer = window.setTimeout(() => {
-        const connected = navigator.onLine;
-        if (onlineRef.current === connected) return;
-        onlineRef.current = connected;
-        setOnline(connected);
-        setReconnectNonce((value) => value + 1);
-      }, 1400);
+        const firstSample = navigator.onLine;
+        // iOS Safari may emit short online/offline flaps while its radio changes
+        // networks. Confirm the state twice before page-level data effects run.
+        window.setTimeout(() => {
+          const connected = navigator.onLine;
+          if (firstSample !== connected || onlineRef.current === connected) return;
+          onlineRef.current = connected;
+          setOnline(connected);
+          // Revalidate the server session only after a stable return online.
+          if (connected) setReconnectNonce((value) => value + 1);
+        }, 650);
+      }, 3500);
     };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -950,7 +957,7 @@ export default function App() {
     setPicksCompetitionsLoading(true);
     fetch("/api/picks/competitions?sport=" + encodeURIComponent(picksSport), { cache: "no-store" })
       .then(async response => { const payload = await response.json() as {competitions?:typeof picksCompetitions;error?:string}; if (!response.ok) throw new Error(payload.error || "Compétitions indisponibles."); return payload; })
-      .then(payload => { if (!cancelled) { setPicksCompetitions(payload.competitions ?? []); setPicksLeague("all"); } })
+      .then(payload => { if (!cancelled) setPicksCompetitions(payload.competitions ?? []); })
       .catch(() => { if (!cancelled) setPicksCompetitions([]); })
       .finally(() => { if (!cancelled) setPicksCompetitionsLoading(false); });
     return () => { cancelled = true; };
@@ -1052,6 +1059,12 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
+    // Opening a bookmaker sheet from another prediction page changes the
+    // active route, but must not trigger a second full prediction fetch.
+    if (skipNextPicksLoadRef.current || bookmakerDetailMatch) {
+      skipNextPicksLoadRef.current = false;
+      return;
+    }
     let cancelled = false;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
     const recentlyLoadedAt = picksLastSuccessRef.current[cacheKey] || 0;
@@ -1593,6 +1606,7 @@ export default function App() {
     const homeTeam = match.homeTeam || teams[0] || "Équipe à confirmer";
     const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "Équipe à confirmer";
     const selected = { ...match, sport: match.sport || picksSport, homeTeam, awayTeam };
+    if (activePage !== "picks" || picksSport !== selected.sport) skipNextPicksLoadRef.current = true;
     setActivePage("picks");
     setPicksSport(selected.sport);
     setBookmakerDetailMatch(selected);
@@ -1607,7 +1621,7 @@ export default function App() {
     const timeout = window.setTimeout(()=>controller.abort(),11500);
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
-      const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc });
+      const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
        if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
          const oddsFixtureId = String(selected.providerFixtureId).replace(new RegExp("^" + selected.sport + ":"), "");

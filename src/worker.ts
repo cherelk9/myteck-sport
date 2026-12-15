@@ -194,6 +194,45 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
     return bets.length?[{name:slug,bets}]:[];
   });
 }
+function theOddsApiSportKey(sport: string, competition: string): string {
+  const name = normalizeOddsName(competition);
+  if (sport === "basketball") {
+    if (/euroleague|euro cup/.test(name)) return "basketball_euroleague";
+    if (/wnba|women/.test(name)) return "basketball_wnba";
+    if (/ncaa|college/.test(name)) return "basketball_ncaab";
+    if (/nbl/.test(name)) return "basketball_nbl";
+    if (/nba/.test(name)) return "basketball_nba";
+    return "upcoming";
+  }
+  if (sport === "football") {
+    if (/champions league|ligue des champions/.test(name)) return "soccer_uefa_champs_league";
+    if (/europa conference/.test(name)) return "soccer_uefa_europa_conference_league";
+    if (/europa league/.test(name)) return "soccer_uefa_europa_league";
+    if (/premier league|epl/.test(name)) return "soccer_epl";
+    if (/fa cup/.test(name)) return "soccer_fa_cup";
+    if (/efl cup|carabao/.test(name)) return "soccer_england_efl_cup";
+    if (/championship/.test(name)) return "soccer_efl_champ";
+    if (/la liga|primera division spain/.test(name)) return "soccer_spain_la_liga";
+    if (/copa del rey/.test(name)) return "soccer_spain_copa_del_rey";
+    if (/serie a/.test(name)) return "soccer_italy_serie_a";
+    if (/bundesliga/.test(name)) return "soccer_germany_bundesliga";
+    if (/ligue 1/.test(name)) return "soccer_france_ligue_one";
+    if (/eredivisie/.test(name)) return "soccer_netherlands_eredivisie";
+    if (/primeira liga|portugal/.test(name)) return "soccer_portugal_primeira_liga";
+    if (/africa cup|afcon|coupe d afrique/.test(name)) return "soccer_africa_cup_of_nations";
+    if (/world cup|coupe du monde/.test(name)) return "soccer_fifa_world_cup";
+    if (/copa america/.test(name)) return "soccer_conmebol_copa_america";
+    if (/libertadores/.test(name)) return "soccer_conmebol_copa_libertadores";
+    if (/mls|major league soccer/.test(name)) return "soccer_usa_mls";
+    if (/saudi|pro league saudi/.test(name)) return "soccer_saudi_arabia_pro_league";
+    if (/scottish premiership|scottish premier/.test(name)) return "soccer_spl";
+    return "upcoming";
+  }
+  if (sport === "baseball") return "baseball_mlb";
+  if (sport === "hockey") return "icehockey_nhl";
+  if (sport === "rugby") return "rugbyunion_six_nations";
+  return "upcoming";
+}
 function oddsApiEventMatches(event: Record<string, unknown>, home: string, away: string, startsAt: string | null): boolean {
   const eventHome = normalizeOddsName(event.home_team);
   const eventAway = normalizeOddsName(event.away_team);
@@ -441,7 +480,7 @@ export default {
 
     if (url.pathname === "/api/health") {
       // v3 invalidates the former D1-backed health response cache.
-      const healthCacheKey = "api:health:v3";
+      const healthCacheKey = "api:health:v4";
       const cachedHealth = await env.CACHE.get(healthCacheKey);
       if (cachedHealth) return new Response(cachedHealth, { headers: JSON_HEADERS });
       try {
@@ -463,6 +502,11 @@ export default {
             aiProviders: { groq: Boolean(env.GROQ_API_KEY), gemini: Boolean(env.GEMINI_API_KEY), openRouter: Boolean(env.OPENROUTER_API_KEY) },
             pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
             apiSports: Boolean(env.API_SPORTS_KEY)
+          },
+          bookmakerProviders: {
+            oddsPapi: Boolean(env.ODDSPAPI_API_KEY),
+            theOddsApi: Boolean(env.THE_ODDS_API_KEY),
+            apiFootball: Boolean(env.API_SPORTS_KEY)
           },
           sportsCatalog: sports,
           data: { fixtures, competitions, teams },
@@ -1194,9 +1238,22 @@ export default {
       if (sport === "football" || sport === "basketball") {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
         const lockKey = attemptKey + ":lock";
-        const attempted = await env.CACHE.get(attemptKey).catch(() => null);
-        const locked = await env.CACHE.get(lockKey).catch(() => null);
-        if ((forceRefresh || !attempted) && !locked) {
+        let attempted = await env.CACHE.get(attemptKey).catch(() => null);
+        let locked = await env.CACHE.get(lockKey).catch(() => null);
+        const anotherSyncWasRunning = Boolean(locked);
+        // Never read the fixture tables in the middle of a scheduler write.
+        // Wait briefly for that write to finish, then read the new attempt marker.
+        if (locked) {
+          const waitUntil = Date.now() + 10500;
+          while (locked && Date.now() < waitUntil) {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            locked = await env.CACHE.get(lockKey).catch(() => null);
+          }
+          if (!locked) attempted = await env.CACHE.get(attemptKey).catch(() => attempted);
+        }
+        const attemptedAt = attempted ? Date.parse(attempted) : Number.NaN;
+        const attemptIsFresh = Number.isFinite(attemptedAt) && Date.now() - attemptedAt < 90000;
+        if (!locked && ((forceRefresh && !anotherSyncWasRunning) || !attemptIsFresh)) {
           await env.CACHE.put(lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
           try { await syncScheduledFixtures(env, [sport], forceRefresh); }
           catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }
@@ -1870,13 +1927,15 @@ export default {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const home = url.searchParams.get("home") || "";
       const away = url.searchParams.get("away") || "";
+      const competition = url.searchParams.get("competition") || "";
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
       if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
       if (!fixtureId && !oddsFixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
       // FixtureOdds public demo remains available without an account or API key.
-      const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
-      const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
+      const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(competition),normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
+      // v4 discards the former global-upcoming cache, which only contained eight events across all sports.
+      const cacheKey = "bookmaker-odds:v4:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
       const oddsDeadline = Date.now() + 10000;
@@ -2003,14 +2062,17 @@ export default {
           provider = "API-Football";
         }
         if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
-          const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
+          const oddsSportKey = theOddsApiSportKey(sport, competition);
+          const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
           let cachedOdds = await env.CACHE.get(oddsKey);
           if (!cachedOdds) {
-            const response = await oddsFetch("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } },3000);
-            if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
+            // "upcoming" only returns the next eight events across all sports.
+            // Query the actual league feed whenever the competition is known.
+            const response = await oddsFetch("https://api.the-odds-api.com/v4/sports/" + encodeURIComponent(oddsSportKey) + "/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } },3000);
+            if (!response.ok) throw new Error("The Odds API " + oddsSportKey + " HTTP " + response.status);
             const payload = await response.json() as Array<Record<string, unknown>>;
-            cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString() });
-            await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+            cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
+            await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
           }
           const parsed = JSON.parse(cachedOdds) as { events?:Array<Record<string,unknown>>;fetchedAt?:string };
           const events = Array.isArray(parsed.events) ? parsed.events : [];
@@ -3512,7 +3574,9 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   for (const sport of selectedSports) {
     const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
     // Bound an on-demand retry to the same five-minute cadence as the scheduler.
-    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 300 }).catch(() => undefined);
+    // A no-result provider response must not hide a new daily fixture for five minutes.
+    // The source cache still protects the upstream APIs; this marker only throttles sync attempts.
+    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
     if (forceRefresh) {
       if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
       else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);

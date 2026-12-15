@@ -3512,12 +3512,19 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     }
   }
 }
-async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
+async function fetchEspnMatches(sport: string, date: string, liveOnly = false): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];
   const range = date.match(/^(\d{4}-\d{2}-\d{2})-(\d{4}-\d{2}-\d{2})$/);
   const compactDate = range ? range[1].replace(/-/g, "") + "-" + range[2].replace(/-/g, "") : date.replace(/-/g, "");
-  const leagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
+  const configuredLeagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
+  const liveLeagues: Record<string,string[]> = {
+    football: ["eng.1","eng.league_cup","eng.fa","esp.1","esp.copa_del_rey","uefa.champions","uefa.europa"],
+    basketball: ["nba","euroleague","eurocup","mens-college-basketball"]
+  };
+  const leagues = liveOnly && liveLeagues[sport]
+    ? configuredLeagues.filter(league => liveLeagues[sport].includes(league))
+    : configuredLeagues;
   const results = await Promise.all(leagues.map(async (league) => {
     try {
       const extraParams = "&limit=500" + (league === "mens-college-basketball" || league === "womens-college-basketball" ? "&groups=50" : "");
@@ -3529,25 +3536,6 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
         const payload = await response.json() as { events?: Array<Record<string, unknown>>; leagues?: Array<{ name?: string }> };
         events = Array.isArray(payload.events) ? payload.events : [];
         leagueName = payload.leagues?.[0]?.name ?? leagueName;
-      }
-      // ESPN's public CDN scoreboard is a second no-key route. It uses the same
-      // scoreboard payload nested under content.sbData and helps when Site API
-      // returns an empty response for a competition that does have fixtures.
-      if (!events.length && mapping.sport === "soccer" && ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "ger.1", "ita.1", "fra.1"].includes(league)) {
-        try {
-          const cdnUrl = "https://cdn.espn.com/core/" + league + "/scoreboard?xhr=1&date=" + compactDate;
-          const cdnResponse = await fetchWithTimeout(cdnUrl, { headers: { Accept: "application/json" } });
-          if (cdnResponse.ok) {
-            const cdnPayload = await cdnResponse.json() as { content?: Record<string, unknown>; events?: Array<Record<string, unknown>> };
-            const content = cdnPayload.content && typeof cdnPayload.content === "object" ? cdnPayload.content : {};
-            const sbData = content.sbData && typeof content.sbData === "object" ? content.sbData as Record<string, unknown> : content;
-            events = Array.isArray(sbData.events) ? sbData.events as Array<Record<string, unknown>> : Array.isArray(cdnPayload.events) ? cdnPayload.events : [];
-            const cdnLeagues = Array.isArray(sbData.leagues) ? sbData.leagues as Array<{ name?: string }> : [];
-            leagueName = cdnLeagues[0]?.name ?? leagueName;
-          }
-        } catch {
-          // Keep the original Site API result (empty) and let other providers run.
-        }
       }
       return events.flatMap((event) => {
         const competitions = Array.isArray(event.competitions) ? event.competitions as Array<Record<string, unknown>> : [];

@@ -58,17 +58,17 @@ export function bookmakerSelectionLabel(label: string, home: string, away: strin
   const kind = bookmakerMarketKind(marketLabel);
   if (kind === "correct-score") {
     const score = String(label).match(/(?:^|[^0-9])(\d{1,2})\s*[-:–]\s*(\d{1,2})(?:$|[^0-9])/);
-    return score ? score[1] + " – " + score[2] : "Score exact non communiqué";
+    return score ? score[1] + " – " + score[2] : "Score unavailable";
   }
   const value = normalizeOddsOutcome(label);
   if (kind === "three-way") {
     const side = oddsOutcomeSide(label, home, away);
     if (side === "home") return "1 · " + home;
     if (side === "away") return "2 · " + away;
-    if (side === "draw") return "X · Match nul";
+    if (side === "draw") return "X · Draw";
   }
-  if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
-  if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
+  if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Yes · Both Teams To Score" : "Yes";
+  if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "No · At Least One Team Fails To Score" : "No";
   // Keep bookmaker totals in their original language. Translating "Over 1.5"
   // without the exact period/metric can be misleading (especially first-half markets).
   if (bookmakerMarketKind(marketLabel) === "totals") return label;

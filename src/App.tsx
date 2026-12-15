@@ -792,7 +792,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const sport = params.get("sport");
-      if (page === "picks") { setActivePage("picks"); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
+      if (page === "picks") { setActivePage("picks"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "selections") { setActivePage("selections"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "pronostic-ia") { setActivePage("pronostic-ia"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setPicksSport(sport); } else if (page === "stats") { setActivePage("stats"); if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setHistorySport(sport); const teamA = params.get("teamA"); const teamB = params.get("teamB"); if (teamA) setCompareTeamA(teamA); if (teamB) setCompareTeamB(teamB); } else if (page === "profile") { setActivePage("profile"); } else if (page === "news") {
         setActivePage("news");
         const query = params.get("q");
         if (query) { setNewsQuery(query); setNewsSearchTerm(query); }
@@ -1482,6 +1482,11 @@ export default function App() {
     const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "";
     const selected = { ...match, sport: match.sport || picksSport, homeTeam, awayTeam };
     setBookmakerDetailMatch(selected);
+    // Keep the current odds workspace in the URL so a browser refresh cannot dump the user back on Scores.
+    const routeUrl = new URL(window.location.href);
+    routeUrl.searchParams.set("page", activePage);
+    routeUrl.searchParams.set("sport", selected.sport);
+    window.history.replaceState({}, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
     setBookmakerDetail(null);
     setBookmakerDetailError("");
     setBookmakerDetailLoading(true);

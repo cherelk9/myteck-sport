@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookmakerMarketKind, bookmakerSelectionLabel, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
+import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
 
 describe("bookmaker market-aware selection mapping", () => {
   const home = "Chiangrai United";

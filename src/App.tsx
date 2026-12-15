@@ -1061,7 +1061,7 @@ export default function App() {
     if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
     // Opening a bookmaker sheet from another prediction page changes the
     // active route, but must not trigger a second full prediction fetch.
-    if (skipNextPicksLoadRef.current) {
+    if (skipNextPicksLoadRef.current || bookmakerDetailMatch) {
       skipNextPicksLoadRef.current = false;
       return;
     }

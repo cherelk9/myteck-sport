@@ -2381,7 +2381,7 @@ export default function App() {
               {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
-                 <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée</span><span><i className="bookmaker-probability-dot orange"/> Intermédiaire</span><span><i className="bookmaker-probability-dot red"/> Faible</span><span><i className="bookmaker-probability-dot unknown"/> Indisponible</span></div>
+                 <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>

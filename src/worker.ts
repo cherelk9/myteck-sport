@@ -2922,7 +2922,8 @@ async function syncLiveEvents(env: Env) {
         } catch { /* try the ESPN fallback below */ }
       }
       if (!matches.length && ESPN_FEEDS[sport]) {
-        matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10));
+        // Keep live fallback bounded; full schedule sync covers the complete league catalogue.
+        matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10), true);
         if (matches.length) matchProvider = "ESPN";
       }
       if (!matches.length) continue;
@@ -2932,6 +2933,12 @@ async function syncLiveEvents(env: Env) {
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
+      let notificationsCreated = 0;
+      const notify = async (...args: Parameters<typeof storeSportNotification>) => {
+        if (notificationsCreated >= 4) return;
+        notificationsCreated += 1;
+        await storeSportNotification(...args);
+      };
       for (const match of matches) {
         const teams = feedTeams(match);
         const id = String(match.id ?? match.eventId ?? match.idEvent ?? match.fixture_id ?? (teams.home + "-" + teams.away)).slice(0, 120);
@@ -2939,20 +2946,20 @@ async function syncLiveEvents(env: Env) {
         const old = previous[id];
         if (old) {
           if (!feedIsLive(old.status) && feedIsLive(current.status)) {
-            await storeSportNotification(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.", "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            await notify(env, sport, sport + ":" + id + ":started", "live", "🔴 Le match a commencé", teams.home + " – " + teams.away + " est maintenant en direct.", "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
           const oldScore = old.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           const newScore = current.score.match(/(\d+)\s*[–-]\s*(\d+)/);
           if (oldScore && newScore) {
-            if (Number(newScore[1]) > Number(oldScore[1])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
-            if (Number(newScore[2]) > Number(oldScore[2])) await storeSportNotification(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            if (Number(newScore[1]) > Number(oldScore[1])) await notify(env, sport, sport + ":" + id + ":goal-home:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.home, teams.home + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            if (Number(newScore[2]) > Number(oldScore[2])) await notify(env, sport, sport + ":" + id + ":goal-away:" + newScore[1] + "-" + newScore[2], "goal", scoreAlertTitle(sport) + " " + teams.away, teams.away + " vient de marquer ! Score : " + teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
           if (feedIsLive(old.status) && /finished|full time|ended|match terminé|terminé|ft/i.test(current.status)) {
-            await storeSportNotification(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+            await notify(env, sport, sport + ":" + id + ":finished", "fixture", "Match terminé", teams.home + " " + current.score + " " + teams.away, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
           }
         }
         if (!old && Object.keys(previous).length > 0 && /scheduled|pre|not started|fixture/i.test(current.status)) {
-          await storeSportNotification(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+          await notify(env, sport, sport + ":" + id + ":new-fixture", "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + current.status, "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
         }
         next[id] = current;
       }

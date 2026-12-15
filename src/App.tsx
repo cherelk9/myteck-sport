@@ -1578,6 +1578,10 @@ export default function App() {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc });
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
+       if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
+         const oddsFixtureId = String(selected.providerFixtureId).replace(new RegExp("^" + selected.sport + ":"), "");
+         if (/^[0-9]{1,16}$/.test(oddsFixtureId)) params.set("oddsFixture", oddsFixtureId);
+       }
       const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: controller.signal });
       const raw = await response.text();
       let payload: NonNullable<typeof bookmakerDetail> & {error?:string};

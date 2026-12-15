@@ -1643,7 +1643,7 @@ export default function App() {
     setActivePage(page);
     setSidebarOpen(false);
   };
-  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
     bookmakerRequestRef.current?.controller.abort();
     const requestId = ++bookmakerRequestIdRef.current;
     const controller = new AbortController();

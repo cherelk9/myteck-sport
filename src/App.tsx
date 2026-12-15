@@ -1069,7 +1069,15 @@ export default function App() {
     const loadPicks = async () => {
       if (cancelled || requestInFlight) return;
       requestInFlight = true;
-      if (firstLoad) { setPicksLoading(true); setPicksError(""); setMarketMatches([]); setMarketMatchesPage(0); setOddsCoverage(null); }
+      if (firstLoad) {
+        if (picksCacheKeyRef.current !== cacheKey) {
+          const savedAt = restoreCachedPicks();
+          if (!savedAt) { setPicks([]); setPicksWatchlist([]); setMarketMatches([]); setOddsCoverage(null); }
+          picksCacheKeyRef.current = cacheKey;
+        }
+        setPicksLoading(true);
+        setPicksError("");
+      }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
         const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
@@ -1270,7 +1278,11 @@ export default function App() {
         const mergedServer = visibleServerItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
         const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
         localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
-        setNotifications(merged);
+        const mergedJson = JSON.stringify(merged);
+        if (localStorage.getItem("myteck-sport-notifications-v1") !== mergedJson) {
+          localStorage.setItem("myteck-sport-notifications-v1", mergedJson);
+          setNotifications(merged);
+        }
         if (fresh.length) {
           if (localStorage.getItem("myteck-sport-sound-enabled") === "true") playSportNotificationSound();
           setToast(fresh[0]);

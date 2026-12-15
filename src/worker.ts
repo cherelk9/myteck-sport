@@ -189,10 +189,14 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
         if(!player||player.active===false) return [];
         const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
         const directLabel=String(outcome.outcomeName??outcome.name??player.bookmakerOutcomeName??player.outcomeName??"").trim();
-        const label=directLabel||outcomeNames.get(outcomeId)||String(player.bookmakerOutcomeId??outcomeId);
+        const marketName=String(definition?.marketName??("Marché "+marketId));
+        const isCorrectScore=/correct score|score correct|score exact/i.test(marketName);
+        const scoreCandidate=[directLabel,outcomeNames.get(outcomeId)??"",String(player.bookmakerOutcomeId??outcomeId)]
+          .find(candidate=>/\b\d{1,2}\s*[-:–]\s*\d{1,2}\b/.test(candidate));
+        const label=isCorrectScore?(scoreCandidate??"Score exact non communiqué"):(directLabel||outcomeNames.get(outcomeId)||String(player.bookmakerOutcomeId??outcomeId));
         return [{label,odd,suspended:false}];
       });
-      return values.length?[{name:String(definition?.marketName??("Marché "+marketId)),updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];
+      return values.length?[{name:marketName,updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];
     });
     return bets.length?[{name:slug,bets}]:[];
   });

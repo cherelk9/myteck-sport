@@ -1234,7 +1234,7 @@ export default {
          const uniqueFixtures = new Map<string, typeof fixtureRows[number]>();
          const providerOrdered = [...mergedFixtures.values()].sort((left,right)=>providerPriority(left.provider)-providerPriority(right.provider));
          for (const fixture of providerOrdered) {
-           const identity = [sport, normalizeOddsName(fixture.home_team), normalizeOddsName(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
+           const identity = [sport, teamIdentity(fixture.home_team), teamIdentity(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
            if (!uniqueFixtures.has(identity)) uniqueFixtures.set(identity, fixture);
          }
          fixtureRows = [...uniqueFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
@@ -3412,7 +3412,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const teams = feedTeams(event);
       if (teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") return false;
       const kickoff = feedText(event.start_time ?? event.dateEvent ?? event.date ?? event.date_utc, date).slice(0, 10);
-      const key = [normalizeOddsName(teams.home), normalizeOddsName(teams.away), kickoff].join("|");
+      const key = [teamIdentity(teams.home), teamIdentity(teams.away), kickoff].join("|");
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

@@ -853,6 +853,8 @@ export default function App() {
       } else if (page === "analysis") {
         setActivePage("analysis");
         if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setAnalysisSport(sport);
+      } else if (page && ["home","catalog","upcoming","tv","ai-center","bilan","laboratory","dialogue","downloads"].includes(page)) {
+        setActivePage(page as typeof activePage);
       } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
         const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
         setSelectedCatalogSport(sport);

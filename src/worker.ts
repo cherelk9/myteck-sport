@@ -106,8 +106,9 @@ function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, awa
   const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
-function oddsPapiBookmakers(payload: Record<string, unknown>): Array<{name:string;bets:Array<{name:string;updatedAt:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> {
+function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions: Array<Record<string, unknown>>): Array<{name:string;bets:Array<{name:string;updatedAt:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> {
   const all=payload.bookmakerOdds&&typeof payload.bookmakerOdds==="object"?payload.bookmakerOdds as Record<string,unknown>:{};
+  const definitions=new Map(marketDefinitions.map(item=>[String(item.marketId),item]));
   return Object.entries(all).flatMap(([slug,raw])=>{
     if(!raw||typeof raw!=="object") return [];
     const book=raw as Record<string,unknown>;
@@ -117,6 +118,8 @@ function oddsPapiBookmakers(payload: Record<string, unknown>): Array<{name:strin
       if(!rawMarket||typeof rawMarket!=="object") return [];
       const market=rawMarket as Record<string,unknown>;
       if(market.marketActive===false) return [];
+      const definition=definitions.get(marketId);
+      const outcomeNames=new Map((Array.isArray(definition?.outcomes)?definition.outcomes as Array<Record<string,unknown>>:[]).map(item=>[String(item.outcomeId),String(item.outcomeName??item.outcomeId)]));
       const outcomes=market.outcomes&&typeof market.outcomes==="object"?market.outcomes as Record<string,unknown>:{};
       const values=Object.entries(outcomes).flatMap(([outcomeId,rawOutcome])=>{
         if(!rawOutcome||typeof rawOutcome!=="object") return [];
@@ -125,13 +128,12 @@ function oddsPapiBookmakers(payload: Record<string, unknown>): Array<{name:strin
         const player=(players["0"]??Object.values(players)[0]) as Record<string,unknown>|undefined;
         if(!player||player.active===false) return [];
         const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
-        const rawLabel=String(player.bookmakerOutcomeId??outcomeId).toLowerCase();
-        const label=rawLabel==="home"||outcomeId==="101"?"1":rawLabel==="draw"||outcomeId==="102"?"Nul":rawLabel==="away"||outcomeId==="103"?"2":rawLabel;
+        const label=outcomeNames.get(outcomeId)??String(player.bookmakerOutcomeId??outcomeId);
         return [{label,odd,suspended:false}];
       });
-      return values.length?[{name:"Marché "+marketId,updatedAt:new Date().toISOString(),values}]:[];
+      return values.length?[{name:String(definition?.marketName??("Marché "+marketId)),updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];
     });
-    return bets.length?[{name:slug,bets}] : [];
+    return bets.length?[{name:slug,bets}]:[];
   });
 }
 function oddsApiEventMatches(event: Record<string, unknown>, home: string, away: string, startsAt: string | null): boolean {
@@ -1802,7 +1804,20 @@ export default {
                 await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
               }
               const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
-              bookmakers=oddsPapiBookmakers(oddsPayload);
+              const marketsCacheKey="oddspapi:markets:v1:en";
+              let marketsRaw=await env.CACHE.get(marketsCacheKey);
+              if(!marketsRaw){
+                const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
+                marketsUrl.searchParams.set("language","en");
+                marketsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
+                const marketsResponse=await fetchWithTimeout(marketsUrl.toString(),{headers:{Accept:"application/json"}});
+                if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);
+                const marketsPayload=await marketsResponse.json() as unknown;
+                marketsRaw=JSON.stringify(Array.isArray(marketsPayload)?marketsPayload:[]);
+                await env.CACHE.put(marketsCacheKey,marketsRaw,{expirationTtl:86400}).catch(()=>undefined);
+              }
+              const marketDefinitions=JSON.parse(marketsRaw) as Array<Record<string,unknown>>;
+              bookmakers=oddsPapiBookmakers(oddsPayload,marketDefinitions);
               if(bookmakers.length){fetchedAt=String(oddsPayload.updatedAt??oddsFixture.updatedAt??new Date().toISOString());provider="OddsPapi";}
             }
           }

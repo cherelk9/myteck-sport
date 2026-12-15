@@ -441,7 +441,8 @@ export default function App() {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(async (registration) => {
         await navigator.serviceWorker.ready;
-        if (navigator.onLine) registration.update().catch(() => undefined);
+        // Do not force a service-worker update while a user is working in the app.
+        // The browser will pick up the new worker on its normal update lifecycle.
         if (!("Notification" in window) || !("PushManager" in window)) {
           setPushState("Non pris en charge");
           return;
@@ -1530,7 +1531,7 @@ export default function App() {
     } catch (error) {
       if (requestId !== bookmakerRequestIdRef.current) return;
       setBookmakerDetail(null);
-      setBookmakerDetailError(error instanceof Error && error.name==="AbortError" ? "Aucune cote disponible pour cet événement." : error instanceof Error ? error.message : "Aucune cote disponible pour cet événement.");
+      setBookmakerDetailError("Aucune cote disponible pour cet événement.");
     } finally {
       window.clearTimeout(timeout);
       if (requestId === bookmakerRequestIdRef.current) {
@@ -2227,29 +2228,44 @@ export default function App() {
           {!marketMatches.length&&<div className="empty-state">Aucune rencontre à venir n’est disponible pour ce sport et cette compétition. Actualise la liste ou choisis une autre compétition.</div>}
           {marketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(marketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(marketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(marketMatches.length/25)-1}>Suivant</button></div>}
         </div>}
-        {bookmakerDetailMatch && <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)closeBookmakerOdds();}}>
-          <section className="bookmaker-detail-sheet" role="dialog" aria-modal="true" aria-label={"Cotes de "+bookmakerDetailMatch.game}>
-            <header className="bookmaker-sheet-header"><div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div><div className="bookmaker-matchup"><div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.homeTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.homeTeam}</b></div><span className="bookmaker-versus">VS</span><div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.awayTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.awayTeam}</b></div></div><p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} · {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</p><button type="button" className="bookmaker-close-button" aria-label="Fermer la fenêtre des cotes" onPointerDown={event=>{event.preventDefault();event.stopPropagation();closeBookmakerOdds();}} onClick={event=>{event.preventDefault();event.stopPropagation();closeBookmakerOdds();}}>×</button></header>
-            {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><div className="bookmaker-loading-heading"><span className="bookmaker-loading-pulse"/> Recherche des cotes disponibles</div><div className="bookmaker-loading-track"><i/></div><div className="bookmaker-loading-grid">{[0,1,2].map(item=><div className="bookmaker-loading-card" key={item}><span/><span/><span/></div>)}</div><small>Vérification des marchés disponibles…</small></div>}
-            {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible pour cet événement</b><small>Les fournisseurs interrogés ne proposent actuellement aucun marché exploitable pour cette rencontre. Tu peux fermer cette fenêtre et consulter un autre événement.</small></div>}
-            {!bookmakerDetailLoading&&bookmakerDetail?.available&&<><div className="bookmaker-source-note">{bookmakerDetail.provider||"Source bookmaker"} · relevé {bookmakerDetail.fetchedAt?new Date(bookmakerDetail.fetchedAt).toLocaleString("fr-FR"):"à l'instant"}</div>
-              <div className="bookmaker-probability-legend"><span><i className="bookmaker-probability-dot green"/> Favorable · ≥ 65 %</span><span><i className="bookmaker-probability-dot orange"/> Incertain · 45–64,9 %</span><span><i className="bookmaker-probability-dot red"/> Échec probable · &lt; 45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
-              {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}><h3>{bookmaker.name}</h3>
-                {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}><div className="bookmaker-market-heading"><b>{bet.name}</b><small>{bet.updatedAt?new Date(bet.updatedAt).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}):""}</small></div>
-                  <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
-                    const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
-                    const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
-                    const isResultMarket=/(^1x2$|^match winner$|^full.?time result$|^match result$|^head to head$|^h2h$)/i.test(bet.name)&&!/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(bet.name);
-                    const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="1"||label==="home"||label==="home team"||(home.length>2&&(label===home||label.includes(home)))?"home":label==="2"||label==="away"||label==="away team"||(away.length>2&&(label===away||label.includes(away)))?"away":null;
-                    const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                    const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";
-                    return <div className="bookmaker-market-value" key={value.label+valueIndex}><span className="bookmaker-selection"><i className={"bookmaker-probability-dot "+band}/>{value.label}</span><b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b><small>{probability===null?"Probabilité M Sports non calculée pour ce marché":band==="red"?"Échec estimé : "+(100-probability).toFixed(1)+" %":"Réussite estimée : "+probability.toFixed(1)+" %"}</small>{value.suspended&&<em>Suspended</em>}</div>;
-                  })}</div>
-                </section>)}
-              </article>)}
-            </>}
-          </section>
-        </div>}
+        {bookmakerDetailMatch && createPortal(
+          <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)closeBookmakerOdds();}}>
+            <section className="bookmaker-detail-sheet" role="dialog" aria-modal="true" aria-label={"Cotes de "+bookmakerDetailMatch.game}>
+              <header className="bookmaker-sheet-header">
+                <div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div>
+                <button type="button" className="bookmaker-close-button" aria-label="Fermer" onClick={event=>{event.stopPropagation();closeBookmakerOdds();}}>×</button>
+                <div className="bookmaker-matchup">
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.homeTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
+                  <span className="bookmaker-versus">VS</span>
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.awayTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
+                </div>
+                <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
+              </header>
+              {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><span className="bookmaker-loading-pulse"/><b>Recherche des cotes…</b><div className="bookmaker-loading-track"><i/></div></div>}
+              {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
+              {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
+                <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales</small></div>
+                {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
+                  <h3>{bookmaker.name}</h3>
+                  {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
+                    <div className="bookmaker-market-heading"><b>{bet.name}</b></div>
+                    <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
+                      const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
+                      const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
+                      const isResultMarket=/(^1x2$|^match winner$|^full.?time result$|^match result$|^head to head$|^h2h$)/i.test(bet.name)&&!/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(bet.name);
+                      const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="1"||label==="home"||label==="home team"||(home.length>2&&(label===home||label.includes(home)))?"home":label==="2"||label==="away"||label==="away team"||(away.length>2&&(label===away||label.includes(away)))?"away":null;
+                      const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                      const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";
+                      return <div className="bookmaker-market-value" key={value.label+valueIndex}><span className="bookmaker-selection"><i className={"bookmaker-probability-dot "+band}/>{value.label}</span><b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>{value.suspended&&<em>Suspendue</em>}</div>;
+                    })}</div>
+                  </section>)}
+                </article>)}
+              </div>}
+              <p className="bookmaker-sheet-footnote">Les cotes et probabilités sont indicatives et peuvent évoluer.</p>
+            </section>
+          </div>,
+          document.body
+        )}
         <p className="picks-disclaimer">Les cotes équitables sont calculées à partir des probabilités estimées : elles ne sont pas des prix proposés par un bookmaker. Une probabilité n'est jamais une garantie. 18+ · Jouer comporte un risque.</p>
       </section>}
       {activePage === "dialogue" && <section className="m-dialogue-page section">

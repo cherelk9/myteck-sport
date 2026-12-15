@@ -58,3 +58,15 @@ Les nouveaux pronostics produits par M Sports sont également copiés vers la ta
 - Le catalogue des rencontres, l'authentification et plusieurs fonctions applicatives continuent d'utiliser D1 ; cette évolution ne prétend donc pas supprimer toute dépendance à D1.
 - L'historique d'entraînement, les notes, états, exécutions et pronostics existants ont été copiés vers Neon sans suppression dans D1.
 - Après restauration de l'historique, le planificateur effectue un nouveau bootstrap d'entraînement Neon, puis poursuit son cycle automatique par discipline. Une promotion n'est acceptée que si les critères de validation indépendante sont satisfaits ; sinon les notes publiées restent préservées.
+
+### Cotes bookmaker gratuites (OddsPapi)
+
+Le fournisseur OddsPapi peut alimenter la route `/api/bookmaker-odds` avec des cotes pré-match réelles. Son offre gratuite annoncée comprend 250 requêtes par mois, sans carte bancaire. Les appels de calendrier et de cotes sont mis en cache pour limiter la consommation. Les cotes en direct ne sont pas incluses dans cette offre gratuite.
+
+Configurer la clé uniquement comme secret Cloudflare, jamais dans le dépôt :
+
+```bash
+npx wrangler secret put ODDSPAPI_API_KEY
+```
+
+Créer la clé sur https://oddspapi.io/en/sign-up. Sans ce secret, le fournisseur reste désactivé et les autres sources déjà configurées continuent de fonctionner.

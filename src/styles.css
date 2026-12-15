@@ -2402,3 +2402,9 @@ body.bookmaker-dialog-open .bookmaker-probability-text.orange{color:#b77b32!impo
 body.bookmaker-dialog-open .bookmaker-probability-text.red{color:#c05f68!important}
 body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!important}
 @media(max-width:560px){body.bookmaker-dialog-open .bookmaker-market-value>small.bookmaker-probability-text{font-size:8px!important;padding-left:16px!important}}
+
+
+/* Searchable club directory in bookmaker odds */
+.bookmaker-team-search{display:grid;gap:7px;max-width:520px;margin:4px 0 12px;color:var(--muted);font-size:10px;font-weight:750}
+.bookmaker-team-search input{width:100%;min-width:0;min-height:42px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface,#fff);color:var(--ink);font:inherit;font-size:12px;outline:none}
+.bookmaker-team-search input:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}

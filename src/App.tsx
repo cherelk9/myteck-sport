@@ -125,6 +125,17 @@ function bookmakerTeamKey(name: string): string {
   return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function normalizeClubSearch(value: string): string {
+  const normalized = teamIdentity(value);
+  const aliases: Record<string, string> = {
+    "man city": "manchester city", "manchester city": "manchester city",
+    "barca": "barcelona", "barcelona": "barcelona",
+    "man utd": "manchester united", "man united": "manchester united", "man u": "manchester united",
+    "psg": "paris saint germain", "paris sg": "paris saint germain", "atleti": "atletico madrid"
+  };
+  return aliases[normalized] || normalized;
+}
+
 function bookmakerMarketSection(label: string): string {
   const value = normalizeOddsOutcome(bookmakerMarketLabel(label));
   if (/correct score|score correct|score exact/.test(value)) return "Correct Score";
@@ -489,6 +500,7 @@ export default function App() {
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;oddsPapiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
   const picksInFlightRef = useRef<Record<string, Promise<{picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string}>>>({});
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
+  const [marketTeamQuery,setMarketTeamQuery] = useState("");
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
   const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
@@ -1436,6 +1448,11 @@ export default function App() {
   const filteredShown = useMemo(() => shown.filter(({ match, sportLabel }) => {
     const teams = matchTeams(match);
     const haystack = [teams.home, teams.away, text(match.competition ?? match.league ?? match.strLeague, sportLabel), sportLabel].join(" ").toLocaleLowerCase();
+    const normalizedQuery = normalizeClubSearch(query);
+    const teamMatch = !query.trim() || [teams.home, teams.away].some(name => {
+      const normalizedName = normalizeClubSearch(name);
+      return normalizedName.includes(normalizedQuery) || normalizedQuery.includes(normalizedName);
+    });
     const isLive = isLiveMatch(match) && !isFinishedMatch(match);
     const competition = text(match.competition ?? match.league ?? match.strLeague, sportLabel).toLocaleLowerCase();
     const gender = text(match.gender ?? match.sex ?? match.category_gender, "").toLocaleLowerCase();
@@ -1443,8 +1460,21 @@ export default function App() {
     const genderMatch = sportGender === "Tous" || !gender || gender.includes(sportGender.toLocaleLowerCase());
     const ageMatch = sportAge === "Tous" || !age || age.includes(sportAge.toLocaleLowerCase());
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
-    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase())) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
+    return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase()) || teamMatch) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }).sort((a,b)=>matchStartTimestamp(b.match)-matchStartTimestamp(a.match)), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+
+  const filteredMarketMatches = useMemo(() => {
+    const normalizedQuery = normalizeClubSearch(marketTeamQuery.trim());
+    if (!normalizedQuery) return marketMatches;
+    return marketMatches.filter(match => {
+      const home = normalizeClubSearch(match.homeTeam);
+      const away = normalizeClubSearch(match.awayTeam);
+      const competition = normalizeClubSearch(match.competition);
+      return [home, away].some(name => name.includes(normalizedQuery) || normalizedQuery.includes(name))
+        || competition.includes(normalizedQuery)
+        || normalizeClubSearch(match.game).includes(normalizedQuery);
+    });
+  }, [marketMatches, marketTeamQuery]);
 
   const submitPrivateSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -2451,14 +2481,15 @@ export default function App() {
           {pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection] && <pre className="pick-ai-answer">{pickAiAnswers[pick.game+"|"+pick.market+"|"+pick.selection]}</pre>}
         </article>)}</div>}
         {picksTab==="odds" && <div className="bookmaker-match-list">
-          <div className="bookmaker-section-intro"><b>Rencontres à venir et marchés</b><span>{marketMatches.length} rencontres · {marketMatches.filter(match=>match.modelled).length} probabilités calculées · {marketMatches.filter(match=>!match.modelled).length} en observation · {oddsCoverage?.realOddsAvailable??0} cotes réelles reçues.</span></div>
+          <div className="bookmaker-section-intro"><b>Rencontres à venir et marchés</b><span>{filteredMarketMatches.length} rencontre(s) affichée(s) · {filteredMarketMatches.filter(match=>match.modelled).length} probabilités calculées · {filteredMarketMatches.filter(match=>!match.modelled).length} en observation · {filteredMarketMatches.filter(match=>match.bookmakerOdds!=null).length} cotes réelles reçues.</span></div>
+          <label className="bookmaker-team-search">Rechercher un club ou une compétition<input type="search" value={marketTeamQuery} onChange={event=>{setMarketTeamQuery(event.target.value);setMarketMatchesPage(0);}} placeholder="Man City, Manchester City, Barça, Barcelona…" aria-label="Rechercher une équipe dans les rencontres à venir"/></label>
           {oddsCoverage && (!oddsCoverage.apiFootballConfigured && !oddsCoverage.theOddsApiConfigured && !oddsCoverage.oddsPapiConfigured) && <div className="empty-state">Aucun fournisseur de cotes bookmaker n’est configuré. Les cotes équitables M Sports restent disponibles ; les prix réels ne seront affichés qu’après réception d’un flux authentifié.</div>}
-          {marketMatches.slice(marketMatchesPage*25,(marketMatchesPage+1)*25).map(match=><button type="button" className="bookmaker-match-row" key={match.id} onClick={()=>void openBookmakerOdds({game:match.game,gameTimeUtc:match.gameTimeUtc,competition:match.competition,sport:match.sport,homeTeam:match.homeTeam,awayTeam:match.awayTeam,homeLogo:(match as typeof match & {homeLogo?:string}).homeLogo,awayLogo:(match as typeof match & {awayLogo?:string}).awayLogo,providerFixtureId:match.providerFixtureId,fixtureProvider:match.fixtureProvider,marketProbabilities:match.marketProbabilities??undefined})}>
+          {filteredMarketMatches.slice(marketMatchesPage*25,(marketMatchesPage+1)*25).map(match=><button type="button" className="bookmaker-match-row" key={match.id} onClick={()=>void openBookmakerOdds({game:match.game,gameTimeUtc:match.gameTimeUtc,competition:match.competition,sport:match.sport,homeTeam:match.homeTeam,awayTeam:match.awayTeam,homeLogo:(match as typeof match & {homeLogo?:string}).homeLogo,awayLogo:(match as typeof match & {awayLogo?:string}).awayLogo,providerFixtureId:match.providerFixtureId,fixtureProvider:match.fixtureProvider,marketProbabilities:match.marketProbabilities??undefined})}>
             <span className="bookmaker-match-teams"><b>{match.game}</b><small>{match.competition} · {match.gameTimeUtc?new Date(match.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small><small>{match.modelled ? "M Sports · " + (match.modelProbabilityPct==null?"probabilité non publiée":match.modelProbabilityPct.toFixed(1)+" % · cote équitable "+(match.fairOdds==null?"—":match.fairOdds.toFixed(2))) : "Modèle en observation · historique insuffisant"}</small></span>
             <span className="bookmaker-match-summary"><b>{match.bookmakerOdds!=null?match.bookmakerOdds.toFixed(2):"Voir les marchés"}</b><small>{match.bookmakerName||"Cote bookmaker non reçue"}</small></span><i aria-hidden="true">›</i>
           </button>)}
-          {!marketMatches.length&&<div className="empty-state">Aucune rencontre à venir n’est disponible pour ce sport et cette compétition. Actualise la liste ou choisis une autre compétition.</div>}
-          {marketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(marketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(marketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(marketMatches.length/25)-1}>Suivant</button></div>}
+          {!filteredMarketMatches.length&&<div className="empty-state">{marketTeamQuery.trim()?"Aucune rencontre trouvée pour « "+marketTeamQuery.trim()+" » dans les prochains jours. Essaie le nom complet du club ou une autre compétition.":"Aucune rencontre à venir n’est disponible pour ce sport et cette compétition. Actualise la liste ou choisis une autre compétition."}</div>}
+          {filteredMarketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(filteredMarketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(filteredMarketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(marketMatches.length/25)-1}>Suivant</button></div>}
         </div>}
         {bookmakerDetailMatch && createPortal(
           <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)closeBookmakerOdds();}}>

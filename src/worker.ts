@@ -1379,7 +1379,7 @@ export default {
           for (const date of dates) {
             const oddsKey = "bookmaker-odds:api-football:date:v1:" + date;
             try {
-              let cachedOdds = await env.CACHE.get(oddsKey);
+              let cachedOdds = forceOddsRefresh ? null : await env.CACHE.get(oddsKey);
               if (!cachedOdds) {
                 const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?date=" + encodeURIComponent(date) + "&page=1", { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
                 if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
@@ -1982,7 +1982,7 @@ export default {
               oddsFixture={fixtureId:oddsFixtureId};
             } else {
               const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10);
-              let fixtureRaw=await env.CACHE.get(fixtureCacheKey);
+              let fixtureRaw=forceOddsRefresh?null:await env.CACHE.get(fixtureCacheKey);
               if(!fixtureRaw){
                 const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");
                 fixtureUrl.searchParams.set("sportId",String(ODDS_PAPI_SPORT_IDS[sport]));
@@ -2000,7 +2000,7 @@ export default {
             }
             if(oddsFixture?.fixtureId){
               const oddsCacheKey="oddspapi:odds:v1:"+String(oddsFixture.fixtureId);
-              let oddsRaw=await env.CACHE.get(oddsCacheKey);
+              let oddsRaw=forceOddsRefresh?null:await env.CACHE.get(oddsCacheKey);
               if(!oddsRaw){
                 const oddsUrl=new URL("https://api.oddspapi.io/v4/odds");
                 oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
@@ -2013,7 +2013,7 @@ export default {
               }
               const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
                const marketsCacheKey="oddspapi:markets:v1:fr";
-              let marketsRaw=await env.CACHE.get(marketsCacheKey);
+              let marketsRaw=forceOddsRefresh?null:await env.CACHE.get(marketsCacheKey);
               if(!marketsRaw){
                 const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
                  marketsUrl.searchParams.set("language","fr");
@@ -2030,7 +2030,6 @@ export default {
               else providerDiagnostics.push({provider:"OddsPapi",status:"empty",detail:"La rencontre est identifiée, mais aucun marché exploitable n’a été renvoyé."});
             } else providerDiagnostics.push({provider:"OddsPapi",status:"empty",detail:"Rencontre non retrouvée dans le calendrier du fournisseur."});
           } else providerDiagnostics.push({provider:"OddsPapi",status:"empty",detail:"Horaire de la rencontre invalide."});
-          }
           } catch (oddsPapiError) {
             providerDiagnostics.push({provider:"OddsPapi",status:"error",detail:String(oddsPapiError).slice(0,180)});
             console.warn("OddsPapi unavailable; trying configured fallback providers", sport, String(oddsPapiError));
@@ -2042,7 +2041,7 @@ export default {
             const kickoff = new Date(startsAt);
             const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).format(kickoff);
             const fixtureCacheKey = "api-sports:football:odds-fixtures:" + localDate;
-            let fixtureRaw = await env.CACHE.get(fixtureCacheKey);
+            let fixtureRaw = forceOddsRefresh ? null : await env.CACHE.get(fixtureCacheKey);
             if (!fixtureRaw) {
               const fixtureUrl = new URL("https://v3.football.api-sports.io/fixtures");
               fixtureUrl.searchParams.set("date", localDate);

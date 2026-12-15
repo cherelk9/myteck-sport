@@ -2495,23 +2495,23 @@ export default function App() {
                           const side=bookmakerMarketKind(bet.name)==="three-way"
                             ?oddsOutcomeSide(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam)
                             :bookmakerSelectionTeamSide(value.label,bet.name,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam);
+                          // Only show probabilities actually returned by the M Sports model.
+                          // Bookmaker-implied probabilities must never masquerade as model analysis.
                           const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
                           const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
                             ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
-                          const impliedTotal=bet.values.reduce((sum,item)=>sum+(Number.isFinite(item.odd)&&item.odd>1?1/item.odd:0),0);
-                          const impliedProbability=Number.isFinite(value.odd)&&value.odd>1&&impliedTotal>0?(1/value.odd)/impliedTotal*100:null;
-                          const probability=modelProbability??impliedProbability;
-                          const band=oddsProbabilityBand(probability);
-                          const probabilityTitle=probability===null?"Probability unavailable":modelProbability!==null
-                            ?("M Sports estimated probability: "+probability.toFixed(1)+"%")
-                            :("Odds-implied probability: "+probability.toFixed(1)+"%");
+                          const band=oddsProbabilityBand(modelProbability);
+                          const probabilityTitle=modelProbability===null
+                            ?"M Sports n'a pas encore de modèle validé pour cette sélection."
+                            :"Probabilité estimée par M Sports : "+modelProbability.toFixed(1)+" %";
                           const selectionLabel=side==="home"?"Home":side==="away"?"Away":side==="draw"?"Draw":bookmakerSelectionLabel(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name);
                           return <div className={"bookmaker-market-value"+(side?" has-team-crest":"")} key={value.label+valueIndex}>
-                            <span className="bookmaker-selection">
+                            <span className={"bookmaker-selection model-"+band}>
+                              <i className={"bookmaker-probability-dot "+band} aria-label={modelProbability===null?"Analyse M Sports indisponible":("Probabilité M Sports "+modelProbability.toFixed(1)+" %")} title={probabilityTitle}/>
                               {side&&side!=="draw"&&<BookmakerTeamCrest name={side==="home"?bookmakerDetailMatch.homeTeam:bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={(side==="home"?bookmakerDetailMatch.homeLogo:bookmakerDetailMatch.awayLogo)||teamLogo(bookmakerDetailMatch as Match,side)}/>}
                               <span>{selectionLabel}</span>
                             </span>
-                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{probability===null?"Probability unavailable":(modelProbability!==null?"M Sports · ":"Odds implied · ")+probability.toFixed(1)+"%"}</small>
+                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{modelProbability===null?"M Sports · Non évalué":"M Sports · "+modelProbability.toFixed(1)+" %"}</small>
                             <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                             {value.suspended&&<em>Suspended</em>}
                           </div>;

@@ -3264,10 +3264,6 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
     const rawStart = dateValue.includes("T") ? dateValue : dateValue ? dateValue.slice(0, 10) + "T" + (/^\d{2}:\d{2}/.test(timeValue) ? timeValue : "00:00:00") + "Z" : "";
     const parsedStart = rawStart ? Date.parse(rawStart) : Number.NaN;
     const startsAt = Number.isFinite(parsedStart) ? new Date(parsedStart).toISOString() : new Date().toISOString();
-      ? dateValue
-      : dateValue
-        ? dateValue.slice(0, 10) + "T" + (/^\d{2}:\d{2}/.test(timeValue) ? timeValue : "00:00:00") + "Z"
-        : new Date().toISOString();
     const rawStatus = feedStatus(fixture);
     const status = feedIsLive(rawStatus) ? "live" : /finished|full time|ended|match terminé|terminé|final|ft/i.test(rawStatus) ? "finished" : "scheduled";
     const scoreNumber = (value: unknown) => {

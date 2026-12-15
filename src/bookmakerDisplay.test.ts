@@ -20,8 +20,11 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
   });
 
-  it("preserves bookmaker totals in English when translating could hide the period or metric", () => {
+  it("preserves the bookmaker market name verbatim in English", () => {
     expect(bookmakerMarketLabel("Over/Under 1st Half")).toBe("Over/Under 1st Half");
+    expect(bookmakerMarketLabel("European Handicap")).toBe("European Handicap");
+    expect(bookmakerMarketLabel("Correct Score")).toBe("Correct Score");
+    expect(bookmakerMarketLabel("First Half Result")).toBe("First Half Result");
     expect(bookmakerSelectionLabel("Over 1.5", home, away, "Over/Under 1st Half")).toBe("Over 1.5");
     expect(bookmakerSelectionLabel("Under 2.5", home, away, "Total Goals")).toBe("Under 2.5");
   });

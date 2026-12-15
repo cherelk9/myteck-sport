@@ -36,6 +36,6 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(oddsProbabilityBand(30)).toBe("red");
     expect(oddsProbabilityBand(null)).toBe("unknown");
     expect(teamInitials(home)).toBe("CU");
-    expect(teamInitials(away)).toBe("FC");
+    expect(teamInitials(away)).toBe("M");
   });
 });

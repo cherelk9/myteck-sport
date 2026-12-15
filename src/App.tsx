@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
@@ -1476,37 +1476,85 @@ export default function App() {
     }
   };
 
+  const bookmakerRequestRef = useRef<{controller:AbortController;id:number}|null>(null);
+  const bookmakerRequestIdRef = useRef(0);
+  const oddsRestoreRef = useRef(false);
+  const closeBookmakerOdds = () => {
+    bookmakerRequestRef.current?.controller.abort();
+    bookmakerRequestRef.current = null;
+    setBookmakerDetailMatch(null);
+    setBookmakerDetailLoading(false);
+    const routeUrl = new URL(window.location.href);
+    ["odds","oddsGame","oddsHome","oddsAway","oddsTime","oddsCompetition","oddsFixture","oddsFixtureProvider","oddsProb"].forEach(key=>routeUrl.searchParams.delete(key));
+    window.history.replaceState({}, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
+  };
   const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
+    bookmakerRequestRef.current?.controller.abort();
+    const requestId = ++bookmakerRequestIdRef.current;
+    const controller = new AbortController();
+    bookmakerRequestRef.current = {controller,id:requestId};
     const teams = match.game.split(" – ");
     const homeTeam = match.homeTeam || teams[0] || "";
     const awayTeam = match.awayTeam || teams.slice(1).join(" – ") || "";
     const selected = { ...match, sport: match.sport || picksSport, homeTeam, awayTeam };
+    setActivePage("picks");
+    setPicksSport(selected.sport);
     setBookmakerDetailMatch(selected);
-    // Keep the current odds workspace in the URL so a browser refresh cannot dump the user back on Scores.
     const routeUrl = new URL(window.location.href);
-    routeUrl.searchParams.set("page", activePage);
+    routeUrl.searchParams.set("page", "picks");
     routeUrl.searchParams.set("sport", selected.sport);
+    routeUrl.searchParams.set("odds", "1");
+    routeUrl.searchParams.set("oddsGame", selected.game);
+    routeUrl.searchParams.set("oddsHome", homeTeam);
+    routeUrl.searchParams.set("oddsAway", awayTeam);
+    if (selected.gameTimeUtc) routeUrl.searchParams.set("oddsTime", selected.gameTimeUtc); else routeUrl.searchParams.delete("oddsTime");
+    if (selected.competition) routeUrl.searchParams.set("oddsCompetition", selected.competition); else routeUrl.searchParams.delete("oddsCompetition");
+    if (selected.providerFixtureId) routeUrl.searchParams.set("oddsFixture", selected.providerFixtureId); else routeUrl.searchParams.delete("oddsFixture");
+    if (selected.fixtureProvider) routeUrl.searchParams.set("oddsFixtureProvider", selected.fixtureProvider); else routeUrl.searchParams.delete("oddsFixtureProvider");
+    if (selected.marketProbabilities) routeUrl.searchParams.set("oddsProb", JSON.stringify(selected.marketProbabilities)); else routeUrl.searchParams.delete("oddsProb");
     window.history.replaceState({}, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
     setBookmakerDetail(null);
     setBookmakerDetailError("");
     setBookmakerDetailLoading(true);
+    const timeout = window.setTimeout(()=>controller.abort(),14000);
     try {
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam });
       if (selected.gameTimeUtc) params.set("startsAt", selected.gameTimeUtc);
-      if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
-        params.set("fixture", selected.providerFixtureId);
-      }
-      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: AbortSignal.timeout(16000) });
-      const payload = await response.json() as NonNullable<typeof bookmakerDetail> & {error?:string};
-      if (!response.ok && response.status !== 503) throw new Error(payload.error || payload.message || "Cotes indisponibles.");
+      if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
+      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: controller.signal });
+      const raw = await response.text();
+      let payload: NonNullable<typeof bookmakerDetail> & {error?:string};
+      try { payload = JSON.parse(raw) as NonNullable<typeof bookmakerDetail> & {error?:string}; }
+      catch { throw new Error("Le serveur a renvoyé une réponse invalide. Réessaie dans un instant."); }
+      if (!response.ok && response.status !== 503) throw new Error(payload.error || payload.message || "Cotes indisponibles (HTTP "+response.status+").");
+      if (requestId !== bookmakerRequestIdRef.current) return;
       setBookmakerDetail(payload);
       if (!payload.available) setBookmakerDetailError(payload.message || "Aucun marché réel n'est disponible pour cette rencontre.");
     } catch (error) {
-      setBookmakerDetailError(error instanceof Error ? error.message : "Impossible de charger les cotes.");
+      if (requestId !== bookmakerRequestIdRef.current) return;
+      setBookmakerDetailError(error instanceof Error && error.name==="AbortError" ? "La recherche a dépassé le délai autorisé. La fenêtre reste disponible : tu peux réessayer." : error instanceof Error ? error.message : "Impossible de charger les cotes.");
     } finally {
-      setBookmakerDetailLoading(false);
+      window.clearTimeout(timeout);
+      if (requestId === bookmakerRequestIdRef.current) {
+        setBookmakerDetailLoading(false);
+        bookmakerRequestRef.current = null;
+      }
     }
   };
+  useEffect(() => {
+    if (oddsRestoreRef.current) return;
+    oddsRestoreRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("odds") !== "1") return;
+    const game = params.get("oddsGame") || "";
+    const homeTeam = params.get("oddsHome") || "";
+    const awayTeam = params.get("oddsAway") || "";
+    const sport = params.get("sport") || "football";
+    if (!game || !homeTeam || !awayTeam) return;
+    let marketProbabilities: {home:number;draw:number|null;away:number}|undefined;
+    try { const raw=params.get("oddsProb"); if(raw) marketProbabilities=JSON.parse(raw); } catch { /* ignore malformed optional model probabilities */ }
+    void openBookmakerOdds({game,homeTeam,awayTeam,sport,gameTimeUtc:params.get("oddsTime"),competition:params.get("oddsCompetition")||undefined,providerFixtureId:params.get("oddsFixture"),fixtureProvider:params.get("oddsFixtureProvider")||undefined,marketProbabilities});
+  }, []);
 
   const loadEntityDetails = async (kind: "team" | "player", slug: string) => {
     if (!online || !slug) return;
@@ -2189,11 +2237,11 @@ export default function App() {
           {!marketMatches.length&&<div className="empty-state">Aucune rencontre à venir n’est disponible pour ce sport et cette compétition. Actualise la liste ou choisis une autre compétition.</div>}
           {marketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(marketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(marketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(marketMatches.length/25)-1}>Suivant</button></div>}
         </div>}
-        {bookmakerDetailMatch && <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setBookmakerDetailMatch(null);}}>
+        {bookmakerDetailMatch && <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)closeBookmakerOdds();}}>
           <section className="bookmaker-detail-sheet" role="dialog" aria-modal="true" aria-label={"Cotes de "+bookmakerDetailMatch.game}>
-            <header><div><small>MYTECK SPORT · COTES</small><h2>{bookmakerDetailMatch.game}</h2><p>{bookmakerDetailMatch.competition||"Rencontre"} · {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</p></div><button type="button" aria-label="Fermer" onClick={()=>setBookmakerDetailMatch(null)}>×</button></header>
+            <header><div><small>MYTECK SPORT · COTES</small><h2>{bookmakerDetailMatch.game}</h2><p>{bookmakerDetailMatch.competition||"Rencontre"} · {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</p></div><button type="button" aria-label="Fermer" onClick={closeBookmakerOdds}>×</button></header>
             {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><div className="bookmaker-loading-heading"><span className="bookmaker-loading-pulse"/> Recherche des cotes disponibles</div><div className="bookmaker-loading-track"><i/></div><div className="bookmaker-loading-grid">{[0,1,2].map(item=><div className="bookmaker-loading-card" key={item}><span/><span/><span/></div>)}</div><small>Les sources sont interrogées automatiquement. La fenêtre reste ouverte pendant la recherche.</small></div>}
-            {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data">{bookmakerDetailError}<small>Les fournisseurs gratuits ne couvrent pas toutes les disciplines et compétitions. Aucun prix n'est inventé.</small></div>}
+            {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data">{bookmakerDetailError}<small>Les fournisseurs gratuits ne couvrent pas toutes les disciplines et compétitions. Aucun prix n'est inventé.</small><button type="button" onClick={()=>void openBookmakerOdds(bookmakerDetailMatch)}>Réessayer</button></div>}
             {!bookmakerDetailLoading&&bookmakerDetail?.available&&<><div className="bookmaker-source-note">{bookmakerDetail.provider||"Source bookmaker"} · relevé {bookmakerDetail.fetchedAt?new Date(bookmakerDetail.fetchedAt).toLocaleString("fr-FR"):"à l'instant"}</div>
               <div className="bookmaker-probability-legend"><span><i className="bookmaker-probability-dot green"/> Favorable · ≥ 65 %</span><span><i className="bookmaker-probability-dot orange"/> Incertain · 45–64,9 %</span><span><i className="bookmaker-probability-dot red"/> Échec probable · &lt; 45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
               {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}><h3>{bookmaker.name}</h3>

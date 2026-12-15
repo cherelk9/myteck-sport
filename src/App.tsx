@@ -1261,7 +1261,6 @@ export default function App() {
     if (!online) { notificationSyncStartedRef.current = false; return; }
     if (notificationSyncStartedRef.current && !notificationsOpen) return;
     notificationSyncStartedRef.current = true;
-    if (!online) return;
     let cancelled = false;
     const syncNotifications = async () => {
       try {

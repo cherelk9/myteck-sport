@@ -4237,7 +4237,7 @@ export class SportsScheduler extends DurableObject<Env> {
     const now = new Date();
     const initialFootballKey = "sports-scheduler:initial-football-v5";
     const initialBasketballKey = "sports-scheduler:initial-basketball-v5";
-    const initialSchedulePending = !(await this.env.CACHE.get(initialFootballKey)) || !(await this.env.CACHE.get(initialBasketballKey));
+    const initialSchedulePending = !(await this.env.CACHE.get(initialFootballKey).catch(() => null)) || !(await this.env.CACHE.get(initialBasketballKey).catch(() => null));
     const minute = now.getUTCMinutes();
     const scheduleMinute = minute % 15;
     const isScheduleWindow = scheduleMinute >= 1 && scheduleMinute <= 4;

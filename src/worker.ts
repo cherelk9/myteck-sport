@@ -1133,7 +1133,10 @@ export default {
       if (sport === "football" || sport === "basketball") {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
         const attempted = await env.CACHE.get(attemptKey).catch(() => null);
-        if (forceRefresh || !attempted) await syncScheduledFixtures(env, [sport], forceRefresh);
+        if (forceRefresh || !attempted) {
+          try { await syncScheduledFixtures(env, [sport], forceRefresh); }
+          catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }
+        }
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v8:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
@@ -3258,7 +3261,9 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
     const awayId = sport + ":" + provider + ":team:" + awayProviderId;
     const dateValue = feedText(fixture.start_time ?? fixture.dateEvent ?? fixture.date ?? fixture.date_utc, "");
     const timeValue = feedText(fixture.strTime ?? fixture.time, "");
-    const startsAt = dateValue.includes("T")
+    const rawStart = dateValue.includes("T") ? dateValue : dateValue ? dateValue.slice(0, 10) + "T" + (/^\d{2}:\d{2}/.test(timeValue) ? timeValue : "00:00:00") + "Z" : "";
+    const parsedStart = rawStart ? Date.parse(rawStart) : Number.NaN;
+    const startsAt = Number.isFinite(parsedStart) ? new Date(parsedStart).toISOString() : new Date().toISOString();
       ? dateValue
       : dateValue
         ? dateValue.slice(0, 10) + "T" + (/^\d{2}:\d{2}/.test(timeValue) ? timeValue : "00:00:00") + "Z"

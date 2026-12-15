@@ -1382,15 +1382,18 @@ export default {
         if (env.NEON_DATABASE_URL) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
-            const notifications = await sql`SELECT id,sport,kind,title,message,target_url AS href,created_at AS "createdAt"
-              FROM sport_notifications ORDER BY created_at DESC LIMIT 50`;
+            const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt"
+              FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
+              ORDER BY n.created_at DESC LIMIT 50`;
             return Response.json({ notifications }, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
             console.warn("Notifications using D1 after Neon outage", String(error));
           }
         }
-        const result = await env.DB.prepare("SELECT id, sport, kind, title, message, target_url AS href, created_at AS createdAt FROM sport_notifications ORDER BY created_at DESC LIMIT 50").all();
+        const result = await env.DB.prepare("SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt FROM sport_notifications n
+          WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
+          ORDER BY n.created_at DESC LIMIT 50").all();
         return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
@@ -2511,7 +2514,63 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
   await mutation.run();
 }
 
+async function isSportNotificationTombstoned(env: Env, eventKey: string): Promise<boolean> {
+  const d1 = await env.DB.prepare("SELECT 1 AS found FROM notification_tombstones WHERE event_key = ? LIMIT 1").bind(eventKey).first<{found:number}>();
+  if (d1) return true;
+  if (env.NEON_DATABASE_URL) {
+    const sql = neon(env.NEON_DATABASE_URL);
+    const rows = await sql`SELECT 1 AS found FROM notification_tombstones WHERE event_key = ${eventKey} LIMIT 1`;
+    if (rows.length) return true;
+  }
+  return false;
+}
+
+/** Expire only parseable timestamps; tombstone and delete are atomic per database. */
+async function expireSportNotifications(env: Env): Promise<{d1:number;neon:number}> {
+  let d1Deleted = 0;
+  const oldRows = await env.DB.prepare(
+    "SELECT id FROM sport_notifications WHERE created_at IS NOT NULL AND trim(created_at) <> '' AND datetime(created_at) IS NOT NULL AND datetime(created_at) <= datetime('now','-72 hours')"
+  ).all<{id:string}>();
+  const oldIds = (oldRows.results ?? []).map(row => row.id);
+  for (let offset = 0; offset < oldIds.length; offset += 80) {
+    const ids = oldIds.slice(offset, offset + 80);
+    const statements: D1PreparedStatement[] = [];
+    for (const id of ids) {
+      statements.push(env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+        SELECT event_key,id,CURRENT_TIMESTAMP,'expired_72h' FROM sport_notifications WHERE id = ?`).bind(id));
+      statements.push(env.DB.prepare("DELETE FROM sport_notifications WHERE id = ? AND EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.notification_id = sport_notifications.id)").bind(id));
+    }
+    const results = await env.DB.batch(statements);
+    d1Deleted += results.reduce((sum, result) => sum + Number(result.meta?.changes ?? 0), 0);
+  }
+  let neonDeleted = 0;
+  if (env.NEON_DATABASE_URL) {
+    const sql = neon(env.NEON_DATABASE_URL);
+    const deleted = await sql`WITH expired AS MATERIALIZED (
+        SELECT id,event_key FROM sport_notifications
+        WHERE created_at IS NOT NULL AND btrim(created_at) <> ''
+          AND pg_input_is_valid(created_at,'timestamptz')
+          AND created_at::timestamptz <= NOW() - INTERVAL '72 hours'
+      ), tombstoned AS (
+        INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+        SELECT event_key,id,NOW(),'expired_72h' FROM expired
+        ON CONFLICT (event_key) DO NOTHING RETURNING event_key
+      ), deletable AS (
+        SELECT e.event_key FROM expired e
+        WHERE EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=e.event_key)
+      )
+      DELETE FROM sport_notifications n USING deletable d
+      WHERE n.event_key=d.event_key RETURNING n.id`;
+    neonDeleted = deleted.length;
+  }
+  return { d1: d1Deleted, neon: neonDeleted };
+}
+
 async function storeSportNotification(env: Env, sport: string, eventKey: string, kind: string, title: string, message: string, targetUrl = "/#scores"): Promise<boolean> {
+  if (await isSportNotificationTombstoned(env, eventKey)) {
+    console.warn("Blocked recreation of tombstoned sport notification", eventKey);
+    return false;
+  }
   const id = crypto.randomUUID();
   const payload = { id, sport, eventKey, kind, title, message, targetUrl };
   const mutation = env.DB.prepare("INSERT OR IGNORE INTO sport_notifications (id, sport, event_key, kind, title, message, target_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -3830,6 +3889,11 @@ export class SportsScheduler extends DurableObject<Env> {
           }
           console.warn("Scheduled sports journal replay deferred", String(replayError));
         }
+      }
+      const retentionKey = "sports-scheduler:notification-retention:" + now.toISOString().slice(0, 13);
+      if (now.getUTCMinutes() === 0 && !(await this.env.CACHE.get(retentionKey))) {
+        await expireSportNotifications(this.env);
+        await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
       const initialSyncKey = "sports-scheduler:initial-fixtures";
       if (!(await this.env.CACHE.get(initialSyncKey))) {

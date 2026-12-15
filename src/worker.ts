@@ -2217,7 +2217,7 @@ export default {
             console.warn("FixtureOdds public demo fallback unavailable", home + " - " + away, error);
           }
         }
-        let historicalGoalRates = null;
+        let historicalGoalRates: ReturnType<typeof deriveHistoricalGoalRates> = null;
         if (sport === "football" && home && away && startsAt && env.NEON_DATABASE_URL) {
           try { historicalGoalRates = await loadHistoricalBookmakerGoalRates(env, home, away, competition, startsAt); }
           catch (historyError) { console.warn("Historical bookmaker goal model unavailable; retaining calibrated 1X2 fallback", String(historyError)); }

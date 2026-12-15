@@ -99,6 +99,37 @@ function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): "h
   if (["2","away","away team","away win","x2"].includes(value) || (away.length>2&&(value===away||value.includes(away)||away.includes(value)))) return "away";
   return null;
 }
+function translateBookmakerMarket(label: string): string {
+  const value = normalizeOddsOutcome(label);
+  const translations: Array<[RegExp,string]> = [
+    [/^(match winner|winner|head to head|h2h|moneyline|money line)$/, "Vainqueur du match"],
+    [/^(full time result|match result|1x2)$/, "Résultat du match"],
+    [/^(over under|totals|total goals)$/, "Total de buts"],
+    [/^(both teams to score|btts)$/, "Les deux équipes marquent"],
+    [/^(double chance)$/, "Double chance"],
+    [/^(draw no bet)$/, "Remboursé si nul"],
+    [/^(asian handicap|handicap)$/, "Handicap"],
+    [/^(correct score)$/, "Score exact"],
+    [/^(half time result|1st half result|first half result)$/, "Résultat à la mi-temps"],
+    [/^(half time full time)$/, "Mi-temps / fin du match"],
+    [/^(corners|total corners)$/, "Corners"],
+    [/^(cards|total cards)$/, "Cartons"],
+    [/^(odd even)$/, "Pair / impair"]
+  ];
+  return translations.find(([pattern]) => pattern.test(value))?.[1] ?? label.replace(/\bover\b/gi,"Plus de").replace(/\bunder\b/gi,"Moins de");
+}
+function translateBookmakerSelection(label: string, home: string, away: string): string {
+  const side = oddsOutcomeSide(label, home, away);
+  if (side === "home") return home;
+  if (side === "away") return away;
+  if (side === "draw") return "Match nul";
+  const value = normalizeOddsOutcome(label);
+  if (value === "yes") return "Oui";
+  if (value === "no") return "Non";
+  if (value === "over") return "Plus de";
+  if (value === "under") return "Moins de";
+  return label;
+}
 function oddsProbabilityBand(probability: number | null | undefined): "green" | "orange" | "red" | "unknown" {
   if (probability==null || !Number.isFinite(probability) || probability<0 || probability>100) return "unknown";
   return probability>=65?"green":probability>=45?"orange":"red";
@@ -1075,7 +1106,10 @@ export default function App() {
                 };
               });
               let savedNotifications: SportNotification[] = [];
+              let deletedNotificationIds: string[] = [];
               try { savedNotifications = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]; } catch { savedNotifications = []; }
+              try { deletedNotificationIds = JSON.parse(localStorage.getItem("myteck-sport-notification-tombstones-v1") || "[]") as string[]; } catch { deletedNotificationIds = []; }
+              savedNotifications = savedNotifications.filter(item => !deletedNotificationIds.includes(item.id));
               const byId = new Set(savedNotifications.map(item => item.id));
               const merged = [...freshNotifications.filter(item => !byId.has(item.id)), ...savedNotifications].slice(0, 60);
               try { localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged)); } catch { /* keep in-memory notifications */ }
@@ -1215,10 +1249,15 @@ export default function App() {
           createdAt: Date.parse(item.createdAt) || Date.now(), read: false
         }));
         let localItems: SportNotification[] = [];
+        let deletedNotificationIds: string[] = [];
         try { localItems = JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]"); } catch { localItems = []; }
+        try { deletedNotificationIds = JSON.parse(localStorage.getItem("myteck-sport-notification-tombstones-v1") || "[]"); } catch { deletedNotificationIds = []; }
+        const deletedIds = new Set(deletedNotificationIds);
+        localItems = localItems.filter(item => !deletedIds.has(item.id));
+        const visibleServerItems = serverItems.filter(item => !deletedIds.has(item.id));
         const localById = new Map(localItems.map((item) => [item.id, item]));
-        const fresh = serverItems.filter((item) => !localById.has(item.id));
-        const mergedServer = serverItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
+        const fresh = visibleServerItems.filter((item) => !localById.has(item.id));
+        const mergedServer = visibleServerItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
         const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
         localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
         setNotifications(merged);
@@ -2001,7 +2040,7 @@ export default function App() {
           <button className={soundEnabled?"notification-tool active":"notification-tool"} onClick={()=>{const next=!soundEnabled;setSoundEnabled(next);localStorage.setItem("myteck-sport-sound-enabled",String(next));if(next)playSportNotificationSound();}}>{soundEnabled?"♫ Son activé":"♫ Activer le son"}</button>
           <button className="notification-tool" disabled={!notifications.some(item=>!item.read)} onClick={()=>{const updated=notifications.map(item=>({...item,read:true}));setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));}}>Tout lire</button>
           { "Notification" in window && pushState !== "Alertes activées" && <button className="notification-tool" onClick={()=>void enablePushNotifications()}>{pushState || "Activer les alertes"}</button>}
-          <button className="notification-tool danger" disabled={notificationAction||!notifications.length} onClick={async()=>{if(!window.confirm("Supprimer toutes les notifications ? Cette action est définitive."))return;setNotificationAction(true);try{const response=await fetch("/api/notifications",{method:"DELETE"});if(!response.ok)throw new Error("Suppression impossible");setNotifications([]);localStorage.setItem("myteck-sport-notifications-v1","[]");setToast(null);}catch{window.alert("Impossible de supprimer toutes les notifications. Réessaie.");}finally{setNotificationAction(false);}}}>{notificationAction?"Suppression…":"Tout effacer"}</button>
+          <button className="notification-tool danger" disabled={notificationAction||!notifications.length} onClick={async()=>{if(!window.confirm("Supprimer toutes les notifications ? Cette action est définitive."))return;setNotificationAction(true);try{const response=await fetch("/api/notifications",{method:"DELETE",cache:"no-store"});const result=await response.json().catch(()=>({}));if(!response.ok||result.error)throw new Error(result.error||"Suppression impossible");const deletedIds=[...new Set([...notifications.map(item=>item.id),...JSON.parse(localStorage.getItem("myteck-sport-notification-tombstones-v1")||"[]")])];localStorage.setItem("myteck-sport-notification-tombstones-v1",JSON.stringify(deletedIds.slice(-500)));setNotifications([]);localStorage.setItem("myteck-sport-notifications-v1","[]");setToast(null);}catch{window.alert("Impossible de supprimer toutes les notifications. Réessaie.");}finally{setNotificationAction(false);}}}>{notificationAction?"Suppression…":"Tout effacer"}</button>
         </div>
         <div className="notification-list">
           {notifications.length ? notifications.map(item=><article key={item.id} className={item.read?"notification-item":"notification-item unread"}>
@@ -2009,7 +2048,7 @@ export default function App() {
             <button className="notification-open" onClick={()=>{const updated=notifications.map(entry=>entry.id===item.id?{...entry,read:true}:entry);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));setNotificationsOpen(false);window.location.href=item.href;}}>
               <span className="notification-item-heading"><b>{item.title}</b>{!item.read&&<i>Nouveau</i>}</span><span>{item.message}</span><small>{new Date(item.createdAt).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"})}</small>
             </button>
-            <button className="notification-delete" aria-label={"Supprimer "+item.title} disabled={notificationAction} onClick={async event=>{event.stopPropagation();setNotificationAction(true);try{const response=await fetch("/api/notifications?id="+encodeURIComponent(item.id),{method:"DELETE"});if(!response.ok)throw new Error("Suppression impossible");const updated=notifications.filter(entry=>entry.id!==item.id);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));if(toast?.id===item.id)setToast(null);}catch{window.alert("Impossible de supprimer cette notification.");}finally{setNotificationAction(false);}}}>×</button>
+            <button className="notification-delete" aria-label={"Supprimer "+item.title} disabled={notificationAction} onClick={async event=>{event.stopPropagation();setNotificationAction(true);try{const response=await fetch("/api/notifications?id="+encodeURIComponent(item.id),{method:"DELETE",cache:"no-store"});const result=await response.json().catch(()=>({}));if(!response.ok||result.error)throw new Error(result.error||"Suppression impossible");const deletedIds=JSON.parse(localStorage.getItem("myteck-sport-notification-tombstones-v1")||"[]") as string[];if(!deletedIds.includes(item.id))deletedIds.push(item.id);localStorage.setItem("myteck-sport-notification-tombstones-v1",JSON.stringify(deletedIds.slice(-500)));const updated=notifications.filter(entry=>entry.id!==item.id);setNotifications(updated);localStorage.setItem("myteck-sport-notifications-v1",JSON.stringify(updated));if(toast?.id===item.id)setToast(null);}catch{window.alert("Impossible de supprimer cette notification.");}finally{setNotificationAction(false);}}}>×</button>
           </article>) : <div className="notification-empty-state"><span>✓</span><b>Aucune notification</b><p>Les alertes de scores, de matchs et d’analyses apparaîtront ici.</p></div>}
         </div>
       </section>}
@@ -2281,7 +2320,7 @@ export default function App() {
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
-                    <div className="bookmaker-market-heading"><b>{bet.name}</b></div>
+                    <div className="bookmaker-market-heading"><b>{translateBookmakerMarket(bet.name)}</b></div>
                     <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
                       const market=normalizeOddsOutcome(bet.name);
                       const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
@@ -2292,7 +2331,7 @@ export default function App() {
                       const band=oddsProbabilityBand(probability);
                       const probabilityTitle=probability===null?"Probabilité M Sports non disponible":("Probabilité M Sports estimée : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{value.label}</span>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam)}</span>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                         {value.suspended&&<em>Suspendue</em>}
                       </div>;

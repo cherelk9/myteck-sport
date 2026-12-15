@@ -3414,64 +3414,6 @@ async function syncScheduledFixtures(env: Env) {
     }
   }
 }
-async function syncScheduledFixtures(env: Env) {
-  const date = new Date().toISOString().slice(0, 10);
-  const allSports = [...DAILY_SCHEDULE_SPORTS];
-  const cursorKey = "sports-schedule:rotation-cursor";
-  const cursor = Number(await env.CACHE.get(cursorKey) || "0") % allSports.length;
-  const selectedSports = Array.from({ length: Math.min(5, allSports.length) }, (_, index) => allSports[(cursor + index) % allSports.length]);
-  await env.CACHE.put(cursorKey, String((cursor + selectedSports.length) % allSports.length), { expirationTtl: 7 * 86400 });
-  for (const sport of selectedSports) {
-    let provider = "TheSportsDB";
-    try {
-      let events: FeedMatch[] = [];
-      const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-      const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
-      if (response.ok) {
-        const payload = await response.json() as { events?: FeedMatch[] | null };
-        events = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
-      }
-      if (!events.length && ESPN_FEEDS[sport]) {
-        events = await fetchEspnMatches(sport, date);
-        if (events.length) provider = "ESPN";
-      }
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 3600 });
-      if (events.length) await persistProviderFixtures(env, sport, provider, events);
-
-      const stateKey = "sport-schedule-state:" + sport + ":" + date;
-      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
-      const next: Record<string, boolean> = {};
-      for (const event of events) {
-        const teams = feedTeams(event);
-        const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);
-        if (!id || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
-        const status = feedStatus(event);
-        const eventDate = feedText(event.dateEvent ?? event.date ?? event.start_time, date).slice(0, 10);
-        if (previous[id] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
-          await storeSportNotification(
-            env, sport, "schedule:" + sport + ":" + id, "fixture",
-            "Nouvelle rencontre au programme",
-            teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport),
-            "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores"
-          );
-        }
-        next[id] = true;
-      }
-      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
-      // A successful HTTP response with an empty calendar is not proof that
-      // the provider supplied usable data. Preserve the last real success timestamp.
-      if (events.length) {
-        await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
-          .bind(provider).run();
-      }
-    } catch (error) {
-      console.error("Scheduled fixture sync failed", sport, error);
-      await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message")
-        .bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
-    }
-  }
-}
-
 async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];

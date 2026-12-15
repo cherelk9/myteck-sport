@@ -3,7 +3,7 @@ import { neon } from "@neondatabase/serverless";
 import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
-import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
+import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -29,7 +29,7 @@ interface Env {
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
-  // Optional model archive. When absent, training and predictions stay entirely on D1.
+  // Required model database. Model training and bookmaker history use Neon only; D1 is not a training fallback.
   NEON_DATABASE_URL?: string;
 }
 
@@ -4012,12 +4012,13 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   const fixtures: NeonHistoricalFixture[] = [];
   let processedSeasons = 0;
   for (const season of seasons) {
-    const seasonKey = "m-sports:neon-openfootball:imported:" + season;
+    const currentSeason = season === seasons[0];
+    const seasonKey = "m-sports:neon-openfootball:imported:v2:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
     let successfulFiles = 0;
     for (const league of leagues) {
       try {
-        const dataKey = "m-sports:neon-openfootball:data:" + season + ":" + league;
+        const dataKey = "m-sports:neon-openfootball:data:v2:" + season + ":" + league;
         let payload: unknown = null;
         const cached = await env.CACHE.get(dataKey);
         if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
@@ -4030,7 +4031,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
           if (!response.ok) continue;
           const raw = await response.text();
           try { payload = JSON.parse(raw); } catch { continue; }
-          await env.CACHE.put(dataKey, raw, { expirationTtl: 180 * 86400 }).catch(() => undefined);
+          await env.CACHE.put(dataKey, raw, { expirationTtl: currentSeason ? 6 * 3600 : 180 * 86400 }).catch(() => undefined);
         }
         const rows = parseOpenFootballSeason(season, league, payload);
         fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
@@ -4040,7 +4041,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
       }
     }
     if (successfulFiles > 0) {
-      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: 365 * 86400 }).catch(() => undefined);
+      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: currentSeason ? 6 * 3600 : 365 * 86400 }).catch(() => undefined);
       processedSeasons += 1;
     }
     if (processedSeasons >= 2) break;
@@ -4160,218 +4161,10 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
 }
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
-  if (env.NEON_DATABASE_URL) {
-    try {
-      await runNeonMSportsTraining(env, syncSport, refreshHistory);
-      return;
-    } catch (error) {
-      if (!isTransientDatabaseFailure(error)) throw error;
-      console.warn("Neon training unavailable; switching this training run to journaled D1 fallback", String(error));
-    }
+  if (!env.NEON_DATABASE_URL) {
+    throw new Error("NEON_DATABASE_URL is required. M Sports training never falls back to D1.");
   }
-  const startedAt = new Date().toISOString();
-  const runId = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO m_sports_training_runs (id, started_at, source, status) VALUES (?, ?, ?, 'running')")
-    .bind(runId, startedAt, (syncSport || "football") + " · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1").run();
-  try {
-    await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
-      .bind(startedAt).run();
-    const now = new Date();
-    await importOpenFootballHistory(env).catch(error => {
-      console.warn("OpenFootball historical import unavailable", error);
-      return 0;
-    });
-    const to = now.toISOString().slice(0, 10);
-    const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-    // Each scheduled run trains exactly one discipline. A bootstrap without an
-    // explicit sport starts with football; the hourly scheduler cycles the rest.
-    const selectedSport = syncSport && trainingSports.includes(syncSport) ? syncSport : "football";
-    const modelProfile = getSportModelProfile(selectedSport);
-    if (!modelProfile) throw new Error("No dedicated model profile for " + selectedSport);
-    if (refreshHistory) {
-      const days = selectedSport === "football" ? 14 : 7;
-      const from = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
-      try {
-        let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
-        let source = "SportScore-" + selectedSport;
-        if (!matches.length && ESPN_FEEDS[selectedSport]) {
-          matches = await fetchEspnMatches(selectedSport, from + "-" + to);
-          source = "ESPN-" + selectedSport;
-        }
-        if (matches.length) await persistProviderFixtures(env, selectedSport, source, matches);
-      } catch (error) { console.warn("M Sports history ingestion failed", selectedSport, error); }
-    }
-    const historyLimit = selectedSport === "football" ? 120000 : ["basketball", "tennis", "baseball"].includes(selectedSport) ? 60000 : 30000;
-    const history = await env.DB.prepare(`
-      SELECT id, sport, home, away, homeScore, awayScore, startsAt
-      FROM (
-        SELECT id, sport, home, away, homeScore, awayScore, startsAt
-        FROM (
-          SELECT id, sport, home, away, homeScore, awayScore, startsAt,
-                 ROW_NUMBER() OVER (PARTITION BY lower(home), lower(away), date(startsAt) ORDER BY sourceRank ASC) AS rowNumber
-        FROM (
-          SELECT fixture_key AS id, sport, home_team AS home, away_team AS away,
-                 home_score AS homeScore, away_score AS awayScore, starts_at AS startsAt, 0 AS sourceRank
-          FROM m_sports_training_fixtures WHERE sport = ?
-          UNION ALL
-          SELECT f.id, f.sport_id AS sport, h.name AS home, a.name AS away,
-                 f.home_score AS homeScore, f.away_score AS awayScore, f.starts_at AS startsAt, 1 AS sourceRank
-          FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
-          WHERE f.sport_id = ? AND lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed')
-            AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
-            AND date(f.starts_at) >= date('now', '-3 years')
-        )
-      )
-      WHERE rowNumber = 1
-      ORDER BY startsAt DESC LIMIT ${historyLimit}
-      )
-      ORDER BY startsAt ASC
-    `).bind(selectedSport, selectedSport).all<LearningFixture>();
-    const fixtures = history.results ?? [];
-    if (fixtures.length < 20) {
-      await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, status = 'insufficient_data', error_message = ? WHERE id = ?")
-        .bind(new Date().toISOString(), fixtures.length, "Au moins 20 résultats terminés sont nécessaires pour initialiser le modèle.", runId).run();
-      await env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_attempt_at', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP")
-        .bind(new Date().toISOString()).run();
-      return;
-    }
-    const trained = trainEloModel(fixtures);
-    const validationIsLargeEnough = trained.validationCount >= 30;
-    const sourceRows = await env.DB.prepare("SELECT source, COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ? GROUP BY source ORDER BY total DESC").bind(selectedSport).all<{source:string;total:number}>();
-    const dataSources = (sourceRows.results ?? []).map(row => row.source + " (" + row.total + ")").join(" · ") || "Résultats D1 / API non archivés";
-    const previousValidationState = await env.DB.prepare("SELECT state_value FROM m_sports_model_state WHERE state_key = ?").bind("validation_by_sport").first<{state_value:string}>();
-    let mergedValidation: Record<string, unknown> = {};
-    try { mergedValidation = JSON.parse(previousValidationState?.state_value || "{}"); } catch { mergedValidation = {}; }
-    Object.assign(mergedValidation, trained.validationBySport);
-    if (!trained.ratings.length) throw new Error("Le modèle entraîné ne contient aucune note à publier.");
-    // Write the candidate model to an isolated staging area first. Active ratings
-    // remain untouched until every candidate row has been stored and verified.
-    const stagedAt = new Date().toISOString();
-    const stageStatements = trained.ratings.map(row => env.DB.prepare(
-      "INSERT INTO m_sports_team_ratings_staging (run_id, sport, team_name, rating, matches, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(runId, row.sport, row.team, row.rating, row.matches, stagedAt));
-    for (let index = 0; index < stageStatements.length; index += 80) {
-      await env.DB.batch(stageStatements.slice(index, index + 80));
-    }
-    const stagedCount = await env.DB.prepare(
-      "SELECT COUNT(*) AS total FROM m_sports_team_ratings_staging WHERE run_id = ? AND sport = ?"
-    ).bind(runId, selectedSport).first<{ total: number }>();
-    if (Number(stagedCount?.total ?? 0) !== trained.ratings.length) {
-      throw new Error("La vérification des notes temporaires a échoué; le modèle actif est conservé.");
-    }
-    const state = [
-      ["model_version", modelProfile.id + " " + modelProfile.version],
-      ["model_version_" + selectedSport, modelProfile.id + " " + modelProfile.version],
-      ["algorithm", modelProfile.algorithm],
-      ["sample_count", String(trained.sampleCount)],
-      ["sample_count_" + selectedSport, String(trained.sampleCount)],
-      ["train_count", String(trained.trainCount)],
-      ["train_count_" + selectedSport, String(trained.trainCount)],
-      ["validation_count", String(trained.validationCount)],
-      ["validation_count_" + selectedSport, String(trained.validationCount)],
-      ["accuracy_pct", !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
-      ["accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.accuracyPct === null ? "" : String(trained.accuracyPct)],
-      ["baseline_accuracy_pct", !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
-      ["baseline_accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.baselineAccuracyPct === null ? "" : String(trained.baselineAccuracyPct)],
-      ["balanced_accuracy_pct", !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
-      ["balanced_accuracy_pct_" + selectedSport, !validationIsLargeEnough || trained.balancedAccuracyPct === null ? "" : String(trained.balancedAccuracyPct)],
-      ["validation_by_sport", JSON.stringify(mergedValidation)],
-      ["brier_score", !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
-      ["brier_score_" + selectedSport, !validationIsLargeEnough || trained.brierScore === null ? "" : String(trained.brierScore)],
-      ["team_count", String(trained.ratings.length)],
-      ["trained_at", trained.trainedAt],
-      ["trained_at_" + selectedSport, trained.trainedAt],
-      ["last_attempt_at", startedAt],
-      ["last_error", ""],
-      ["contextual_samples", String(trained.contextualSamples)],
-      ["contextual_samples_" + selectedSport, String(trained.contextualSamples)],
-      ["feature_coverage", JSON.stringify(trained.featureCoverage)],
-      ["feature_coverage_" + selectedSport, JSON.stringify(trained.featureCoverage)],
-      ["training_status_" + selectedSport, "trained"],
-      ["last_attempt_at_" + selectedSport, startedAt],
-      ["last_error_" + selectedSport, ""],
-      ["data_sources", dataSources],
-      ["data_sources_" + selectedSport, dataSources],
-      ["training_status", "trained"]
-    ];
-    // D1 batch is transactional: the old active ratings, model metadata and
-    // completed run are switched together. If any statement fails, D1 rolls back
-    // the whole publication and the previous model remains queryable.
-    const publishStatements = [
-      env.DB.prepare("DELETE FROM m_sports_team_ratings WHERE sport = ?").bind(selectedSport),
-      env.DB.prepare(`INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at)
-        SELECT sport, team_name, rating, matches, updated_at
-        FROM m_sports_team_ratings_staging WHERE run_id = ? AND sport = ?`).bind(runId, selectedSport),
-      ...state.map(([key, value]) => env.DB.prepare(
-        "INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP"
-      ).bind(key, value)),
-      env.DB.prepare(`UPDATE m_sports_training_runs SET completed_at = ?, sample_count = ?, train_count = ?, validation_count = ?, accuracy_pct = ?, brier_score = ?, status = 'completed', error_message = NULL WHERE id = ?`)
-        .bind(trained.trainedAt, trained.sampleCount, trained.trainCount, trained.validationCount, validationIsLargeEnough ? trained.accuracyPct : null, validationIsLargeEnough ? trained.brierScore : null, runId),
-      env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId)
-    ];
-    if (env.NEON_DATABASE_URL) {
-      const snapshot = {
-        sport:selectedSport,
-        run:{
-          id:runId,startedAt,completedAt:trained.trainedAt,
-          source:selectedSport+" · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
-          sampleCount:trained.sampleCount,trainCount:trained.trainCount,
-          validationCount:trained.validationCount,
-          accuracyPct:validationIsLargeEnough?trained.accuracyPct:null,
-          brierScore:validationIsLargeEnough?trained.brierScore:null,
-          status:"completed" as const
-        },
-        ratings:trained.ratings,
-        state:state.map(([key,value])=>({key,value}))
-      };
-      await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase,[{
-        mutations:publishStatements as unknown as D1FailoverStatement[],
-        entry:{
-          operationId:await stableOperationId("m_sports_model_snapshot|"+runId),
-          entity:"m_sports_model_snapshot",rowKey:runId,operation:"insert",
-          payload:snapshot as unknown as Record<string,unknown>
-        }
-      }]);
-    } else {
-      await env.DB.batch(publishStatements);
-    }
-    await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
-    await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
-    // Neon is an optional, non-blocking archive. D1 remains the sole runtime source
-    // for predictions; a Neon outage or free-tier limit must never fail training.
-    if (env.NEON_DATABASE_URL) {
-      try {
-        await mirrorModelSnapshotToNeon(env.NEON_DATABASE_URL, {
-          sport: selectedSport,
-          run: {
-            id: runId, startedAt, completedAt: trained.trainedAt,
-            source: (syncSport || "football") + " · modèle sportif dédié · OpenFootball/SportScore/ESPN/D1",
-            sampleCount: trained.sampleCount, trainCount: trained.trainCount,
-            validationCount: trained.validationCount,
-            accuracyPct: validationIsLargeEnough ? trained.accuracyPct : null,
-            brierScore: validationIsLargeEnough ? trained.brierScore : null,
-            status: "completed"
-          },
-          ratings: trained.ratings,
-          state: state.map(([key, value]) => ({ key, value }))
-        });
-      } catch (neonError) {
-        console.warn("Optional Neon model archive unavailable; D1 model remains active", String(neonError));
-      }
-    }
-  } catch (error) {
-    const message = String(error).slice(0, 500);
-    // A failed candidate may leave partial staging rows, but never active ratings.
-    await env.DB.prepare("DELETE FROM m_sports_team_ratings_staging WHERE run_id = ?").bind(runId).run().catch(() => undefined);
-    await env.DB.prepare("UPDATE m_sports_training_runs SET completed_at = ?, status = 'error', error_message = ? WHERE id = ?")
-      .bind(new Date().toISOString(), message, runId).run().catch(() => undefined);
-    const failedSport = syncSport && getSportModelProfile(syncSport) ? syncSport : "football";
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES ('last_error', ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind(message),
-      env.DB.prepare("INSERT INTO m_sports_model_state (state_key, state_value) VALUES (?, ?) ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = CURRENT_TIMESTAMP").bind("last_error_" + failedSport, message)
-    ]).catch(() => undefined);
-    console.error("M Sports training failed", error);
-  }
+  await runNeonMSportsTraining(env, syncSport, refreshHistory);
 }
 
 async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
@@ -4559,8 +4352,28 @@ export class SportsScheduler extends DurableObject<Env> {
       }
       const minute = now.getUTCMinutes();
       const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-      // Do not poll D1 every minute for an optional training request. The
-      // scheduled learning cycle below is the source of truth for automatic work.
+      // Neon is the source of truth for model training requests. This queue is
+      // intentionally independent of D1 so a D1 outage cannot block learning.
+      if (this.env.NEON_DATABASE_URL) {
+        const requestedRows = await neon(this.env.NEON_DATABASE_URL)`SELECT state_value
+          FROM m_sports_model_state WHERE state_key = 'training_requested_football' LIMIT 1`;
+        const requestedSport = String(requestedRows[0]?.state_value ?? "").trim().toLowerCase();
+        const retryKey = requestedSport ? "m-sports:training:neon-request-retry:" + requestedSport : "";
+        if (trainingSports.includes(requestedSport) && !(await this.env.CACHE.get(retryKey))) {
+          try {
+            await runMSportsTraining(this.env, requestedSport, true);
+            await neon(this.env.NEON_DATABASE_URL)`UPDATE m_sports_model_state
+              SET state_value = '', updated_at = ${new Date().toISOString()}
+              WHERE state_key = 'training_requested_football' AND state_value = ${requestedSport}`;
+            await this.env.CACHE.delete(retryKey).catch(() => undefined);
+            console.log("Completed queued Neon-only M Sports training", requestedSport);
+          } catch (trainingError) {
+            await this.env.CACHE.put(retryKey, "1", { expirationTtl: 300 }).catch(() => undefined);
+            throw trainingError;
+          }
+        }
+      }
+      // Do not poll D1 for training requests; Neon is the source of truth.
       if (minute % 5 === 0) await syncLiveEvents(this.env);
       else if (minute % 5 === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);

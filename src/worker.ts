@@ -6,6 +6,7 @@ import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
+import { ensureNearTermSchedulerAlarm } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -4310,9 +4311,9 @@ async function ensureSportsScheduler(env: Env): Promise<void> {
   if (!schedulerBootstrapPromise) {
     schedulerBootstrapPromise = (async () => {
       const scheduler = env.SPORTS_SCHEDULER.get(env.SPORTS_SCHEDULER.idFromName("myteck-sport-global"));
-      // Check the Durable Object itself. Avoid a KV write here: the alarm is
-      // durable and KV write quotas should not be a prerequisite for scheduling.
-      if (await scheduler.status() === null) await scheduler.start();
+      // Re-check the Durable Object on every request. start() is idempotent
+      // for a near-term alarm and repairs stale or distant persisted alarms.
+      await scheduler.start();
     })();
   }
   try {
@@ -4358,10 +4359,9 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
     const current = await this.ctx.storage.getAlarm();
-    if (current !== null) return current;
-    const next = Math.floor(Date.now() / 60000 + 1) * 60000;
-    await this.ctx.storage.setAlarm(next);
-    return next;
+    const decision = ensureNearTermSchedulerAlarm(current, Date.now());
+    if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
+    return decision.alarmAt;
   }
 
   async status(): Promise<number | null> {

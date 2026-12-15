@@ -474,117 +474,6 @@ export default function App() {
   const day = dateKey(dayOffset, clock);
   const profileStorageKey = authEmail ? "myteck-sport-profile-v1:" + authEmail.toLowerCase() : "myteck-sport-profile-v1";
 
-  useEffect(() => {
-    try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
-    setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
-    const update = () => {
-      const connected = navigator.onLine;
-      setOnline(connected);
-      setReconnectNonce((value) => value + 1);
-    };
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(async (registration) => {
-        await navigator.serviceWorker.ready;
-        // Do not force a service-worker update while a user is working in the app.
-        // The browser will pick up the new worker on its normal update lifecycle.
-        if (!("Notification" in window) || !("PushManager" in window)) {
-          setPushState("Non pris en charge");
-          return;
-        }
-        if (Notification.permission === "granted") {
-          const subscription = await registration.pushManager.getSubscription().catch(() => null);
-          if (subscription) {
-            // Reconcile the browser's local subscription with D1 on every launch.
-            // A local subscription alone does not mean the server can reach this device.
-            const saved = await fetch("/api/push/subscribe", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(subscription.toJSON()),
-              cache: "no-store"
-            });
-            if (!saved.ok) throw new Error("Enregistrement serveur indisponible");
-            setPushState("Alertes activées");
-          } else {
-            setPushState("Réactiver les alertes");
-          }
-        } else if (Notification.permission === "denied") {
-          setPushState("Autorisation refusée · Réglages");
-        } else {
-          setPushState("Activer les alertes");
-        }
-      }).catch((error) => {
-        console.warn("Push registration reconciliation failed", error);
-        setPushState("Réessayer l’activation");
-      });
-    }
-    pruneExpiredSnapshots().catch(() => undefined);
-    if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
-    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
-  }, []);
-
-  const refresh = async (force = false) => {
-    if (!navigator.onLine || dayOffset < -2 || dayOffset > 7) return;
-    const requestKey = active + "|" + day;
-    const existing = refreshRequestRef.current;
-    if (existing?.key === requestKey && !force) return;
-    if (existing) existing.controller.abort();
-    const controller = new AbortController();
-    refreshRequestRef.current = { key: requestKey, controller };
-    const entries: Array<[string, string]> = active === "Tous"
-      ? Object.entries(sportKeys)
-      : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
-    const hasVisibleSnapshot = entries.some(([, key]) => Boolean(items[key]));
-    if (!hasVisibleSnapshot) setLoading(true);
-    setMessage("");
-    try {
-      for (let offset = 0; offset < entries.length; offset += 4) {
-        if (controller.signal.aborted) return;
-        const batch = entries.slice(offset, offset + 4);
-        await Promise.all(batch.map(async ([, key]) => {
-          try {
-            const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (force ? "&refresh=1" : ""), { cache: "no-store", signal: controller.signal });
-            if (!response.ok) throw new Error("Source indisponible");
-            const payload = await response.json() as MatchResponse;
-            if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
-            const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
-            if (hasFreshRecords) {
-              const savedAt = Date.now();
-              await saveDaySnapshot(key, day, payload);
-              if (!controller.signal.aborted && refreshRequestRef.current?.controller === controller) setItems((old) => ({ ...old, [key]: { payload, savedAt } }));
-            } else {
-              const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-              if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
-              if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-              else setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() } }));
-            }
-          } catch (error) {
-            if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
-            const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-            if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
-            if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-            else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
-          }
-        }));
-      }
-    } finally {
-      if (refreshRequestRef.current?.controller === controller) {
-        refreshRequestRef.current = null;
-        setLoading(false);
-      }
-    }
-  };
-
-  useEffect(() => () => { refreshRequestRef.current?.controller.abort(); }, []);
-
-  useEffect(() => {
-    if (!online || dayOffset < -2 || dayOffset > 7) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 300000);
-    return () => window.clearInterval(timer);
-  }, [online, active, dayOffset]);
 
   useEffect(() => {
     let cancelled = false;
@@ -903,8 +792,6 @@ export default function App() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 15 * 60 * 1000);
-    return () => { cancelled = true; window.clearInterval(timer); };
   }, [activePage, online]);
   useEffect(() => {
     if (activePage !== "news" || !online) return;
@@ -1023,8 +910,7 @@ export default function App() {
       } catch { /* Keep local access and retry quietly. */ }
     };
     void verifyRemoteSession();
-    const timer = window.setInterval(() => { void verifyRemoteSession(); }, 60_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [authStatus, authEmail, online, reconnectNonce]);
 
   useEffect(() => {
@@ -1218,8 +1104,7 @@ export default function App() {
       }
     };
     void refreshDetails();
-    const timer = window.setInterval(() => { void refreshDetails(); }, 60_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [tvSelectedMatch, online, selectedSport]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
@@ -1274,7 +1159,11 @@ export default function App() {
         const mergedServer = visibleServerItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
         const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
         localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
-        setNotifications(merged);
+        const mergedJson = JSON.stringify(merged);
+        if (localStorage.getItem("myteck-sport-notifications-v1") !== mergedJson) {
+          localStorage.setItem("myteck-sport-notifications-v1", mergedJson);
+          setNotifications(merged);
+        }
         if (fresh.length) {
           if (localStorage.getItem("myteck-sport-sound-enabled") === "true") playSportNotificationSound();
           setToast(fresh[0]);
@@ -1283,33 +1172,9 @@ export default function App() {
       } catch { /* keep cached notifications available offline */ }
     };
     void syncNotifications();
-    const timer = window.setInterval(() => void syncNotifications(), 45000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [online]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void pruneExpiredSnapshots().then(async () => {
-        const entries: Array<[string, string]> = active === "Tous"
-          ? Object.entries(sportKeys)
-          : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
-        const refreshed: Record<string, Saved | null> = {};
-        for (const [, key] of entries) {
-          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-          refreshed[key] = cached ? { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } : null;
-        }
-        setItems((current) => {
-          const next = { ...current };
-          for (const [key, value] of Object.entries(refreshed)) {
-            if (value) next[key] = value;
-            else delete next[key];
-          }
-          return next;
-        });
-      }).catch(() => undefined);
-    }, 5 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [active, day]);
 
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;
@@ -2615,4 +2480,16 @@ export default function App() {
       <footer><span>© {new Date().getFullYear()} MYTECK SPORT</span><span>Copie locale 48 h · Synchronisation en ligne</span><a href="https://sportscore.com/" target="_blank" rel="dofollow noopener noreferrer" aria-label="Données sportives">Données sportives ↗</a></footer>
     </main>
   );
+  // Refresh the displayed calendar date once at local midnight, not every minute.
+  useEffect(() => {
+    let timer = 0;
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+      timer = window.setTimeout(() => { setClock(Date.now()); scheduleNextMidnight(); }, Math.max(1000, next.getTime() - now.getTime()));
+    };
+    scheduleNextMidnight();
+    return () => window.clearTimeout(timer);
+  }, []);
+
 }

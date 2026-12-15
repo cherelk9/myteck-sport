@@ -106,6 +106,18 @@ function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, awa
   const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
+function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away: string, startsAt: string): boolean {
+  const fixture=row.fixture&&typeof row.fixture==="object"?row.fixture as Record<string,unknown>:{};
+  const teams=row.teams&&typeof row.teams==="object"?row.teams as Record<string,unknown>:{};
+  const homeRow=teams.home&&typeof teams.home==="object"?teams.home as Record<string,unknown>:{};
+  const awayRow=teams.away&&typeof teams.away==="object"?teams.away as Record<string,unknown>:{};
+  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
+  const actualHome=normalizeOddsName(String(homeRow.name??""));
+  const actualAway=normalizeOddsName(String(awayRow.name??""));
+  if(!same(actualHome,normalizeOddsName(home))||!same(actualAway,normalizeOddsName(away))) return false;
+  const actual=Date.parse(String(fixture.date??"")), expected=Date.parse(startsAt);
+  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+}
 
 async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forceRefresh = false): Promise<FeedMatch[]> {
   if (!env.ODDSPAPI_API_KEY || !ODDS_PAPI_SPORT_IDS[sport]) return [];
@@ -1836,9 +1848,9 @@ export default {
       const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
-      const oddsDeadline = Date.now() + 6000;
+      const oddsDeadline = Date.now() + 10000;
       const oddsRemaining = () => oddsDeadline - Date.now();
-      const oddsFetch = (input: RequestInfo | URL, init: RequestInit = {}, perCallMs = 3500) => {
+      const oddsFetch = (input: RequestInfo | URL, init: RequestInit = {}, perCallMs = 4500) => {
         const remaining = oddsRemaining();
         if (remaining < 500) throw new Error("Bookmaker lookup deadline reached");
         return fetchWithTimeout(input, init, Math.max(500, Math.min(perCallMs, remaining)));
@@ -1908,8 +1920,34 @@ export default {
             console.warn("OddsPapi unavailable; trying configured fallback providers", sport, String(oddsPapiError));
           }
         }
-        if (!bookmakers.length && fixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
-          const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3000);
+        let apiFootballFixtureId = fixtureId;
+        if (!bookmakers.length && !apiFootballFixtureId && sport === "football" && env.API_SPORTS_KEY && home && away && startsAt && oddsRemaining() > 2500) {
+          try {
+            const kickoff = new Date(startsAt);
+            const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).format(kickoff);
+            const fixtureCacheKey = "api-sports:football:odds-fixtures:" + localDate;
+            let fixtureRaw = await env.CACHE.get(fixtureCacheKey);
+            if (!fixtureRaw) {
+              const fixtureUrl = new URL("https://v3.football.api-sports.io/fixtures");
+              fixtureUrl.searchParams.set("date", localDate);
+              fixtureUrl.searchParams.set("timezone", "Africa/Douala");
+              const fixtureResponse = await oddsFetch(fixtureUrl.toString(), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } }, 3500);
+              if (!fixtureResponse.ok) throw new Error("API-Football fixtures HTTP " + fixtureResponse.status);
+              const fixturePayload = await fixtureResponse.json() as { response?: Array<Record<string,unknown>>; errors?: unknown };
+              if (fixturePayload.errors && Object.keys(fixturePayload.errors as Record<string,unknown>).length) throw new Error("API-Football fixture lookup returned provider errors");
+              fixtureRaw = JSON.stringify(Array.isArray(fixturePayload.response) ? fixturePayload.response : []);
+              await env.CACHE.put(fixtureCacheKey, fixtureRaw, { expirationTtl: 600 }).catch(() => undefined);
+            }
+            const fixtureRows = JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
+            const matchingFixture = fixtureRows.find(row => apiSportsFixtureMatches(row, home, away, startsAt));
+            const apiFixture = matchingFixture?.fixture && typeof matchingFixture.fixture === "object" ? matchingFixture.fixture as Record<string,unknown> : {};
+            if (apiFixture.id !== undefined && apiFixture.id !== null) apiFootballFixtureId = String(apiFixture.id);
+          } catch (fixtureLookupError) {
+            console.warn("API-Football fixture match lookup unavailable", sport, String(fixtureLookupError));
+          }
+        }
+        if (!bookmakers.length && apiFootballFixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
+          const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(apiFootballFixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3500);
           if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
           const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
           if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");

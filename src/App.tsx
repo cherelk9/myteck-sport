@@ -437,6 +437,7 @@ export default function App() {
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const picksCacheKeyRef = useRef<string | null>(null);
+  const picksLastSuccessRef = useRef<Record<string, number>>({});
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [marketMatches,setMarketMatches] = useState<Array<{id:string;sport:string;game:string;homeTeam:string;awayTeam:string;gameTimeUtc:string;competition:string;providerFixtureId:string|null;fixtureProvider:string;modelled:boolean;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;marketProbabilities?:{home:number;draw:number|null;away:number}|null;bookmakerOdds?:number|null;bookmakerName?:string|null}>>([]);
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;oddsPapiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
@@ -479,14 +480,18 @@ export default function App() {
   useEffect(() => {
     try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
+    let connectivityTimer = 0;
     const update = () => {
-      const connected = navigator.onLine;
-      // iOS can emit duplicate connectivity events while changing radio state.
-      // Revalidate the session only after an actual online/offline transition.
-      if (onlineRef.current === connected) return;
-      onlineRef.current = connected;
-      setOnline(connected);
-      setReconnectNonce((value) => value + 1);
+      // iOS Safari can briefly alternate online/offline while its radio reconnects.
+      // Wait for a stable state so transient events do not refetch every page.
+      window.clearTimeout(connectivityTimer);
+      connectivityTimer = window.setTimeout(() => {
+        const connected = navigator.onLine;
+        if (onlineRef.current === connected) return;
+        onlineRef.current = connected;
+        setOnline(connected);
+        setReconnectNonce((value) => value + 1);
+      }, 1400);
     };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -527,7 +532,11 @@ export default function App() {
     }
     pruneExpiredSnapshots().catch(() => undefined);
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
-    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+    return () => {
+      window.clearTimeout(connectivityTimer);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
   }, []);
 
   // Update the calendar date once at local midnight; no minute-by-minute app rerenders.
@@ -1043,6 +1052,7 @@ export default function App() {
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+    const recentlyLoadedAt = picksLastSuccessRef.current[cacheKey] || 0;
     const restoreCachedPicks = (): string | null => {
       try {
         const raw = localStorage.getItem(cacheKey);
@@ -1055,6 +1065,14 @@ export default function App() {
         return cached.savedAt ?? null;
       } catch { return null; }
     };
+    if (online && recentlyLoadedAt && Date.now() - recentlyLoadedAt < 45_000) {
+      // Navigation back to this page is not a reason to reload a fresh result set.
+      // The explicit Actualiser button remains available for an immediate refresh.
+      restoreCachedPicks();
+      setPicksLoading(false);
+      setPicksError("");
+      return () => { cancelled = true; };
+    }
     if (!online) {
       setMarketMatches([]);
       setOddsCoverage(null);
@@ -1101,6 +1119,7 @@ export default function App() {
         setPicksWatchlist(nextWatchlist);
         setMarketMatches(nextMarketMatches);
         setOddsCoverage(payload.oddsCoverage??null);
+        picksLastSuccessRef.current[cacheKey] = Date.now();
         // Keep the current odds page stable after data refreshes; reset only when filters change.
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
         void archivePredictions(picksSport, picksLeague, nextPicks, nextWatchlist, aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
@@ -2029,7 +2048,7 @@ export default function App() {
       </header>
       {(() => {
         const waiting = ((activePage === "home" || activePage === "sport") && loading && Object.keys(items).length === 0)
-          || (activePage === "picks" && picksLoading && picks.length === 0)
+          || (activePage === "picks" && picksLoading && picks.length === 0 && marketMatches.length === 0)
           || (activePage === "news" && newsLoading && newsArticles.length === 0)
           || (activePage === "stats" && standingsLoading && !standingsPayload)
           || (activePage === "tv" && tvDetailsLoading)
@@ -2284,6 +2303,7 @@ export default function App() {
               .then(payload=>{
                 const saved={picks:payload.picks??[],watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:new Date().toISOString()};
                 setPicks(saved.picks);setPicksWatchlist(saved.watchlist);setMarketMatches(saved.marketMatches);setOddsCoverage(saved.oddsCoverage);setPicksError("");
+                picksLastSuccessRef.current[cacheKey]=Date.now();
                 picksCacheKeyRef.current=cacheKey;
                 try{localStorage.setItem(cacheKey,JSON.stringify(saved));}catch{/* storage may be full or disabled */}
               })

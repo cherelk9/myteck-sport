@@ -98,6 +98,20 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect(buildPrediction({ status: "Live", home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
     expect(buildPrediction({ status: "Scheduled", home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
   });
+  it("publishes an upcoming football forecast when both trained Elo ratings meet the sample minimum", () => {
+    const prediction = buildPrediction({
+      status: "Scheduled",
+      home_team: "Manchester City",
+      away_team: "Bradford City",
+      start_time: "2026-12-15T20:00:00.000Z",
+      home_elo_rating: 1600,
+      away_elo_rating: 1500,
+      home_elo_matches: 20,
+      away_elo_matches: 15
+    }, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.modelName).toBe("M Football");
+  });
 
   it("adjusts estimates when recovery and injury context is supplied", () => {
     const base = {
@@ -149,6 +163,9 @@ describe("cross-provider team identity matching", () => {
   it("matches harmless club-name variants without merging different clubs", () => {
     expect(teamIdentity("FC Barcelona")).toBe(teamIdentity("Barcelona"));
     expect(teamIdentity("Manchester City FC")).toBe(teamIdentity("Manchester City"));
+    expect(teamIdentity("Manchester City (ENG)")).toBe(teamIdentity("Manchester City FC"));
+    expect(teamIdentity("FC Barcelona (ESP)")).toBe(teamIdentity("Barcelona"));
+    expect(teamIdentity("Bradford City AFC")).toBe(teamIdentity("Bradford City"));
     expect(teamIdentity("Barcelona SC")).not.toBe(teamIdentity("FC Barcelona"));
   });
 });

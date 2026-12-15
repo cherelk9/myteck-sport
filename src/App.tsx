@@ -99,35 +99,37 @@ function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): "h
   if (["2","away","away team","away win","x2"].includes(value) || (away.length>2&&(value===away||value.includes(away)||away.includes(value)))) return "away";
   return null;
 }
-function translateBookmakerMarket(label: string): string {
+function bookmakerMarketContext(label: string): { title: string; unit: string; period: string } {
   const value = normalizeOddsOutcome(label);
-  const translations: Array<[RegExp,string]> = [
-    [/^(match winner|winner|head to head|h2h|moneyline|money line)$/, "Vainqueur du match"],
-    [/^(full time result|match result|1x2)$/, "Résultat du match"],
-    [/^(over under|totals|total goals)$/, "Total de buts"],
-    [/^(both teams to score|btts)$/, "Les deux équipes marquent"],
-    [/^(double chance)$/, "Double chance"],
-    [/^(draw no bet)$/, "Remboursé si nul"],
-    [/^(asian handicap|handicap)$/, "Handicap"],
-    [/^(correct score)$/, "Score exact"],
-    [/^(half time result|1st half result|first half result)$/, "Résultat à la mi-temps"],
-    [/^(half time full time)$/, "Mi-temps / fin du match"],
-    [/^(corners|total corners)$/, "Corners"],
-    [/^(cards|total cards)$/, "Cartons"],
-    [/^(odd even)$/, "Pair / impair"]
-  ];
-  return translations.find(([pattern]) => pattern.test(value))?.[1] ?? label.replace(/\bover\b/gi,"Plus de").replace(/\bunder\b/gi,"Moins de");
+  const period = /second half|2nd half|2e mi temps|second period/.test(value) ? " · deuxième mi-temps" : /first half|1st half|half time|mi temps/.test(value) ? " · première mi-temps" : " · match entier";
+  const unit = /corner/.test(value) ? "corners" : /card|booking/.test(value) ? "cartons" : /point|basket|total runs/.test(value) ? "points" : /shot/.test(value) ? "tirs" : "buts";
+  if (/both teams to score|btts/.test(value)) return { title: "Les deux équipes marquent" + period, unit: "buts", period };
+  if (/double chance/.test(value)) return { title: "Double chance" + period, unit, period };
+  if (/draw no bet/.test(value)) return { title: "Remboursé si nul" + period, unit, period };
+  if (/asian handicap|handicap/.test(value)) return { title: "Handicap" + period, unit, period };
+  if (/correct score/.test(value)) return { title: "Score exact" + period, unit, period };
+  if (/half time full time/.test(value)) return { title: "Mi-temps / fin du match", unit, period };
+  if (/half time result|1st half result|first half result/.test(value)) return { title: "Résultat à la mi-temps", unit, period };
+  if (/full time result|match result|1x2|match winner|winner|head to head|h2h|moneyline|money line/.test(value)) return { title: "Résultat du match" + (period === " · match entier" ? "" : period), unit, period };
+  if (/corner/.test(value)) return { title: "Total de corners" + period, unit, period };
+  if (/card|booking/.test(value)) return { title: "Total de cartons" + period, unit, period };
+  if (/over under|totals?|total goals|goals over|team total/.test(value)) return { title: (/team total|team goals/.test(value) ? "Total de l'équipe" : unit === "buts" ? "Total de buts" : "Total de " + unit) + period, unit, period };
+  if (/odd even/.test(value)) return { title: "Pair / impair" + period, unit, period };
+  return { title: label.replace(/\bover\b/gi, "Plus de").replace(/\bunder\b/gi, "Moins de") || "Marché bookmaker", unit, period };
 }
-function translateBookmakerSelection(label: string, home: string, away: string): string {
+function translateBookmakerMarket(label: string): string { return bookmakerMarketContext(label).title; }
+function translateBookmakerSelection(label: string, home: string, away: string, marketLabel = ""): string {
   const side = oddsOutcomeSide(label, home, away);
-  if (side === "home") return home;
-  if (side === "away") return away;
+  if (side === "home") return "Victoire de " + home;
+  if (side === "away") return "Victoire de " + away;
   if (side === "draw") return "Match nul";
   const value = normalizeOddsOutcome(label);
-  if (value === "yes") return "Oui";
-  if (value === "no") return "Non";
-  if (value === "over") return "Plus de";
-  if (value === "under") return "Moins de";
+  if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
+  if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
+  const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
+  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + bookmakerMarketContext(marketLabel).unit;
+  if (value === "over") return "Plus de " + bookmakerMarketContext(marketLabel).unit;
+  if (value === "under") return "Moins de " + bookmakerMarketContext(marketLabel).unit;
   return label;
 }
 function oddsProbabilityBand(probability: number | null | undefined): "green" | "orange" | "red" | "unknown" {
@@ -2366,7 +2368,7 @@ export default function App() {
         {picksLoading && <div className="empty-state">Chargement des estimations…</div>}
         {picksError && <div className="empty-state">{picksError}</div>}
         {picksTab==="predictions" && !picksLoading && !picksError && !picks.length && <div className="empty-state">Aucune estimation suffisamment fiable n’est disponible pour cette compétition. Les rencontres identifiées restent visibles dans la liste de suivi ci-dessous.</div>}
-        {picksTab==="predictions" && picksWatchlist.length>0 && <div className="intelligence-picks"><article className="intelligence-pick"><h3>Autres rencontres suivies par M SPORT</h3><p>{picksWatchlist.length} rencontre(s) conservée(s) dans la couverture. Une probabilité n'est publiée que lorsque les données du modèle sont suffisantes et validées.</p>{picksWatchlist.map(item=><p key={item.id}><b>{item.game}</b> · {item.competition} · {item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR"):"Horaire à confirmer"}<br/><small>{item.reason}</small></p>)}</article></div>}
+        {picksTab==="predictions" && picksWatchlist.length>0 && <section className="picks-watchlist-section"><div className="picks-watchlist-heading"><div><span className="eyebrow">SUIVI DES RENCONTRES</span><h2>Autres matchs analysés par M-Sport</h2><p>{picksWatchlist.length} rencontre(s) suivie(s). Une probabilité n'est publiée que lorsque les données historiques sont suffisantes et validées.</p></div><span className="picks-watchlist-count">{picksWatchlist.length}</span></div><div className="picks-list">{picksWatchlist.map(item=><article className="pick-row pick-watchlist-row" key={item.id}><div className="pick-match"><b>{item.game}</b><small>{item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small></div><div className="pick-market"><span>{item.competition||"Compétition non précisée"}</span><b>Rencontre en observation</b></div><div className="pick-values"><span className="pick-confidence lean"><i/>Données en cours</span><b>—</b><small>Probabilité non publiée</small></div><div className="pick-odds"><b>À analyser</b><small>Historique insuffisant</small></div><p>{item.reason}</p></article>)}</div></section>}
         {picksTab==="predictions" && <div className="picks-list">{picks.map((pick,index) => <article className="pick-row" key={pick.game+"-"+pick.market+"-"+pick.selection+"-"+index}>
           <div className="pick-match"><b>{pick.game}</b><small>{pick.gameTimeUtc ? new Date(pick.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}) : "Horaire non communiqué"}</small></div>
           <div className="pick-market"><span>{pick.market}</span><b>{pickOutcomeLabel(pick,picksSport) || "Sélection non publiée"}</b>{pick.line !== null && <small>Ligne : {pick.line}</small>}</div>
@@ -2426,7 +2428,8 @@ export default function App() {
                          ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
                          :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam)}</span>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
+                        <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                         {value.suspended&&<em>Suspendue</em>}
                       </div>;

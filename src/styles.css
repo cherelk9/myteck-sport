@@ -1882,3 +1882,116 @@ html, body, #root {
 body {
   -webkit-overflow-scrolling: touch;
 }
+
+
+/* Navigation stays interactive while background data is loading. */
+.page-loading-overlay {
+  pointer-events: none;
+  z-index: 20;
+}
+.page-loading-card {
+  pointer-events: none;
+}
+
+/* M-Sport watchlist uses the exact same match-card system as analyzed picks. */
+.picks-watchlist-section { margin: 22px 0 26px; }
+.picks-watchlist-heading {
+  display:flex;align-items:flex-end;justify-content:space-between;gap:14px;
+  margin:0 0 14px;padding:18px 20px;border:1px solid #e2e9e8;border-radius:18px;
+  background:linear-gradient(135deg,#f2f7f7 0%,#f7f8f6 100%);
+}
+.picks-watchlist-heading h2 { margin:5px 0 4px;font-size:clamp(17px,2.6vw,22px);letter-spacing:-.035em;color:#24333d; }
+.picks-watchlist-heading p { margin:0;color:#75838a;font-size:11px;line-height:1.55; }
+.picks-watchlist-count {
+  flex:0 0 auto;display:grid;place-items:center;width:38px;height:38px;border-radius:13px;
+  background:#e2efed;color:#287e70;font-size:14px;font-weight:850;
+}
+.pick-watchlist-row { border-color:#e1e9e8; }
+.pick-watchlist-row>p { margin:0;color:#718087;font-size:11px;line-height:1.55; }
+
+/* Probability is visible below each bookmaker selection, not hidden in a tooltip. */
+.bookmaker-probability-text {
+  display:block!important;margin-top:-3px!important;padding-left:15px!important;
+  color:#75858b!important;font-size:9px!important;font-weight:700!important;
+  line-height:1.35!important;font-variant-numeric:tabular-nums!important;
+}
+.bookmaker-probability-text.green { color:#278b72!important; }
+.bookmaker-probability-text.orange { color:#bd8538!important; }
+.bookmaker-probability-text.red { color:#c65d65!important; }
+.bookmaker-probability-text.unknown { color:#8a969b!important; }
+
+/* Refined MyTeck Sport odds identity: cool mineral surfaces, softer teal and clear contrast. */
+.bookmaker-detail-backdrop {
+  background:rgba(24,39,48,.42)!important;
+  backdrop-filter:blur(16px) saturate(120%)!important;
+  -webkit-backdrop-filter:blur(16px) saturate(120%)!important;
+}
+.bookmaker-detail-sheet {
+  background:linear-gradient(155deg,rgba(242,247,247,.97),rgba(232,240,239,.97))!important;
+  border:1px solid rgba(255,255,255,.82)!important;
+  color:#24343b!important;
+  box-shadow:0 28px 90px rgba(20,42,50,.25),inset 0 1px rgba(255,255,255,.9)!important;
+}
+.bookmaker-sheet-header {
+  background:rgba(239,245,244,.96)!important;
+  border-bottom-color:rgba(58,111,112,.14)!important;
+}
+.bookmaker-sheet-brand { color:#368b80!important; }
+.bookmaker-sheet-brand span { color:#84999b!important; }
+.bookmaker-team-mark {
+  background:linear-gradient(145deg,#f8fbfa,#dcebe8)!important;
+  border-color:rgba(61,139,128,.2)!important;color:#347f77!important;
+  box-shadow:0 6px 18px rgba(48,113,108,.08)!important;
+}
+.bookmaker-team>b { color:#283941!important; }
+.bookmaker-versus,.bookmaker-match-meta { color:#7f9296!important; }
+.bookmaker-close-button {
+  background:rgba(249,252,251,.9)!important;border-color:rgba(62,111,111,.18)!important;color:#40575d!important;
+}
+.bookmaker-results { background:transparent!important; }
+.bookmaker-results-caption { color:#60777c!important; }
+.bookmaker-results-caption>small { color:#87999c!important; }
+.bookmaker-provider-card {
+  background:rgba(250,252,251,.72)!important;
+  border:1px solid rgba(91,137,137,.16)!important;
+  box-shadow:0 7px 22px rgba(43,75,79,.045)!important;
+}
+.bookmaker-provider-card>h3 { color:#39877d!important; }
+.bookmaker-provider-card>h3:before { background:#56a99a!important;box-shadow:0 0 0 4px #e3f0ed!important; }
+.bookmaker-market-block,.bookmaker-market-block+.bookmaker-market-block {
+  border-top-color:rgba(79,125,127,.13)!important;
+}
+.bookmaker-market-heading>b { color:#71868a!important; }
+.bookmaker-market-value {
+  background:rgba(238,245,243,.82)!important;
+  border-color:rgba(91,137,137,.13)!important;
+}
+.bookmaker-selection { color:#435a60!important; }
+.bookmaker-market-value>b {
+  background:rgba(222,238,234,.9)!important;
+  color:#347f75!important;
+}
+.bookmaker-probability-dot.green { background:#4ba58c!important;box-shadow:0 0 0 3px rgba(75,165,140,.16)!important; }
+.bookmaker-probability-dot.orange { background:#d99a4d!important;box-shadow:0 0 0 3px rgba(217,154,77,.16)!important; }
+.bookmaker-probability-dot.red { background:#d66d75!important;box-shadow:0 0 0 3px rgba(214,109,117,.15)!important; }
+.bookmaker-probability-legend {
+  background:rgba(229,239,237,.72)!important;border-color:rgba(91,137,137,.13)!important;
+}
+.bookmaker-probability-legend>span { color:#71858a!important; }
+.bookmaker-sheet-footnote { color:#829498!important;border-top-color:rgba(79,125,127,.13)!important; }
+.bookmaker-loading,.bookmaker-no-data { color:#5d7479!important; }
+.bookmaker-loading-track { background:#dce9e6!important; }
+.bookmaker-loading-track i { background:linear-gradient(90deg,#55a99a,#9bc9bd)!important; }
+.bookmaker-empty-icon { background:#dfefeb!important;color:#39877d!important; }
+.bookmaker-no-data>b { color:#33484e!important; }
+.bookmaker-no-data>small { color:#7b8f93!important; }
+@media(max-width:699px) {
+  .bookmaker-results,.bookmaker-provider-card { background:rgba(238,245,243,.94)!important; }
+  .bookmaker-provider-card>h3 { color:#39877d!important; }
+  .bookmaker-market-value { background:rgba(248,251,250,.9)!important; }
+  .bookmaker-market-value>b { background:rgba(222,238,234,.9)!important;color:#347f75!important; }
+}
+@media(max-width:560px) {
+  .picks-watchlist-heading { align-items:flex-start;padding:15px;border-radius:15px; }
+  .picks-watchlist-count { width:34px;height:34px; }
+}

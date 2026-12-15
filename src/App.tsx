@@ -125,8 +125,10 @@ function bookmakerTeamKey(name: string): string {
   return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function normalizeClubSearch(value: string): string {
-  const normalized = teamIdentity(value);
+function normalizeClubSearch(value: string | null | undefined): string {
+  // Provider catalogues can omit optional display names; a missing label must
+  // never crash the React render while the user types a club search.
+  const normalized = teamIdentity(typeof value === "string" ? value : "");
   const aliases: Record<string, string> = {
     "man city": "manchester city", "manchester city": "manchester city",
     "barca": "barcelona", "barcelona": "barcelona",

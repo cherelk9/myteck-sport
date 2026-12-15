@@ -126,8 +126,8 @@ function translateBookmakerSelection(label: string, home: string, away: string, 
   const value = normalizeOddsOutcome(label);
   if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
   if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
-  const total = value.match(/^(over|under)\s+(\d+(?:[.,]\d+)?)$/);
-  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(".", ",") + " " + bookmakerMarketContext(marketLabel).unit;
+  const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
+  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + bookmakerMarketContext(marketLabel).unit;
   if (value === "over") return "Plus de " + bookmakerMarketContext(marketLabel).unit;
   if (value === "under") return "Moins de " + bookmakerMarketContext(marketLabel).unit;
   return label;
@@ -2428,7 +2428,8 @@ export default function App() {
                          ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
                          :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>\n                        <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
+                        <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                         {value.suspended&&<em>Suspendue</em>}
                       </div>;

@@ -1644,7 +1644,7 @@ export default function App() {
     setActivePage(page);
     setSidebarOpen(false);
   };
-  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}, forceRefresh = false) => {
     bookmakerRequestRef.current?.controller.abort();
     const requestId = ++bookmakerRequestIdRef.current;
     const controller = new AbortController();
@@ -1670,7 +1670,8 @@ export default function App() {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
-       if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
+       if (forceRefresh) params.set("refresh","1");
+      if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
          const oddsFixtureId = String(selected.providerFixtureId).replace(new RegExp("^" + selected.sport + ":"), "");
          if (/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) params.set("oddsFixture", oddsFixtureId);
        }
@@ -2442,7 +2443,7 @@ export default function App() {
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>
               {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><span className="bookmaker-loading-pulse"/><b>Recherche des cotes…</b><div className="bookmaker-loading-track"><i/></div></div>}
-              {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Cotes momentanément indisponibles</b><small>{bookmakerDetailError}</small><button type="button" className="secondary-button" onClick={()=>void openBookmakerOdds(bookmakerDetailMatch)}>Réessayer</button></div>}
+              {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Cotes momentanément indisponibles</b><small>{bookmakerDetailError}</small><button type="button" className="secondary-button" onClick={()=>void openBookmakerOdds(bookmakerDetailMatch,true)}>Réessayer</button></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
                  <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>

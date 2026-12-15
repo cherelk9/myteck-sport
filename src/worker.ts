@@ -179,6 +179,7 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
       const market=rawMarket as Record<string,unknown>;
       if(market.marketActive===false) return [];
       const definition=definitions.get(marketId);
+      const marketName=String(definition?.marketName??("Marché "+marketId));
       const outcomeNames=new Map((Array.isArray(definition?.outcomes)?definition.outcomes as Array<Record<string,unknown>>:[]).map(item=>[String(item.outcomeId),String(item.outcomeName??item.outcomeId)]));
       const outcomes=market.outcomes&&typeof market.outcomes==="object"?market.outcomes as Record<string,unknown>:{};
       const values=Object.entries(outcomes).flatMap(([outcomeId,rawOutcome])=>{
@@ -189,7 +190,6 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
         if(!player||player.active===false) return [];
         const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
         const directLabel=String(outcome.outcomeName??outcome.name??player.bookmakerOutcomeName??player.outcomeName??"").trim();
-        const marketName=String(definition?.marketName??("Marché "+marketId));
         const isCorrectScore=/correct score|score correct|score exact/i.test(marketName);
         const scoreCandidate=[directLabel,outcomeNames.get(outcomeId)??"",String(player.bookmakerOutcomeId??outcomeId)]
           .find(candidate=>/\b\d{1,2}\s*[-:–]\s*\d{1,2}\b/.test(candidate));

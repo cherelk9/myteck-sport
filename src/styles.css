@@ -2175,3 +2175,11 @@ body.bookmaker-dialog-open .bookmaker-probability-dot.unknown {background:#a4b2a
   body.bookmaker-dialog-open .bookmaker-detail-backdrop {padding-top:72px!important}
   body.bookmaker-dialog-open .bookmaker-detail-sheet {border-radius:0 0 22px 22px!important}
 }
+
+
+/* Sticky application header must be opaque while content scrolls beneath it. */
+.topbar {
+  background:#f7f8fa!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}

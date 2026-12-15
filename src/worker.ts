@@ -237,7 +237,7 @@ const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tenni
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
-  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "esp.copa_del_rey", "ger.1", "ger.dfb_pokal", "ita.1", "ita.coppa_italia", "fra.1", "fra.coupe_de_france", "uefa.champions", "uefa.europa", "uefa.europa.conf", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores"] },
+  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "esp.copa_del_rey", "ger.1", "ger.dfb_pokal", "ita.1", "ita.coppa_italia", "fra.1", "fra.coupe_de_france", "ned.1", "por.1", "sco.1", "tur.1", "ksa.1", "usa.1", "bra.1", "arg.1", "mex.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores"] },
   basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball", "euroleague", "eurocup", "fiba", "nbl"] },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },

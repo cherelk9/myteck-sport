@@ -1248,7 +1248,7 @@ export default {
         }
         const attemptedAt = attempted ? Date.parse(attempted) : Number.NaN;
         const attemptIsFresh = Number.isFinite(attemptedAt) && Date.now() - attemptedAt < 90000;
-        if (!locked && !attemptIsFresh && !(forceRefresh && anotherSyncWasRunning)) {
+        if (!locked && ((forceRefresh && !anotherSyncWasRunning) || !attemptIsFresh)) {
           await env.CACHE.put(lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
           try { await syncScheduledFixtures(env, [sport], forceRefresh); }
           catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }

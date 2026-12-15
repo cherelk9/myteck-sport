@@ -524,6 +524,18 @@ export default function App() {
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
 
+  // Update the calendar date once at local midnight; no minute-by-minute app rerenders.
+  useEffect(() => {
+    let timer = 0;
+    const scheduleNextMidnight = () => {
+      const now = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+      timer = window.setTimeout(() => { setClock(Date.now()); scheduleNextMidnight(); }, Math.max(1000, next.getTime() - now.getTime()));
+    };
+    scheduleNextMidnight();
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const refresh = async (force = false) => {
     if (!navigator.onLine || dayOffset < -2 || dayOffset > 7) return;
     const requestKey = active + "|" + day;
@@ -890,8 +902,7 @@ export default function App() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 15 * 60 * 1000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [activePage, online]);
   useEffect(() => {
     if (activePage !== "news" || !online) return;
@@ -1010,8 +1021,7 @@ export default function App() {
       } catch { /* Keep local access and retry quietly. */ }
     };
     void verifyRemoteSession();
-    const timer = window.setInterval(() => { void verifyRemoteSession(); }, 60_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [authStatus, authEmail, online, reconnectNonce]);
 
   useEffect(() => {
@@ -1205,8 +1215,7 @@ export default function App() {
       }
     };
     void refreshDetails();
-    const timer = window.setInterval(() => { void refreshDetails(); }, 60_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; };
   }, [tvSelectedMatch, online, selectedSport]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
@@ -1270,33 +1279,9 @@ export default function App() {
       } catch { /* keep cached notifications available offline */ }
     };
     void syncNotifications();
-    const timer = window.setInterval(() => void syncNotifications(), 45000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [online]);
+    return () => { cancelled = true; };
+  }, [online, notificationsOpen]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void pruneExpiredSnapshots().then(async () => {
-        const entries: Array<[string, string]> = active === "Tous"
-          ? Object.entries(sportKeys)
-          : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
-        const refreshed: Record<string, Saved | null> = {};
-        for (const [, key] of entries) {
-          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-          refreshed[key] = cached ? { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } : null;
-        }
-        setItems((current) => {
-          const next = { ...current };
-          for (const [key, value] of Object.entries(refreshed)) {
-            if (value) next[key] = value;
-            else delete next[key];
-          }
-          return next;
-        });
-      }).catch(() => undefined);
-    }, 5 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [active, day]);
 
   const shown = useMemo(() => Object.entries(items).flatMap(([key, saved]) => {
     const sportLabel = Object.entries(sportKeys).find(([, value]) => value === key)?.[0] ?? key;

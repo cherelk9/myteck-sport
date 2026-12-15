@@ -3406,11 +3406,11 @@ async function syncScheduledFixtures(env: Env) {
         if (!id) continue;
         const status = feedStatus(event);
         const eventDate = feedText(event.start_time ?? event.dateEvent ?? event.date, date).slice(0, 10);
-        if (previous[id] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
-          await storeSportNotification(env, sport, "schedule:" + sport + ":" + id, "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport), "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
+        const stableEventKey = [normalizeOddsName(teams.home), normalizeOddsName(teams.away), eventDate].join("|");
+        if (previous[stableEventKey] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
+          await storeSportNotification(env, sport, "schedule:" + sport + ":" + stableEventKey, "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport), "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
         }
-        next[id] = true;
-      }
+        next[stableEventKey] = true;
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
       if (events.length) {
         await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(provider).run();
@@ -4224,7 +4224,7 @@ export class SportsScheduler extends DurableObject<Env> {
       // Do not poll D1 every minute for an optional training request. The
       // scheduled learning cycle below is the source of truth for automatic work.
       if (minute % 5 === 0) await syncLiveEvents(this.env);
-      else if (minute === 1 || minute === 31) await syncScheduledFixtures(this.env);
+      else if (minute % 15 === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
       else if (minute === 6 && now.getUTCHours() % 3 === 0) {
         // Train one sport every three hours. The eight dedicated profiles are

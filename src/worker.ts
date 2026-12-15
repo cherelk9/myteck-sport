@@ -3433,7 +3433,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       let espnEvents: FeedMatch[] = [];
       let dailyEvents: FeedMatch[] = [];
 
-      if (env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
+      if ((sport === "football" || sport === "basketball") && env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
         try { oddsPapiEvents = await fetchOddsPapiSchedule(env, sport, date, forceRefresh); }
         catch (error) { console.warn("OddsPapi fixture schedule sync failed", sport, error); }
       }
@@ -3450,19 +3450,21 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
+      if (sport === "football" || sport === "basketball" || (!apiSportsEvents.length && !espnEvents.length)) {
       // TheSportsDB is a free supplemental source (up to three events), not the only source.
       // Merge it with ESPN/API-SPORTS so one source returning a single fixture cannot hide others.
-      try {
+        try {
         const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
         const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
         if (response.ok) {
           const payload = await response.json() as { events?: FeedMatch[] | null };
           dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
         }
-      } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
+        } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
 
 
       if (oddsPapiEvents.length) await persistProviderFixtures(env, sport, "OddsPapi", oddsPapiEvents);
+      }
       if (apiSportsEvents.length) await persistProviderFixtures(env, sport, "API-SPORTS", apiSportsEvents);
       if (espnEvents.length) await persistProviderFixtures(env, sport, "ESPN", espnEvents);
       if (dailyEvents.length) await persistProviderFixtures(env, sport, "TheSportsDB", dailyEvents);

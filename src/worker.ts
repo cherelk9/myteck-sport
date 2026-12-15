@@ -1147,22 +1147,26 @@ export default {
           return Response.json({ error: "Abonnement push invalide." }, { status: 400, headers: JSON_HEADERS });
         }
         const serialized = JSON.stringify(subscription);
+        let savedInNeon = false;
         if (env.NEON_DATABASE_URL) {
-          const sql = neon(env.NEON_DATABASE_URL);
-          await sql`INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at)
-            VALUES (${subscription.endpoint}, ${serialized}, CURRENT_TIMESTAMP::text)
-            ON CONFLICT (endpoint) DO UPDATE SET subscription_json = EXCLUDED.subscription_json, last_seen_at = CURRENT_TIMESTAMP::text`;
-          // D1 remains a secondary mirror. Push delivery no longer depends on D1
-          // read availability or its daily free-tier row-read allowance.
           try {
-            await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
-              .bind(subscription.endpoint, serialized).run();
-          } catch (mirrorError) {
-            console.warn("Push subscription D1 mirror deferred; Neon is authoritative", String(mirrorError));
+            const sql = neon(env.NEON_DATABASE_URL);
+            await sql`INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at)
+              VALUES (${subscription.endpoint}, ${serialized}, CURRENT_TIMESTAMP::text)
+              ON CONFLICT (endpoint) DO UPDATE SET subscription_json = EXCLUDED.subscription_json, last_seen_at = CURRENT_TIMESTAMP::text`;
+            savedInNeon = true;
+          } catch (neonError) {
+            console.error("Neon push subscription write failed; trying D1", String(neonError));
           }
-        } else {
+        }
+        // Keep D1 as a secondary mirror/fallback. Push delivery itself reads
+        // Neon first, so D1's daily row-read limit cannot block notifications.
+        try {
           await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
             .bind(subscription.endpoint, serialized).run();
+        } catch (d1Error) {
+          if (!savedInNeon) throw d1Error;
+          console.warn("Push subscription D1 mirror deferred; Neon is authoritative", String(d1Error));
         }
         return Response.json({ ok: true }, { headers: JSON_HEADERS });
       } catch {
@@ -1191,16 +1195,21 @@ export default {
       try {
         const body = await request.json() as { endpoint?: string };
         if (!body.endpoint?.startsWith("https://")) return Response.json({ error: "Abonnement invalide." }, { status: 400, headers: JSON_HEADERS });
+        let deletedInNeon = false;
         if (env.NEON_DATABASE_URL) {
-          const sql = neon(env.NEON_DATABASE_URL);
-          await sql`DELETE FROM push_subscriptions WHERE endpoint = ${body.endpoint}`;
           try {
-            await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
-          } catch (mirrorError) {
-            console.warn("Push subscription D1 deletion mirror deferred", String(mirrorError));
+            const sql = neon(env.NEON_DATABASE_URL);
+            await sql`DELETE FROM push_subscriptions WHERE endpoint = ${body.endpoint}`;
+            deletedInNeon = true;
+          } catch (neonError) {
+            console.error("Neon push subscription deletion failed; trying D1", String(neonError));
           }
-        } else {
+        }
+        try {
           await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+        } catch (d1Error) {
+          if (!deletedInNeon) throw d1Error;
+          console.warn("Push subscription D1 deletion mirror deferred", String(d1Error));
         }
         return Response.json({ ok: true }, { headers: JSON_HEADERS });
       } catch {
@@ -2902,12 +2911,22 @@ async function sendSportPush(env: Env, notification: { id: string; title: string
       }));
     } catch (neonError) {
       console.error("Neon push subscription read failed; trying D1 fallback", String(neonError));
-      const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
-      subscriptions = rows.results ?? [];
+      try {
+        const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+        subscriptions = rows.results ?? [];
+      } catch (d1Error) {
+        console.error("D1 push subscription fallback also failed", String(d1Error));
+        return { sent: 0, failed: 0, expired: 0 };
+      }
     }
   } else {
-    const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
-    subscriptions = rows.results ?? [];
+    try {
+      const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+      subscriptions = rows.results ?? [];
+    } catch (d1Error) {
+      console.error("D1 push subscription read failed", String(d1Error));
+      return { sent: 0, failed: 0, expired: 0 };
+    }
   }
   const outcomes = await Promise.all(subscriptions.map(async (row) => {
     try {

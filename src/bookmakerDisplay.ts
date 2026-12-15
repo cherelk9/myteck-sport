@@ -13,7 +13,22 @@ export function bookmakerMarketKind(label: string): "correct-score" | "three-way
   return "generic";
 }
 
-export function bookmakerMarketLabel(label: string): string {\n  const value = normalizeOddsOutcome(label);\n  if (/correct score|score exact/.test(value)) return "Score exact · match entier";\n  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "Résultat · première mi-temps";\n  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Résultat · deuxième mi-temps";\n  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Résultat du match";\n  if (/both teams to score|btts/.test(value)) return "Les deux équipes marquent";\n  if (/double chance/.test(value)) return "Double chance";\n  if (/draw no bet/.test(value)) return "Remboursé si nul";\n  if (/corner/.test(value)) return "Total de corners";\n  if (/card|booking/.test(value)) return "Total de cartons";\n  if (/over under|totals?|total goals|goals over|team total/.test(value)) return "Total de buts";\n  return label || "Marché bookmaker";\n}\n\nexport function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {
+export function bookmakerMarketLabel(label: string): string {
+  const value = normalizeOddsOutcome(label);
+  if (/correct score|score exact/.test(value)) return "Score exact · match entier";
+  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "Résultat · première mi-temps";
+  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Résultat · deuxième mi-temps";
+  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Résultat du match";
+  if (/both teams to score|btts/.test(value)) return "Les deux équipes marquent";
+  if (/double chance/.test(value)) return "Double chance";
+  if (/draw no bet/.test(value)) return "Remboursé si nul";
+  if (/corner/.test(value)) return "Total de corners";
+  if (/card|booking/.test(value)) return "Total de cartons";
+  if (/over under|totals?|total goals|goals over|team total/.test(value)) return "Total de buts";
+  return label || "Marché bookmaker";
+}
+
+export function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {
   const value = normalizeOddsOutcome(label);
   const home = normalizeOddsOutcome(homeTeam);
   const away = normalizeOddsOutcome(awayTeam);
@@ -47,7 +62,8 @@ export function bookmakerSelectionLabel(label: string, home: string, away: strin
   if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
   if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
   const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
-  const unit = /corner/.test(normalizeOddsOutcome(marketLabel)) ? "corners" : /card|booking/.test(normalizeOddsOutcome(marketLabel)) ? "cartons" : /point|basket|total runs/.test(normalizeOddsOutcome(marketLabel)) ? "points" : "buts";
+  const market = normalizeOddsOutcome(marketLabel);
+  const unit = /corner/.test(market) ? "corners" : /card|booking/.test(market) ? "cartons" : /point|basket|total runs/.test(market) ? "points" : "buts";
   if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + unit;
   if (value === "over") return "Plus de " + unit;
   if (value === "under") return "Moins de " + unit;
@@ -60,6 +76,9 @@ export function oddsProbabilityBand(probability: number | null | undefined): Odd
 }
 
 export function teamInitials(name: string): string {
-  const words = String(name || "Équipe").trim().split(/\s+/).filter(Boolean);
-  return (words.slice(0, 2).map(word => Array.from(word)[0] ?? "").join("") || "É").toUpperCase();
+  const ignored = new Set(["fc", "cf", "sc", "ac", "afc", "club", "de", "the"]);
+  const words = String(name || "Équipe").trim().split(/\s+/).filter(word => !ignored.has(normalizeOddsOutcome(word)));
+  const selected = words.length > 1 ? words.slice(0, 2) : [words[0] || "Équipe"];
+  const initials = selected.length > 1 ? selected.map(word => Array.from(word)[0] ?? "").join("") : Array.from(selected[0]).slice(0, 2).join("");
+  return initials.toUpperCase() || "É";
 }

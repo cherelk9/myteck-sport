@@ -1142,7 +1142,6 @@ export default {
           finally { await env.CACHE.delete(lockKey).catch(() => undefined); }
         }
       }
-      }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v8:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{

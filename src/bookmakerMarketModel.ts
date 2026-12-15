@@ -2,6 +2,37 @@ export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: 
 export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
 export type GoalModelInput = { home: number; draw: number | null; away: number };
 export type GoalModelRates = { homeGoals: number; awayGoals: number; fitError: number };
+export type HistoricalGoalFixture = { homeTeam: string; awayTeam: string; homeScore: number; awayScore: number };
+export type HistoricalGoalBaseline = { homeGoals: number; awayGoals: number; sampleCount: number };
+
+/** Derives expected goals from real, pre-kickoff home/away team history with Bayesian shrinkage to the competition baseline. */
+export function deriveHistoricalGoalRates(
+  homeTeam: string,
+  awayTeam: string,
+  homeHistory: HistoricalGoalFixture[],
+  awayHistory: HistoricalGoalFixture[],
+  baseline: HistoricalGoalBaseline
+): GoalModelRates | null {
+  const normalize = (value: string) => value.trim().toLocaleLowerCase();
+  const homeKey = normalize(homeTeam), awayKey = normalize(awayTeam);
+  const valid = (row: HistoricalGoalFixture) => Number.isInteger(row.homeScore) && Number.isInteger(row.awayScore) && row.homeScore >= 0 && row.awayScore >= 0;
+  const homeRows = homeHistory.filter(row => valid(row) && normalize(row.homeTeam) === homeKey);
+  const awayRows = awayHistory.filter(row => valid(row) && normalize(row.awayTeam) === awayKey);
+  if (homeRows.length < 5 || awayRows.length < 5 || baseline.sampleCount < 20 ||
+      !Number.isFinite(baseline.homeGoals) || !Number.isFinite(baseline.awayGoals) ||
+      baseline.homeGoals <= 0 || baseline.awayGoals <= 0) return null;
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const shrink = (observed: number, count: number, prior: number) => (observed * count + prior * 5) / (count + 5);
+  const homeAttack = shrink(mean(homeRows.map(row => row.homeScore)), homeRows.length, baseline.homeGoals);
+  const homeDefenceWeakness = shrink(mean(homeRows.map(row => row.awayScore)), homeRows.length, baseline.awayGoals);
+  const awayAttack = shrink(mean(awayRows.map(row => row.awayScore)), awayRows.length, baseline.awayGoals);
+  const awayDefenceWeakness = shrink(mean(awayRows.map(row => row.homeScore)), awayRows.length, baseline.homeGoals);
+  const homeGoals = homeAttack * awayDefenceWeakness / baseline.homeGoals;
+  const awayGoals = awayAttack * homeDefenceWeakness / baseline.awayGoals;
+  if (![homeGoals, awayGoals].every(value => Number.isFinite(value) && value > 0)) return null;
+  return { homeGoals: Number(Math.max(0.15, Math.min(3.5, homeGoals)).toFixed(3)),
+    awayGoals: Number(Math.max(0.15, Math.min(3.5, awayGoals)).toFixed(3)), fitError: 0 };
+}
 
 const factorial = (n: number): number => {
   let value = 1;
@@ -75,7 +106,7 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
     const impliedTotal = validOdds.reduce((sum,value)=>sum+1/value.odd,0);
     return {
       ...market,
-      modelStatus: rates ? "poisson-fit-1x2" : "insufficient-model-data",
+      modelStatus: historicalRates ? "historical-team-goals" : rates ? "poisson-fit-1x2" : "insufficient-model-data",
       values: market.values.map(value => {
         const probability = rates ? marketProbability(market.name,value.label,rates) : null;
         const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
@@ -85,7 +116,7 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
           ...value, modelProbabilityPct, marketProbabilityPct,
           valueEdgePct: supported&&marketProbabilityPct!==null ? Number((modelProbabilityPct!-marketProbabilityPct).toFixed(2)) : null,
           expectedValuePct: supported ? Number(((probability!*value.odd-1)*100).toFixed(2)) : null,
-          modelMethod: supported ? "M Sports · Poisson calibré sur le 1X2" : null
+          modelMethod: supported ? modelMethod : null
         };
       })
     };

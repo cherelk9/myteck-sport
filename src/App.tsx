@@ -438,6 +438,7 @@ export default function App() {
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
+  const picksInFlightRef = useRef<Record<string, Promise<{picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string}>>>({});
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [marketMatches,setMarketMatches] = useState<Array<{id:string;sport:string;game:string;homeTeam:string;awayTeam:string;gameTimeUtc:string;competition:string;providerFixtureId:string|null;fixtureProvider:string;modelled:boolean;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;marketProbabilities?:{home:number;draw:number|null;away:number}|null;bookmakerOdds?:number|null;bookmakerName?:string|null}>>([]);
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;oddsPapiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
@@ -1051,6 +1052,7 @@ export default function App() {
 
   useEffect(() => {
     if (activePage !== "picks" && activePage !== "selections" && activePage !== "pronostic-ia") return;
+    let cancelled = false;
     const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
     const recentlyLoadedAt = picksLastSuccessRef.current[cacheKey] || 0;
     const restoreCachedPicks = (): string | null => {
@@ -1086,9 +1088,8 @@ export default function App() {
           if (!cancelled) { setPicks(archive.picks as typeof picks); setPicksWatchlist([]); setPicksError("Mode hors ligne · archive locale du "+new Date(archive.savedAt).toLocaleString("fr-FR")+"."); }
         }).catch(()=>{ if (!cancelled) setPicksError("Connexion indisponible. L’archive locale n’a pas pu être lue."); });
       }
-      return;
+      return () => { cancelled = true; };
     }
-    let cancelled = false;
     let firstLoad = true;
     let requestInFlight = false;
     const loadPicks = async () => {
@@ -1107,9 +1108,20 @@ export default function App() {
         setPicksError("");
       }
       try {
-        const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
-        const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
-        if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
+        let sharedRequest = picksInFlightRef.current[cacheKey];
+        if (!sharedRequest) {
+          sharedRequest = fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
+            .then(async response => {
+              const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
+              if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
+              return payload;
+            })
+            .finally(() => {
+              if (picksInFlightRef.current[cacheKey] === sharedRequest) delete picksInFlightRef.current[cacheKey];
+            });
+          picksInFlightRef.current[cacheKey] = sharedRequest;
+        }
+        const payload = await sharedRequest;
         if (cancelled) return;
         const nextPicks = payload.picks ?? [];
         const nextWatchlist = payload.watchlist ?? [];

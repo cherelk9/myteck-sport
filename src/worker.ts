@@ -1382,10 +1382,12 @@ export default {
         if (env.NEON_DATABASE_URL) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
-            const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt"
+            const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt",n.event_key AS "eventKey"
               FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
-              ORDER BY n.created_at DESC LIMIT 50`;
-            return Response.json({ notifications }, { headers: JSON_HEADERS });
+              ORDER BY n.created_at DESC LIMIT 100`;
+            const d1Tombstones = await env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>();
+            const hiddenKeys = new Set((d1Tombstones.results ?? []).map(row => row.event_key));
+            return Response.json({ notifications: notifications.filter(row => !hiddenKeys.has(String(row.eventKey))) }, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
             console.warn("Notifications using D1 after Neon outage", String(error));
@@ -2526,19 +2528,21 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return;
+  // D1 tombstones are written first so they remain available to filter Neon
+  // results even if Neon is temporarily unreachable.
+  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+    const chunk = uniqueIds.slice(offset, offset + 50);
+    const placeholders = chunk.map(() => "?").join(",");
+    await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+      SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
+      .bind(reason, ...chunk).run();
+  }
   if (includeNeon && env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     await sql`INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
       SELECT event_key,id,NOW(),${reason} FROM sport_notifications
       WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(uniqueIds)}::jsonb))
       ON CONFLICT (event_key) DO NOTHING`;
-  }
-  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
-    const chunk = uniqueIds.slice(offset, offset + 80);
-    const placeholders = chunk.map(() => "?").join(",");
-    await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-      SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
-      .bind(reason, ...chunk).run();
   }
 }
 
@@ -2560,8 +2564,8 @@ async function expireSportNotifications(env: Env): Promise<{d1:number;neon:numbe
     "SELECT id FROM sport_notifications WHERE created_at IS NOT NULL AND trim(created_at) <> '' AND datetime(created_at) IS NOT NULL AND datetime(created_at) <= datetime('now','-72 hours')"
   ).all<{id:string}>();
   const oldIds = (oldRows.results ?? []).map(row => row.id);
-  for (let offset = 0; offset < oldIds.length; offset += 80) {
-    const ids = oldIds.slice(offset, offset + 80);
+  for (let offset = 0; offset < oldIds.length; offset += 50) {
+    const ids = oldIds.slice(offset, offset + 50);
     const statements: D1PreparedStatement[] = [];
     for (const id of ids) {
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)

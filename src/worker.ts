@@ -4214,7 +4214,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
-      const initialSyncKey = "sports-scheduler:initial-fixtures-v2";
+      const initialSyncKey = "sports-scheduler:initial-fixtures-v3";
       if (!(await this.env.CACHE.get(initialSyncKey))) {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });

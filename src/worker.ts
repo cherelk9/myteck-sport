@@ -3464,7 +3464,7 @@ async function fetchEspnMatches(sport: string, date: string): Promise<FeedMatch[
       // ESPN's public CDN scoreboard is a second no-key route. It uses the same
       // scoreboard payload nested under content.sbData and helps when Site API
       // returns an empty response for a competition that does have fixtures.
-      if (!events.length && mapping.sport === "soccer" && ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1"].includes(league)) {
+      if (!events.length && mapping.sport === "soccer" && ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "ger.1", "ita.1", "fra.1"].includes(league)) {
         try {
           const cdnUrl = "https://cdn.espn.com/core/" + league + "/scoreboard?xhr=1&date=" + compactDate;
           const cdnResponse = await fetchWithTimeout(cdnUrl, { headers: { Accept: "application/json" } });

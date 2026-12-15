@@ -68,7 +68,7 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
 }
 export function analyzeOddsMarkets<T extends { name: string; values: Array<{label:string;odd:number}> }>(
   markets: T[], input: GoalModelInput | null
-): Array<T & { values: ModelOddsValue[]; modelStatus: string }> {
+): Array<Omit<T, "values"> & { values: ModelOddsValue[]; modelStatus: string }> {
   const rates = input ? fitGoalModel(input) : null;
   return markets.map(market => {
     const validOdds = market.values.filter(value=>Number.isFinite(value.odd)&&value.odd>1);

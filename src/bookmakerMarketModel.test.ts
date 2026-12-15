@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeOddsMarkets, fitGoalModel } from "./bookmakerMarketModel";
+import { analyzeOddsMarkets, deriveHistoricalGoalRates, fitGoalModel } from "./bookmakerMarketModel";
 
 describe("M Sports bookmaker market model", () => {
   it("fits plausible independent goal rates to a valid 1X2 forecast", () => {
@@ -36,4 +36,34 @@ describe("M Sports bookmaker market model", () => {
     const result = analyzeOddsMarkets([{name:"Both Teams To Score",values:[{label:"Yes",odd:1.8}]}],null);
     expect(result[0].values[0].modelProbabilityPct).toBeNull();
   });
+  it("derives goal rates from real home/away history and uses them ahead of the 1X2 fallback", () => {
+    const homeHistory = Array.from({length:8},(_,index)=>({
+      homeTeam:"Alpha FC",awayTeam:"Opponent "+index,homeScore:2,awayScore:1
+    }));
+    const awayHistory = Array.from({length:8},(_,index)=>({
+      homeTeam:"Opponent "+index,awayTeam:"Beta FC",homeScore:2,awayScore:1
+    }));
+    const learned = deriveHistoricalGoalRates("Alpha FC","Beta FC",homeHistory,awayHistory,
+      {homeGoals:1.5,awayGoals:1.2,sampleCount:500});
+    expect(learned).not.toBeNull();
+    expect(learned!.homeGoals).toBeGreaterThan(learned!.awayGoals);
+    const result = analyzeOddsMarkets([
+      {name:"Over/Under Total Goals",values:[{label:"Over 2.5",odd:1.9}]}
+    ],null,learned);
+    expect(result[0].modelStatus).toBe("historical-team-goals");
+    expect(result[0].values[0].modelProbabilityPct).not.toBeNull();
+    expect(result[0].values[0].modelMethod).toContain("historique réel");
+  });
+
+  it("refuses historical goal rates when either team has fewer than five relevant matches", () => {
+    const rows = Array.from({length:4},(_,index)=>({
+      homeTeam:"Alpha FC",awayTeam:"Opponent "+index,homeScore:2,awayScore:1
+    }));
+    const awayRows = Array.from({length:6},(_,index)=>({
+      homeTeam:"Opponent "+index,awayTeam:"Beta FC",homeScore:1,awayScore:1
+    }));
+    expect(deriveHistoricalGoalRates("Alpha FC","Beta FC",rows,awayRows,
+      {homeGoals:1.5,awayGoals:1.2,sampleCount:500})).toBeNull();
+  });
+
 });

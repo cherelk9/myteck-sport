@@ -2835,7 +2835,10 @@ function feedTeams(match: FeedMatch) {
   };
 }
 function feedIsLive(status: string): boolean {
-  return /live|in progress|1st half|2nd half|1h|2h|ht|q[1-4]|quarter|period|ot|en cours|mi-temps/i.test(status.replace(/[_-]+/g, " "));
+  // Reuse the strict status classifier used by the client. The former bare
+  // /ot/ alternative matched the "ot" in "Not Started", marking every
+  // OddsPapi pre-match fixture as live and hiding it from daily schedules.
+  return isLiveMatch({ status });
 }
 async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }): Promise<{ sent: number; failed: number; expired: number }> {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return { sent: 0, failed: 0, expired: 0 };

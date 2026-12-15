@@ -126,7 +126,7 @@ function bookmakerTeamKey(name: string): string {
 }
 
 function bookmakerMarketSection(label: string): string {
-  const value = normalizeOddsOutcome(label);
+  const value = normalizeOddsOutcome(bookmakerMarketLabel(label));
   if (/correct score|score correct|score exact/.test(value)) return "Correct Score";
   if (/first half result|1st half result|resultat premiere mi temps|resultat 1ere mi temps/.test(value)) return "First Half Result";
   if (/first half|1st half|premiere mi temps|1ere mi temps/.test(value)) return "Goals · First Half";

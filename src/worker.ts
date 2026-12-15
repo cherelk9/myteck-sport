@@ -1766,6 +1766,7 @@ export default {
         let provider = "";
 
         if (env.ODDSPAPI_API_KEY && home && away && startsAt && ODDS_PAPI_SPORT_IDS[sport]) {
+          try {
           const expectedTime=Date.parse(startsAt);
           if(Number.isFinite(expectedTime)){
             const kickoff=new Date(expectedTime);
@@ -1804,6 +1805,9 @@ export default {
               bookmakers=oddsPapiBookmakers(oddsPayload);
               if(bookmakers.length){fetchedAt=String(oddsPayload.updatedAt??oddsFixture.updatedAt??new Date().toISOString());provider="OddsPapi";}
             }
+          }
+          } catch (oddsPapiError) {
+            console.warn("OddsPapi unavailable; trying configured fallback providers", sport, String(oddsPapiError));
           }
         }
         if (!bookmakers.length && fixtureId && env.API_SPORTS_KEY) {

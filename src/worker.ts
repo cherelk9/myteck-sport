@@ -3773,7 +3773,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     }
   }
 }
-async function fetchEspnMatches(sport: string, date: string, liveOnly = false): Promise<FeedMatch[]> {
+async function fetchEspnMatches(sport: string, date: string, liveOnly = false, trainingOnly = false): Promise<FeedMatch[]> {
   const mapping = ESPN_FEEDS[sport];
   if (!mapping) return [];
   const range = date.match(/^(\d{4}-\d{2}-\d{2})-(\d{4}-\d{2}-\d{2})$/);
@@ -3783,9 +3783,14 @@ async function fetchEspnMatches(sport: string, date: string, liveOnly = false): 
     football: ["eng.1","eng.league_cup","eng.fa","esp.1","esp.copa_del_rey","uefa.champions","uefa.europa"],
     basketball: ["nba","euroleague","eurocup","mens-college-basketball"]
   };
-  const leagues = liveOnly && liveLeagues[sport]
-    ? configuredLeagues.filter(league => liveLeagues[sport].includes(league))
-    : configuredLeagues;
+  const trainingLeagues: Record<string, string[]> = {
+    football: ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "bra.1"]
+  };
+  const leagues = trainingOnly && trainingLeagues[sport]
+    ? configuredLeagues.filter(league => trainingLeagues[sport].includes(league))
+    : liveOnly && liveLeagues[sport]
+      ? configuredLeagues.filter(league => liveLeagues[sport].includes(league))
+      : configuredLeagues;
   const results = await Promise.all(leagues.map(async (league) => {
     try {
       const extraParams = "&limit=500" + (league === "mens-college-basketball" || league === "womens-college-basketball" ? "&groups=50" : "");
@@ -4010,45 +4015,42 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   const currentSeason = new Date().getUTCMonth() >= 6
     ? currentYear + "-" + String(currentYear + 1).slice(-2)
     : (currentYear - 1) + "-" + String(currentYear).slice(-2);
-  const seasons = [currentSeason, "2025-26", "2024-25", "2023-24", "2022-23", "2021-22", "2020-21", "2019-20", "2018-19", "2017-18", "2016-17", "2015-16", "2014-15"];
-  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1", "pt.1", "nl.1", "sco.1", "be.1", "tr.1", "uefa.cl"];
+  // Historical seasons are already stored in Neon. Refresh only the active
+  // season and seven high-coverage competitions to stay inside the Worker
+  // subrequest budget; never scan every archived season on one alarm.
+  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1", "pt.1", "uefa.cl"];
   const fixtures: NeonHistoricalFixture[] = [];
-  let processedSeasons = 0;
-  for (const season of seasons) {
-    const cacheTtls = getOpenFootballCacheTtls(season, currentSeason);
-    const seasonKey = "m-sports:neon-openfootball:imported:v2:" + season;
-    if (await env.CACHE.get(seasonKey)) continue;
-    let successfulFiles = 0;
-    for (const league of leagues) {
-      try {
-        const dataKey = "m-sports:neon-openfootball:data:v2:" + season + ":" + league;
-        let payload: unknown = null;
-        const cached = await env.CACHE.get(dataKey);
-        if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
-        if (!payload) {
-          const response = await fetchWithTimeout(
-            "https://raw.githubusercontent.com/openfootball/football.json/master/" + season + "/" + league + ".json",
-            { headers: { Accept: "application/json", "User-Agent": "MYTECK-SPORT/1.0 (open sports research)" } },
-            8000
-          );
-          if (!response.ok) continue;
-          const raw = await response.text();
-          try { payload = JSON.parse(raw); } catch { continue; }
-          await env.CACHE.put(dataKey, raw, { expirationTtl: cacheTtls.dataTtlSeconds }).catch(() => undefined);
-        }
-        const rows = parseOpenFootballSeason(season, league, payload);
-        fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
-        successfulFiles += 1;
-      } catch (error) {
-        console.warn("Neon OpenFootball import failed", season, league, String(error));
+  const cacheTtls = getOpenFootballCacheTtls(currentSeason, currentSeason);
+  const seasonKey = "m-sports:neon-openfootball:imported:v2:" + currentSeason;
+  if (await env.CACHE.get(seasonKey)) return fixtures;
+  let successfulFiles = 0;
+  for (const league of leagues) {
+    try {
+      const dataKey = "m-sports:neon-openfootball:data:v2:" + currentSeason + ":" + league;
+      let payload: unknown = null;
+      const cached = await env.CACHE.get(dataKey);
+      if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
+      if (!payload) {
+        const response = await fetchWithTimeout(
+          "https://raw.githubusercontent.com/openfootball/football.json/master/" + currentSeason + "/" + league + ".json",
+          { headers: { Accept: "application/json", "User-Agent": "MYTECK-SPORT/1.0 (open sports research)" } },
+          8000
+        );
+        if (!response.ok) continue;
+        const raw = await response.text();
+        try { payload = JSON.parse(raw); } catch { continue; }
+        await env.CACHE.put(dataKey, raw, { expirationTtl: cacheTtls.dataTtlSeconds }).catch(() => undefined);
       }
+      const rows = parseOpenFootballSeason(currentSeason, league, payload);
+      fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
+      successfulFiles += 1;
+    } catch (error) {
+      console.warn("Neon OpenFootball active-season import failed", currentSeason, league, String(error));
     }
-    if (successfulFiles > 0) {
-      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: cacheTtls.markerTtlSeconds }).catch(() => undefined);
-      processedSeasons += 1;
-    }
-    if (processedSeasons >= 2) break;
   }
+  // Cache even a zero-result attempt for six hours; the active season is
+  // rechecked regularly, but a missing source cannot exhaust every alarm.
+  await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: cacheTtls.markerTtlSeconds }).catch(() => undefined);
   return fixtures;
 }
 
@@ -4143,7 +4145,7 @@ async function fetchOddsPapiFootballTrainingHistory(env: Env): Promise<FeedMatch
 
   const candidates = [...fixtureRows.values()].sort((a, b) =>
     Date.parse(String(b.startTime ?? "")) - Date.parse(String(a.startTime ?? ""))
-  ).slice(0, 12);
+  ).slice(0, 8);
   const results: FeedMatch[] = [];
   let scoreRequests = 0;
   for (const fixture of candidates) {
@@ -4185,12 +4187,12 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   if (refreshHistory) {
     const now = new Date();
     const to = now.toISOString().slice(0, 10);
-    const from = new Date(now.getTime() - 13 * 86400000).toISOString().slice(0, 10);
+    const from = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
     try {
       let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
       let source = "SportScore-" + selectedSport;
       if (ESPN_FEEDS[selectedSport]) {
-        const espnMatches = await fetchEspnMatches(selectedSport, from + "-" + to);
+        const espnMatches = await fetchEspnMatches(selectedSport, from + "-" + to, false, true);
         if (espnMatches.length) {
           // Merge free public feeds; the chronological learner deduplicates cross-provider copies.
           matches = [...matches, ...espnMatches];

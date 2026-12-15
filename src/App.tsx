@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -88,53 +89,6 @@ function teamLogo(match: Match, side: "home" | "away"): string {
     }
   }
   return "";
-}
-function normalizeOddsOutcome(value: unknown): string {
-  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-}
-function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): "home" | "draw" | "away" | null {
-  const value=normalizeOddsOutcome(label), home=normalizeOddsOutcome(homeTeam), away=normalizeOddsOutcome(awayTeam);
-  if (["draw","tie","x","the draw","match nul","egalite"].includes(value) || /\\b(draw|tie)\\b/.test(value)) return "draw";
-  if (["1","home","home team","home win","1x"].includes(value) || (home.length>2&&(value===home||value.includes(home)||home.includes(value)))) return "home";
-  if (["2","away","away team","away win","x2"].includes(value) || (away.length>2&&(value===away||value.includes(away)||away.includes(value)))) return "away";
-  return null;
-}
-function bookmakerMarketContext(label: string): { title: string; unit: string; period: string } {
-  const value = normalizeOddsOutcome(label);
-  const period = /second half|2nd half|2e mi temps|second period/.test(value) ? " · deuxième mi-temps" : /first half|1st half|half time|mi temps/.test(value) ? " · première mi-temps" : " · match entier";
-  const unit = /corner/.test(value) ? "corners" : /card|booking/.test(value) ? "cartons" : /point|basket|total runs/.test(value) ? "points" : /shot/.test(value) ? "tirs" : "buts";
-  if (/both teams to score|btts/.test(value)) return { title: "Les deux équipes marquent" + period, unit: "buts", period };
-  if (/double chance/.test(value)) return { title: "Double chance" + period, unit, period };
-  if (/draw no bet/.test(value)) return { title: "Remboursé si nul" + period, unit, period };
-  if (/asian handicap|handicap/.test(value)) return { title: "Handicap" + period, unit, period };
-  if (/correct score/.test(value)) return { title: "Score exact" + period, unit, period };
-  if (/half time full time/.test(value)) return { title: "Mi-temps / fin du match", unit, period };
-  if (/half time result|1st half result|first half result/.test(value)) return { title: "Résultat à la mi-temps", unit, period };
-  if (/full time result|match result|1x2|match winner|winner|head to head|h2h|moneyline|money line/.test(value)) return { title: "Résultat du match" + (period === " · match entier" ? "" : period), unit, period };
-  if (/corner/.test(value)) return { title: "Total de corners" + period, unit, period };
-  if (/card|booking/.test(value)) return { title: "Total de cartons" + period, unit, period };
-  if (/over under|totals?|total goals|goals over|team total/.test(value)) return { title: (/team total|team goals/.test(value) ? "Total de l'équipe" : unit === "buts" ? "Total de buts" : "Total de " + unit) + period, unit, period };
-  if (/odd even/.test(value)) return { title: "Pair / impair" + period, unit, period };
-  return { title: label.replace(/\bover\b/gi, "Plus de").replace(/\bunder\b/gi, "Moins de") || "Marché bookmaker", unit, period };
-}
-function translateBookmakerMarket(label: string): string { return bookmakerMarketContext(label).title; }
-function translateBookmakerSelection(label: string, home: string, away: string, marketLabel = ""): string {
-  const side = oddsOutcomeSide(label, home, away);
-  if (side === "home") return "Victoire de " + home;
-  if (side === "away") return "Victoire de " + away;
-  if (side === "draw") return "Match nul";
-  const value = normalizeOddsOutcome(label);
-  if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
-  if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
-  const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
-  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + bookmakerMarketContext(marketLabel).unit;
-  if (value === "over") return "Plus de " + bookmakerMarketContext(marketLabel).unit;
-  if (value === "under") return "Moins de " + bookmakerMarketContext(marketLabel).unit;
-  return label;
-}
-function oddsProbabilityBand(probability: number | null | undefined): "green" | "orange" | "red" | "unknown" {
-  if (probability==null || !Number.isFinite(probability) || probability<0 || probability>100) return "unknown";
-  return probability>=65?"green":probability>=45?"orange":"red";
 }
 function SidebarIcon({ slug }: { slug: string }) {
   const paths: Record<string, string> = {
@@ -1680,6 +1634,7 @@ export default function App() {
     const scrollY = window.scrollY;
     const body = document.body;
     const previous = { position: body.style.position, top: body.style.top, width: body.style.width, overflow: body.style.overflow };
+    body.classList.add("bookmaker-dialog-open");
     body.style.position = "fixed";
     body.style.top = `-${scrollY}px`;
     body.style.width = "100%";
@@ -1689,9 +1644,13 @@ export default function App() {
       body.style.top = previous.top;
       body.style.width = previous.width;
       body.style.overflow = previous.overflow;
-      window.scrollTo(0, scrollY);
+      body.classList.remove("bookmaker-dialog-open");
+      window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
     };
   }, [bookmakerDetailMatch]);
+  useEffect(() => {
+    if (bookmakerDetailMatch && activePage !== "picks") closeBookmakerOdds();
+  }, [activePage, bookmakerDetailMatch]);
 
   const loadEntityDetails = async (kind: "team" | "player", slug: string) => {
     if (!online || !slug) return;
@@ -2063,7 +2022,7 @@ export default function App() {
   return (
     <main className="shell">
       <header className="topbar">
-        <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
+        <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => { if (bookmakerDetailMatch) { closeBookmakerOdds(); setSidebarOpen(true); } else setSidebarOpen((value) => !value); }}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
         <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
         <div className="topbar-tools">
@@ -2397,9 +2356,9 @@ export default function App() {
                 <div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div>
                 <button type="button" className="bookmaker-close-button" aria-label="Fermer" onClick={event=>{event.stopPropagation();closeBookmakerOdds();}}>×</button>
                 <div className="bookmaker-matchup">
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.homeTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark home-mark">{teamInitials(bookmakerDetailMatch.homeTeam)}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
                   <span className="bookmaker-versus">VS</span>
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.awayTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark away-mark">{teamInitials(bookmakerDetailMatch.awayTeam)}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
                 </div>
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>
@@ -2411,8 +2370,8 @@ export default function App() {
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
-                    <div className="bookmaker-market-heading"><b>{translateBookmakerMarket(bet.name)}</b></div>
-                    <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
+                    <div className="bookmaker-market-heading"><b>{bookmakerMarketLabel(bet.name)}</b></div>
+                    <div className={"bookmaker-market-values "+bookmakerMarketKind(bet.name)+" "+(bet.values.length===2?"two-outcomes":bet.values.length===3?"three-outcomes":"many-outcomes")}>{sortBookmakerOutcomes(bet.values,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name).map((value,valueIndex)=>{
                       const market=normalizeOddsOutcome(bet.name);
                       const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
                         && !/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning|player|team total)/.test(market);
@@ -2428,7 +2387,7 @@ export default function App() {
                          ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
                          :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{bookmakerSelectionLabel(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
                         <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                         {value.suspended&&<em>Suspendue</em>}

@@ -2504,24 +2504,33 @@ type DailyAnalysisRecord = { id:string; analysisDate:string; sport:string; provi
 async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Promise<void> {
   const mutation = env.DB.prepare("INSERT OR REPLACE INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at) VALUES (?,?,?,?,?,?,?)")
     .bind(record.id,record.analysisDate,record.sport,record.provider,record.matchCount,record.analysisText,record.generatedAt);
-  if (env.NEON_DATABASE_URL) {
-    try {
-      const sql=neon(env.NEON_DATABASE_URL);
+  if (!env.NEON_DATABASE_URL) {
+    await mutation.run();
+    return;
+  }
+  const sql = neon(env.NEON_DATABASE_URL);
+  const journalFallback = async () => appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
+    operationId: await stableOperationId("sport_daily_analyses|" + JSON.stringify(record)),
+    entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",
+    payload:record as unknown as Record<string,unknown>
+  });
+  await routeBusinessWrite({
+    neonWrite: async () => {
       await sql`INSERT INTO sport_daily_analyses (id,analysis_date,sport,provider,match_count,analysis_text,generated_at)
         VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
         ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
-      await mutation.run().catch(error=>console.warn("D1 daily analysis mirror deferred; Neon remains primary",String(error)));
-      return;
-    } catch(error) {
+    },
+    d1Mirror: async () => { await mutation.run(); },
+    onMirrorFailure: async error => {
       if (!isTransientDatabaseFailure(error)) throw error;
-      const operationId=await stableOperationId("sport_daily_analyses|"+JSON.stringify(record));
-      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase,mutation as unknown as D1FailoverStatement,{
-        operationId,entity:"sport_daily_analyses",rowKey:record.analysisDate+"|"+record.sport,operation:"update",payload:record as unknown as Record<string,unknown>
-      });
-      return;
+      console.warn("D1 daily analysis mirror deferred; queued for replay", String(error));
+      await journalFallback();
+    },
+    d1Fallback: async error => {
+      console.warn("Neon daily analysis write unavailable; using D1 journal", String(error));
+      await journalFallback();
     }
-  }
-  await mutation.run();
+  });
 }
 
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {

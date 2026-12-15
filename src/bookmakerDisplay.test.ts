@@ -28,6 +28,7 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerMarketLabel("Handicap européen")).toBe("European Handicap");
     expect(bookmakerMarketLabel("Résultat première mi-temps")).toBe("1st Half Result");
     expect(bookmakerMarketLabel("Plus ou moins")).toBe("Over/Under");
+    expect(bookmakerMarketKind("Plus ou moins")).toBe("totals");
     expect(bookmakerMarketLabel("Temps réglementaire")).toBe("Full Time");
     expect(bookmakerMarketLabel("First Half Result")).toBe("First Half Result");
     expect(bookmakerSelectionLabel("Over 1.5", home, away, "Over/Under 1st Half")).toBe("Over 1.5");

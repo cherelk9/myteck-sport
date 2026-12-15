@@ -3554,6 +3554,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
     } catch (error) {
       console.error("Scheduled fixture sync failed", sport, error);
+      // A failed provider attempt must not suppress the next retry for ten minutes.
+      await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
       await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message").bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
     }
   }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "myteck-sport-shell-v13";
+const CACHE_NAME = "myteck-sport-shell-v14";
 const APP_SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icons/myteck-sport-emblem.svg?v=7", "/icons/icon-192.svg?v=7", "/icons/icon-512.svg?v=7"];
 async function precacheShell() {
   const cache = await caches.open(CACHE_NAME);
@@ -17,10 +17,10 @@ async function precacheShell() {
   }));
 }
 self.addEventListener("install", (event) => {
-  event.waitUntil(precacheShell().then(() => self.skipWaiting()));
+  event.waitUntil(precacheShell());
 });
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("myteck-sport-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("myteck-sport-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key)))));
 });
 self.addEventListener("fetch", (event) => {
   const request = event.request;

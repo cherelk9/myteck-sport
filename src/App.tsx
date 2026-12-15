@@ -1680,16 +1680,19 @@ export default function App() {
       try { payload = JSON.parse(raw) as NonNullable<typeof bookmakerDetail> & {error?:string}; }
       catch { throw new Error("Aucune cote disponible pour cet événement."); }
       if (requestId !== bookmakerRequestIdRef.current) return;
-      if (!response.ok || !payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
+      if (!response.ok) throw new Error(payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."));
+      if (!payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
         setBookmakerDetail(null);
-        setBookmakerDetailError("Aucune cote disponible pour cet événement.");
+        setBookmakerDetailError(payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.");
         return;
       }
       setBookmakerDetail(payload);
     } catch (error) {
       if (requestId !== bookmakerRequestIdRef.current) return;
       setBookmakerDetail(null);
-      setBookmakerDetailError("Aucune cote disponible pour cet événement.");
+      setBookmakerDetailError(error instanceof Error
+        ? (error.name === "AbortError" ? "La recherche des cotes a dépassé le délai autorisé. Vérifie ta connexion puis réessaie." : error.message)
+        : "Impossible de joindre le service de cotes. Réessaie dans quelques instants.");
     } finally {
       window.clearTimeout(timeout);
       if (requestId === bookmakerRequestIdRef.current) {
@@ -2439,7 +2442,7 @@ export default function App() {
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>
               {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><span className="bookmaker-loading-pulse"/><b>Recherche des cotes…</b><div className="bookmaker-loading-track"><i/></div></div>}
-              {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
+              {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Cotes momentanément indisponibles</b><small>{bookmakerDetailError}</small><button type="button" className="secondary-button" onClick={()=>void openBookmakerOdds(bookmakerDetailMatch)}>Réessayer</button></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
                  <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>

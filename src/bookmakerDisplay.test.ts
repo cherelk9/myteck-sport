@@ -20,6 +20,11 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
   });
 
+  it("renders over/under thresholds with French decimal notation and the market unit", () => {
+    expect(bookmakerSelectionLabel("Over 2.5", home, away, "Total Goals")).toBe("Plus de 2,5 buts");
+    expect(bookmakerSelectionLabel("Moins de 1,5", home, away, "Total de buts")).toBe("Moins de 1,5 buts");
+  });
+
   it("does not guess a side from a partial team-name fragment", () => {
     expect(oddsOutcomeSide("Chiangr", home, away)).toBeNull();
     expect(oddsOutcomeSide("Mahasarakham", home, away)).toBeNull();

@@ -1233,9 +1233,22 @@ export default {
       if (sport === "football" || sport === "basketball") {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
         const lockKey = attemptKey + ":lock";
-        const attempted = await env.CACHE.get(attemptKey).catch(() => null);
-        const locked = await env.CACHE.get(lockKey).catch(() => null);
-        if ((forceRefresh || !attempted) && !locked) {
+        let attempted = await env.CACHE.get(attemptKey).catch(() => null);
+        let locked = await env.CACHE.get(lockKey).catch(() => null);
+        const anotherSyncWasRunning = Boolean(locked);
+        // Never read the fixture tables in the middle of a scheduler write.
+        // Wait briefly for that write to finish, then read the new attempt marker.
+        if (locked) {
+          const waitUntil = Date.now() + 10500;
+          while (locked && Date.now() < waitUntil) {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            locked = await env.CACHE.get(lockKey).catch(() => null);
+          }
+          if (!locked) attempted = await env.CACHE.get(attemptKey).catch(() => attempted);
+        }
+        const attemptedAt = attempted ? Date.parse(attempted) : Number.NaN;
+        const attemptIsFresh = Number.isFinite(attemptedAt) && Date.now() - attemptedAt < 90000;
+        if (!locked && !attemptIsFresh && !(forceRefresh && anotherSyncWasRunning)) {
           await env.CACHE.put(lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
           try { await syncScheduledFixtures(env, [sport], forceRefresh); }
           catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }
@@ -3555,7 +3568,9 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   for (const sport of selectedSports) {
     const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
     // Bound an on-demand retry to the same five-minute cadence as the scheduler.
-    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 300 }).catch(() => undefined);
+    // A no-result provider response must not hide a new daily fixture for five minutes.
+    // The source cache still protects the upstream APIs; this marker only throttles sync attempts.
+    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
     if (forceRefresh) {
       if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
       else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);

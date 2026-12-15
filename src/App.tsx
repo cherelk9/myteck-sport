@@ -390,6 +390,7 @@ export default function App() {
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
   const refreshRequestRef = useRef<{ key: string; controller: AbortController } | null>(null);
+  const notificationSyncStartedRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
@@ -1256,6 +1257,9 @@ export default function App() {
   const scorerRows = useMemo(() => findRows(scorersPayload), [scorersPayload]);
 
   useEffect(() => {
+    if (!online) { notificationSyncStartedRef.current = false; return; }
+    if (notificationSyncStartedRef.current && !notificationsOpen) return;
+    notificationSyncStartedRef.current = true;
     if (!online) return;
     let cancelled = false;
     const syncNotifications = async () => {
@@ -1280,7 +1284,6 @@ export default function App() {
         const fresh = visibleServerItems.filter((item) => !localById.has(item.id));
         const mergedServer = visibleServerItems.map((item) => ({ ...item, read: localById.get(item.id)?.read ?? false }));
         const merged = [...mergedServer, ...localItems].filter((item, index, all) => all.findIndex((candidate) => candidate.id === item.id) === index).slice(0, 60);
-        localStorage.setItem("myteck-sport-notifications-v1", JSON.stringify(merged));
         const mergedJson = JSON.stringify(merged);
         if (localStorage.getItem("myteck-sport-notifications-v1") !== mergedJson) {
           localStorage.setItem("myteck-sport-notifications-v1", mergedJson);

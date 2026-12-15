@@ -89,6 +89,20 @@ function teamLogo(match: Match, side: "home" | "away"): string {
   }
   return "";
 }
+function normalizeOddsOutcome(value: unknown): string {
+  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): "home" | "draw" | "away" | null {
+  const value=normalizeOddsOutcome(label), home=normalizeOddsOutcome(homeTeam), away=normalizeOddsOutcome(awayTeam);
+  if (["draw","tie","x","the draw","match nul","egalite"].includes(value) || /\\b(draw|tie)\\b/.test(value)) return "draw";
+  if (["1","home","home team","home win","1x"].includes(value) || (home.length>2&&(value===home||value.includes(home)||home.includes(value)))) return "home";
+  if (["2","away","away team","away win","x2"].includes(value) || (away.length>2&&(value===away||value.includes(away)||away.includes(value)))) return "away";
+  return null;
+}
+function oddsProbabilityBand(probability: number | null | undefined): "green" | "orange" | "red" | "unknown" {
+  if (probability==null || !Number.isFinite(probability) || probability<0 || probability>100) return "unknown";
+  return probability>=65?"green":probability>=45?"orange":"red";
+}
 function SidebarIcon({ slug }: { slug: string }) {
   const paths: Record<string, string> = {
     home:"M3 10.5 12 3l9 7.5M5.5 9v11h13V9",spark:"m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z",
@@ -2250,13 +2264,19 @@ export default function App() {
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
                     <div className="bookmaker-market-heading"><b>{bet.name}</b></div>
                     <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
-                      const normalize=(input:string)=>input.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
-                      const label=normalize(value.label),home=normalize(bookmakerDetailMatch.homeTeam),away=normalize(bookmakerDetailMatch.awayTeam);
-                      const isResultMarket=/(^1x2$|^match winner$|^full.?time result$|^match result$|^head to head$|^h2h$)/i.test(bet.name)&&!/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning)/i.test(bet.name);
-                      const side=label==="draw"||label==="tie"||label==="x"||label==="match nul"?"draw":label==="1"||label==="home"||label==="home team"||(home.length>2&&(label===home||label.includes(home)))?"home":label==="2"||label==="away"||label==="away team"||(away.length>2&&(label===away||label.includes(away)))?"away":null;
-                      const probability=isResultMarket&&side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                      const band=probability===null?"unknown":probability>=65?"green":probability>=45?"orange":"red";
-                      return <div className="bookmaker-market-value" key={value.label+valueIndex}><span className="bookmaker-selection"><i className={"bookmaker-probability-dot "+band}/>{value.label}</span><b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>{value.suspended&&<em>Suspendue</em>}</div>;
+                      const market=normalizeOddsOutcome(bet.name);
+                      const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
+                        && !/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning|player|team total)/.test(market);
+                      const side=outcomeMarket?oddsOutcomeSide(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam):null;
+                      const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                      const probability=rawProbability!==null&&rawProbability>=0&&rawProbability<=1?rawProbability*100:rawProbability;
+                      const band=oddsProbabilityBand(probability);
+                      const probabilityTitle=probability===null?"Probabilité M Sports non disponible":("Probabilité M Sports estimée : "+probability.toFixed(1)+" %");
+                      return <div className="bookmaker-market-value" key={value.label+valueIndex}>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{value.label}</span>
+                        <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
+                        {value.suspended&&<em>Suspendue</em>}
+                      </div>;
                     })}</div>
                   </section>)}
                 </article>)}

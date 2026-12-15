@@ -37,6 +37,12 @@ describe("M SPORT transparent recent-form analysis", () => {
     expect(formLabel("WWDLW")).toBe("V · V · N · D · V");
   });
 
+  it("matches official AFC and FC team names to their short fixture names", () => {
+    expect(teamIdentity("Bradford City AFC")).toBe(teamIdentity("Bradford City"));
+    expect(teamIdentity("AFC Wimbledon")).toBe(teamIdentity("Wimbledon"));
+    expect(teamIdentity("Manchester City FC")).toBe(teamIdentity("Manchester City"));
+  });
+
   it("does not invent a form when the provider has not supplied one", () => {
     expect(recentForm({}, "home")).toBe("");
     expect(formLabel("")).toBe("Non communiqué");

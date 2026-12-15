@@ -53,7 +53,7 @@ const TEAM_IDENTITY_ALIASES: Record<string, string> = {
 export function teamIdentity(value: string): string {
   const normalized = value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/\b(football club|fc|cf)\b/g, " ")
+    .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim()
     .replace(/\s+/g, " ");

@@ -1995,3 +1995,183 @@ body {
   .picks-watchlist-heading { align-items:flex-start;padding:15px;border-radius:15px; }
   .picks-watchlist-count { width:34px;height:34px; }
 }
+
+
+/* Bookmaker dialog v2 — a single opaque scroll surface, with navigation still reachable. */
+body.bookmaker-dialog-open .topbar {
+  position:fixed!important;top:0!important;left:0!important;right:0!important;
+  z-index:2147483001!important;width:100%!important;height:72px!important;min-height:72px!important;
+  margin:0!important;padding:0 clamp(14px,3vw,40px)!important;
+  background:#f7f9f8!important;border-bottom:1px solid #dce6e2!important;
+  box-shadow:0 5px 18px rgba(20,42,38,.09)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+body.bookmaker-dialog-open .bookmaker-detail-backdrop {
+  position:fixed!important;inset:0!important;z-index:2147483000!important;
+  display:flex!important;align-items:stretch!important;justify-content:center!important;
+  overflow:hidden!important;padding:72px 0 0!important;
+  background:rgba(13,25,34,.68)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  overscroll-behavior:contain!important;touch-action:pan-y!important;
+}
+body.bookmaker-dialog-open .bookmaker-detail-sheet {
+  position:relative!important;width:min(100%,760px)!important;height:calc(100dvh - 72px)!important;
+  max-height:none!important;min-height:0!important;overflow-x:hidden!important;overflow-y:auto!important;
+  margin:0 auto!important;padding:0 0 calc(30px + env(safe-area-inset-bottom))!important;
+  border:1px solid #dce8e4!important;border-top:0!important;border-radius:0 0 22px 22px!important;
+  background:#f0f5f4!important;color:#26383c!important;
+  box-shadow:0 22px 65px rgba(0,0,0,.28)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  overscroll-behavior:contain!important;-webkit-overflow-scrolling:touch!important;
+  scrollbar-width:thin!important;scrollbar-color:#b6cbc5 transparent!important;
+}
+body.bookmaker-dialog-open .bookmaker-sheet-header {
+  position:sticky!important;top:0!important;z-index:50!important;
+  display:grid!important;gap:12px!important;margin:0!important;
+  padding:15px 22px 14px!important;
+  border:0!important;border-bottom:1px solid #dbe6e2!important;border-radius:0!important;
+  background:#f8fbfa!important;color:#26383c!important;
+  box-shadow:0 5px 15px rgba(29,57,54,.07)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+body.bookmaker-dialog-open .bookmaker-sheet-brand {color:#287d72!important;font-size:10px!important;font-weight:850!important;letter-spacing:.16em!important}
+body.bookmaker-dialog-open .bookmaker-sheet-brand span {color:#849a98!important}
+body.bookmaker-dialog-open .bookmaker-close-button {
+  top:12px!important;right:16px!important;width:38px!important;height:38px!important;
+  border:1px solid #d9e5e1!important;border-radius:13px!important;
+  background:#edf4f1!important;color:#35534f!important;font-size:24px!important;
+}
+body.bookmaker-dialog-open .bookmaker-matchup {grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr)!important;gap:16px!important}
+body.bookmaker-dialog-open .bookmaker-team {min-width:0!important;display:grid!important;justify-items:center!important;gap:8px!important;text-align:center!important}
+body.bookmaker-dialog-open .bookmaker-team-mark {
+  width:46px!important;height:46px!important;display:grid!important;place-items:center!important;
+  border:1px solid #cfe2dc!important;border-radius:15px!important;
+  background:linear-gradient(145deg,#e4f3ee,#c8e4dc)!important;color:#287d72!important;
+  box-shadow:0 5px 14px rgba(42,112,99,.12)!important;font-size:13px!important;font-weight:900!important;letter-spacing:.04em!important;
+}
+body.bookmaker-dialog-open .bookmaker-team-mark.away-mark {
+  border-color:#d8dff0!important;background:linear-gradient(145deg,#edf0fa,#d8e0f3)!important;color:#526b9a!important;
+  box-shadow:0 5px 14px rgba(82,107,154,.11)!important;
+}
+body.bookmaker-dialog-open .bookmaker-team>b {
+  max-width:100%!important;color:#2b4144!important;font-size:clamp(12px,2.4vw,16px)!important;
+  font-weight:800!important;line-height:1.3!important;letter-spacing:-.02em!important;
+  overflow-wrap:break-word!important;word-break:normal!important;hyphens:none!important;
+}
+body.bookmaker-dialog-open .bookmaker-versus {color:#8da29d!important;font-size:9px!important;font-weight:900!important}
+body.bookmaker-dialog-open .bookmaker-match-meta {margin:0!important;color:#718783!important;font-size:10px!important;line-height:1.45!important;text-align:center!important}
+body.bookmaker-dialog-open .bookmaker-loading,
+body.bookmaker-dialog-open .bookmaker-no-data {margin:18px 20px!important;border:1px solid #dce8e4!important;border-radius:16px!important;background:#fff!important;color:#506a65!important}
+body.bookmaker-dialog-open .bookmaker-results {display:block!important;padding:17px 22px 0!important;background:transparent!important}
+body.bookmaker-dialog-open .bookmaker-results-caption {
+  display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;
+  padding:0 0 12px!important;border-bottom:1px solid #dce7e3!important;color:#4b6b66!important;
+}
+body.bookmaker-dialog-open .bookmaker-results-caption>small {color:#849894!important;font-size:9px!important}
+body.bookmaker-dialog-open .bookmaker-probability-legend {
+  display:flex!important;flex-wrap:wrap!important;gap:8px 14px!important;
+  margin:13px 0 5px!important;padding:10px 12px!important;
+  border:1px solid #dce8e4!important;border-radius:12px!important;background:#e7f0ed!important;
+}
+body.bookmaker-dialog-open .bookmaker-probability-legend>span {display:inline-flex!important;align-items:center!important;gap:6px!important;color:#617a75!important;font-size:9px!important;font-weight:700!important}
+body.bookmaker-dialog-open .bookmaker-provider-card {
+  margin:15px 0!important;padding:15px!important;border:1px solid #dce7e3!important;
+  border-radius:17px!important;background:#fbfdfc!important;
+  box-shadow:0 5px 17px rgba(33,73,65,.045)!important;
+}
+body.bookmaker-dialog-open .bookmaker-provider-card>h3 {
+  margin:0 0 10px!important;padding:0 0 10px!important;border-bottom:1px solid #e5eeeb!important;
+  color:#347f74!important;font-size:12px!important;font-weight:850!important;letter-spacing:.02em!important;
+}
+body.bookmaker-dialog-open .bookmaker-market-block,
+body.bookmaker-dialog-open .bookmaker-market-block+.bookmaker-market-block {
+  margin:0!important;padding:13px 0 12px!important;border:0!important;border-bottom:1px solid #e6eeeb!important;
+}
+body.bookmaker-dialog-open .bookmaker-market-block:last-child {border-bottom:0!important;padding-bottom:2px!important}
+body.bookmaker-dialog-open .bookmaker-market-heading {margin:0 0 10px!important}
+body.bookmaker-dialog-open .bookmaker-market-heading>b {
+  color:#526e68!important;font-size:10px!important;font-weight:850!important;
+  letter-spacing:.07em!important;text-transform:uppercase!important;line-height:1.4!important;
+}
+body.bookmaker-dialog-open .bookmaker-market-values {
+  display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:9px!important;
+  background:transparent!important;
+}
+body.bookmaker-dialog-open .bookmaker-market-values.two-outcomes {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+body.bookmaker-dialog-open .bookmaker-market-values.correct-score,
+body.bookmaker-dialog-open .bookmaker-market-values.many-outcomes {grid-template-columns:repeat(auto-fit,minmax(100px,1fr))!important}
+body.bookmaker-dialog-open .bookmaker-market-value {
+  min-width:0!important;min-height:76px!important;display:grid!important;
+  grid-template-columns:minmax(0,1fr) auto!important;
+  grid-template-areas:"selection selection" "probability odd" "suspended suspended"!important;
+  align-items:center!important;gap:8px 6px!important;padding:11px 10px!important;
+  border:1px solid #dce8e4!important;border-radius:13px!important;background:#fff!important;
+  box-shadow:0 2px 7px rgba(37,75,67,.035)!important;
+}
+body.bookmaker-dialog-open .bookmaker-selection {
+  grid-area:selection!important;min-width:0!important;display:flex!important;align-items:flex-start!important;
+  gap:7px!important;color:#405d58!important;font-size:10px!important;font-weight:700!important;
+  line-height:1.35!important;white-space:normal!important;overflow-wrap:break-word!important;
+  word-break:normal!important;hyphens:none!important;
+}
+body.bookmaker-dialog-open .bookmaker-probability-dot {width:8px!important;height:8px!important;min-width:8px!important;flex:0 0 8px!important;margin-top:2px!important}
+body.bookmaker-dialog-open .bookmaker-market-value>small.bookmaker-probability-text {
+  grid-area:probability!important;display:block!important;min-width:0!important;
+  margin:0!important;padding:0!important;color:#81938f!important;font-size:8px!important;
+  font-weight:750!important;line-height:1.35!important;white-space:normal!important;
+}
+body.bookmaker-dialog-open .bookmaker-probability-text.green {color:#278a70!important}
+body.bookmaker-dialog-open .bookmaker-probability-text.orange {color:#b77b32!important}
+body.bookmaker-dialog-open .bookmaker-probability-text.red {color:#bf6269!important}
+body.bookmaker-dialog-open .bookmaker-probability-text.unknown {color:#899895!important}
+body.bookmaker-dialog-open .bookmaker-market-value>b {
+  grid-area:odd!important;justify-self:end!important;display:block!important;min-width:0!important;
+  padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;
+  color:#287d72!important;font-size:16px!important;font-weight:900!important;line-height:1!important;
+  letter-spacing:-.025em!important;text-align:right!important;font-variant-numeric:tabular-nums!important;
+}
+body.bookmaker-dialog-open .bookmaker-market-value>em {grid-area:suspended!important;color:#a66b28!important;font-size:8px!important;font-style:normal!important}
+body.bookmaker-dialog-open .bookmaker-sheet-footnote {
+  margin:17px 22px 0!important;padding:13px 0 0!important;
+  border-top:1px solid #dce7e3!important;color:#80928e!important;
+  font-size:9px!important;line-height:1.5!important;text-align:center!important;
+}
+body.bookmaker-dialog-open .bookmaker-probability-dot.green {background:#3f9b80!important;box-shadow:0 0 0 3px rgba(63,155,128,.14)!important}
+body.bookmaker-dialog-open .bookmaker-probability-dot.orange {background:#d59a4e!important;box-shadow:0 0 0 3px rgba(213,154,78,.14)!important}
+body.bookmaker-dialog-open .bookmaker-probability-dot.red {background:#ce7478!important;box-shadow:0 0 0 3px rgba(206,116,120,.13)!important}
+body.bookmaker-dialog-open .bookmaker-probability-dot.unknown {background:#a4b2ae!important;box-shadow:0 0 0 3px rgba(164,178,174,.13)!important}
+@media(max-width:699px) {
+  body.bookmaker-dialog-open .topbar {
+    height:calc(106px + env(safe-area-inset-top))!important;
+    min-height:calc(106px + env(safe-area-inset-top))!important;
+    flex-wrap:wrap!important;align-content:center!important;gap:4px 7px!important;
+    padding:env(safe-area-inset-top) 12px 4px!important;
+  }
+  body.bookmaker-dialog-open .top-nav {order:3!important;width:100%!important;min-height:42px!important;margin:0!important;padding:2px 0!important}
+  body.bookmaker-dialog-open .top-nav a,body.bookmaker-dialog-open .top-nav button {min-height:36px!important;padding:8px 10px!important;font-size:10px!important}
+  body.bookmaker-dialog-open .bookmaker-detail-backdrop {padding:calc(106px + env(safe-area-inset-top)) 0 0!important}
+  body.bookmaker-dialog-open .bookmaker-detail-sheet {width:100%!important;height:calc(100dvh - 106px - env(safe-area-inset-top))!important;border-radius:0!important}
+  body.bookmaker-dialog-open .bookmaker-sheet-header {padding:12px 16px 13px!important}
+  body.bookmaker-dialog-open .bookmaker-close-button {top:9px!important;right:13px!important}
+  body.bookmaker-dialog-open .bookmaker-matchup {gap:10px!important}
+  body.bookmaker-dialog-open .bookmaker-team-mark {width:42px!important;height:42px!important;border-radius:14px!important}
+  body.bookmaker-dialog-open .bookmaker-results {padding:14px 14px 0!important}
+  body.bookmaker-dialog-open .bookmaker-provider-card {margin:12px 0!important;padding:12px!important;border-radius:15px!important}
+  body.bookmaker-dialog-open .bookmaker-market-values {gap:7px!important}
+  body.bookmaker-dialog-open .bookmaker-market-value {min-height:72px!important;padding:9px 8px!important}
+  body.bookmaker-dialog-open .bookmaker-selection {font-size:9px!important;line-height:1.35!important}
+  body.bookmaker-dialog-open .bookmaker-market-value>b {font-size:14px!important}
+  body.bookmaker-dialog-open .bookmaker-market-value>small.bookmaker-probability-text {font-size:7.5px!important}
+  body.bookmaker-dialog-open .bookmaker-sheet-footnote {margin:16px 15px 0!important;padding-bottom:calc(8px + env(safe-area-inset-bottom))!important}
+}
+@media(max-width:390px) {
+  body.bookmaker-dialog-open .bookmaker-market-values {grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  body.bookmaker-dialog-open .bookmaker-market-values.three-way {grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  body.bookmaker-dialog-open .bookmaker-market-values.correct-score {grid-template-columns:repeat(auto-fit,minmax(82px,1fr))!important}
+  body.bookmaker-dialog-open .bookmaker-market-value {padding:8px 6px!important}
+  body.bookmaker-dialog-open .bookmaker-selection {font-size:8.5px!important}
+}
+@media(min-width:700px) {
+  body.bookmaker-dialog-open .bookmaker-detail-backdrop {padding-top:72px!important}
+  body.bookmaker-dialog-open .bookmaker-detail-sheet {border-radius:0 0 22px 22px!important}
+}

@@ -1391,9 +1391,9 @@ export default {
             console.warn("Notifications using D1 after Neon outage", String(error));
           }
         }
-        const result = await env.DB.prepare("SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt FROM sport_notifications n
+        const result = await env.DB.prepare(`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt FROM sport_notifications n
           WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
-          ORDER BY n.created_at DESC LIMIT 50").all();
+          ORDER BY n.created_at DESC LIMIT 50`).all();
         return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });

@@ -53,6 +53,9 @@ const TEAM_IDENTITY_ALIASES: Record<string, string> = {
 export function teamIdentity(value: string): string {
   const normalized = value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
+    // Some historical archives append a three-letter country code to a club.
+    // Remove only that terminal qualifier; do not collapse genuinely different teams.
+    .replace(/\s*\([a-z]{2,3}\)\s*$/, "")
     .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim()

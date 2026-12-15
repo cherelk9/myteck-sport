@@ -1170,7 +1170,14 @@ export default {
         // Union by stable fixture ID. Neon wins duplicate IDs; D1-only rows are preserved.
         const mergedFixtures = new Map(legacyFixtures.map(row => [row.id, row]));
         for (const row of fixtureRows) mergedFixtures.set(row.id, row);
-        fixtureRows = [...mergedFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
+         const providerPriority = (provider: string) => /API[- ]?SPORTS/i.test(provider) ? 0 : /ESPN/i.test(provider) ? 1 : 2;
+         const uniqueFixtures = new Map<string, typeof fixtureRows[number]>();
+         const providerOrdered = [...mergedFixtures.values()].sort((left,right)=>providerPriority(left.provider)-providerPriority(right.provider));
+         for (const fixture of providerOrdered) {
+           const identity = [sport, normalizeOddsName(fixture.home_team), normalizeOddsName(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
+           if (!uniqueFixtures.has(identity)) uniqueFixtures.set(identity, fixture);
+         }
+         fixtureRows = [...uniqueFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
         const fixtures = { results: fixtureRows };
         // Neon is the primary source for the active M Sports model. D1 is retained
         // as a compatibility fallback if Neon is unavailable or has no published

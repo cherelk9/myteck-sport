@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
+import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes } from "./bookmakerDisplay";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -118,6 +118,63 @@ function TeamBadge({ src, sport }: { src: string; sport: string }) {
     {src && !failed ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="team-crest-fallback">{sport === "football" ? "⚽" : sport === "basketball" ? "🏀" : "🏅"}</span>}
   </span>;
 }
+const bookmakerBadgeCache = new Map<string, string>();
+
+function bookmakerTeamKey(name: string): string {
+  return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function BookmakerTeamCrest({ name, sport, logo }: { name: string; sport: string; logo?: string }) {
+  const [src, setSrc] = useState(logo || "");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const key = bookmakerTeamKey(name);
+    setFailed(false);
+    if (logo && (logo.startsWith("https://") || logo.startsWith("http://"))) { setSrc(logo); return () => { active = false; }; }
+    const supplied = bookmakerBadgeCache.get(key);
+    if (supplied) { setSrc(supplied); return () => { active = false; }; }
+    try {
+      const stored = localStorage.getItem("myteck-sport-team-badges-v1");
+      const cache = stored ? JSON.parse(stored) as Record<string, string> : {};
+      if (Object.prototype.hasOwnProperty.call(cache, key)) {
+        const cached = cache[key] || "";
+        bookmakerBadgeCache.set(key, cached);
+        setSrc(cached);
+        return () => { active = false; };
+      }
+    } catch {}
+    setSrc("");
+    if (sport !== "football" || !key) return () => { active = false; };
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch("https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=" + encodeURIComponent(name), { signal: AbortSignal.timeout(6500), cache: "force-cache" });
+        if (!response.ok) throw new Error("Team badge lookup unavailable");
+        const payload = await response.json() as { teams?: Array<{ strTeam?: string; strBadge?: string; strTeamBadge?: string }> | null };
+        const requested = bookmakerTeamKey(name);
+        const match = (payload.teams || []).find(team => bookmakerTeamKey(team.strTeam || "") === requested);
+        const badge = match?.strBadge || match?.strTeamBadge || "";
+        if (!active) return;
+        bookmakerBadgeCache.set(key, badge);
+        try {
+          const stored = localStorage.getItem("myteck-sport-team-badges-v1");
+          const cache = stored ? JSON.parse(stored) as Record<string, string> : {};
+          cache[key] = badge;
+          const entries = Object.entries(cache).slice(-250);
+          localStorage.setItem("myteck-sport-team-badges-v1", JSON.stringify(Object.fromEntries(entries)));
+        } catch {}
+        setSrc(badge);
+      } catch { if (active) setFailed(true); }
+    }, 120);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [name, sport, logo]);
+  return <span className="bookmaker-team-crest" aria-hidden="true">
+    {src && !failed
+      ? <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      : <span className="bookmaker-team-crest-fallback">{sport === "football" ? "⚽" : sport === "basketball" ? "🏀" : "🏅"}</span>}
+  </span>;
+}
+
 function matchStatus(match: Match) {
   return text(match.status ?? match.state ?? match.strStatus ?? match.status_short, "Programmé");
 }
@@ -402,7 +459,7 @@ export default function App() {
   const picksInFlightRef = useRef<Record<string, Promise<{picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string}>>>({});
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
-  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
+  const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
   const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
@@ -1586,7 +1643,7 @@ export default function App() {
     setActivePage(page);
     setSidebarOpen(false);
   };
-  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
+  const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
     bookmakerRequestRef.current?.controller.abort();
     const requestId = ++bookmakerRequestIdRef.current;
     const controller = new AbortController();
@@ -2360,7 +2417,7 @@ export default function App() {
         {picksTab==="odds" && <div className="bookmaker-match-list">
           <div className="bookmaker-section-intro"><b>Rencontres à venir et marchés</b><span>{marketMatches.length} rencontres · {marketMatches.filter(match=>match.modelled).length} probabilités calculées · {marketMatches.filter(match=>!match.modelled).length} en observation · {oddsCoverage?.realOddsAvailable??0} cotes réelles reçues.</span></div>
           {oddsCoverage && (!oddsCoverage.apiFootballConfigured && !oddsCoverage.theOddsApiConfigured && !oddsCoverage.oddsPapiConfigured) && <div className="empty-state">Aucun fournisseur de cotes bookmaker n’est configuré. Les cotes équitables M Sports restent disponibles ; les prix réels ne seront affichés qu’après réception d’un flux authentifié.</div>}
-          {marketMatches.slice(marketMatchesPage*25,(marketMatchesPage+1)*25).map(match=><button type="button" className="bookmaker-match-row" key={match.id} onClick={()=>void openBookmakerOdds({game:match.game,gameTimeUtc:match.gameTimeUtc,competition:match.competition,sport:match.sport,homeTeam:match.homeTeam,awayTeam:match.awayTeam,providerFixtureId:match.providerFixtureId,fixtureProvider:match.fixtureProvider,marketProbabilities:match.marketProbabilities??undefined})}>
+          {marketMatches.slice(marketMatchesPage*25,(marketMatchesPage+1)*25).map(match=><button type="button" className="bookmaker-match-row" key={match.id} onClick={()=>void openBookmakerOdds({game:match.game,gameTimeUtc:match.gameTimeUtc,competition:match.competition,sport:match.sport,homeTeam:match.homeTeam,awayTeam:match.awayTeam,homeLogo:(match as typeof match & {homeLogo?:string}).homeLogo,awayLogo:(match as typeof match & {awayLogo?:string}).awayLogo,providerFixtureId:match.providerFixtureId,fixtureProvider:match.fixtureProvider,marketProbabilities:match.marketProbabilities??undefined})}>
             <span className="bookmaker-match-teams"><b>{match.game}</b><small>{match.competition} · {match.gameTimeUtc?new Date(match.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</small><small>{match.modelled ? "M Sports · " + (match.modelProbabilityPct==null?"probabilité non publiée":match.modelProbabilityPct.toFixed(1)+" % · cote équitable "+(match.fairOdds==null?"—":match.fairOdds.toFixed(2))) : "Modèle en observation · historique insuffisant"}</small></span>
             <span className="bookmaker-match-summary"><b>{match.bookmakerOdds!=null?match.bookmakerOdds.toFixed(2):"Voir les marchés"}</b><small>{match.bookmakerName||"Cote bookmaker non reçue"}</small></span><i aria-hidden="true">›</i>
           </button>)}
@@ -2374,9 +2431,9 @@ export default function App() {
                 <div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div>
                 <button type="button" className="bookmaker-close-button" aria-label="Fermer" onClick={event=>{event.stopPropagation();closeBookmakerOdds();}}>×</button>
                 <div className="bookmaker-matchup">
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark home-mark">{teamInitials(bookmakerDetailMatch.homeTeam)}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
+                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.homeTeam} sport={bookmakerDetailMatch.sport} logo={teamLogo(bookmakerDetailMatch as Match,"home")}/><b>{bookmakerDetailMatch.homeTeam}</b></div>
                   <span className="bookmaker-versus">VS</span>
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark away-mark">{teamInitials(bookmakerDetailMatch.awayTeam)}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
+                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={teamLogo(bookmakerDetailMatch as Match,"away")}/><b>{bookmakerDetailMatch.awayTeam}</b></div>
                 </div>
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>
@@ -2414,7 +2471,7 @@ export default function App() {
                   </section>)}
                 </article>)}
               </div>}
-              <p className="bookmaker-sheet-footnote">Les cotes et probabilités sont indicatives et peuvent évoluer.</p>
+              <p className="bookmaker-sheet-footnote">Probabilités indicatives, non garanties · Écussons fournis par TheSportsDB.</p>
             </section>
           </div>,
           document.body

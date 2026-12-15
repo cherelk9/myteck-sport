@@ -125,8 +125,10 @@ function bookmakerTeamKey(name: string): string {
   return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function normalizeClubSearch(value: string): string {
-  const normalized = teamIdentity(value);
+function normalizeClubSearch(value: string | null | undefined): string {
+  // Provider catalogues can omit optional display names; a missing label must
+  // never crash the React render while the user types a club search.
+  const normalized = teamIdentity(typeof value === "string" ? value : "");
   const aliases: Record<string, string> = {
     "man city": "manchester city", "manchester city": "manchester city",
     "barca": "barcelona", "barcelona": "barcelona",
@@ -540,23 +542,23 @@ export default function App() {
     try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
     let connectivityTimer = 0;
+    let connectivityConfirmTimer = 0;
     const update = () => {
-      // iOS Safari can briefly alternate online/offline while its radio reconnects.
-      // Wait for a stable state so transient events do not refetch every page.
+      // iOS Safari can emit several online/offline events during a radio handoff.
+      // Cancel BOTH pending samples: an older confirmation must not overwrite a
+      // newer event and trigger unnecessary data reloads while a page is open.
       window.clearTimeout(connectivityTimer);
+      window.clearTimeout(connectivityConfirmTimer);
       connectivityTimer = window.setTimeout(() => {
         const firstSample = navigator.onLine;
-        // iOS Safari may emit short online/offline flaps while its radio changes
-        // networks. Confirm the state twice before page-level data effects run.
-        window.setTimeout(() => {
+        connectivityConfirmTimer = window.setTimeout(() => {
           const connected = navigator.onLine;
           if (firstSample !== connected || onlineRef.current === connected) return;
           onlineRef.current = connected;
           setOnline(connected);
-          // Revalidate the server session only after a stable return online.
           if (connected) setReconnectNonce((value) => value + 1);
-        }, 650);
-      }, 3500);
+        }, 1200);
+      }, 4500);
     };
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
@@ -599,6 +601,7 @@ export default function App() {
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
     return () => {
       window.clearTimeout(connectivityTimer);
+      window.clearTimeout(connectivityConfirmTimer);
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
@@ -1162,8 +1165,8 @@ export default function App() {
       return () => { cancelled = true; };
     }
     if (!online) {
-      setMarketMatches([]);
-      setOddsCoverage(null);
+      // Keep the last verified fixture catalogue and bookmaker coverage visible
+      // during temporary iOS network changes; reconnecting must not blank the page.
       setPicksLoading(false);
       const savedAt = restoreCachedPicks();
       if (savedAt) {
@@ -2438,7 +2441,7 @@ export default function App() {
         <div className="picks-controls">
            <label>Sport<select value={picksSport} onChange={event=>{setPicksSport(event.target.value);setPicksLeague("all");setPicks([]);setPicksWatchlist([]);}}>{SPORT_CATALOG.filter(sport=>LOCAL_PREDICTION_SPORTS.has(sport.slug)).map(sport=><option key={sport.slug} value={sport.slug}>{sport.name}</option>)}</select></label>
            <label>Championnat / compétition<select value={picksLeague} onChange={event=>setPicksLeague(event.target.value)}><option value="all">Toutes les compétitions disponibles</option>{picksCompetitions.map(competition=><option key={competition.id} value={competition.id}>{competition.name}{competition.country?" · "+competition.country:""}</option>)}</select>{picksCompetitionsLoading&&<small>Chargement des championnats…</small>}{!picksCompetitionsLoading&&!picksCompetitions.length&&<small>Les compétitions apparaîtront dès que les calendriers seront synchronisés.</small>}</label>
-          <button onClick={() => {
+          <button type="button" onClick={() => {
             setPicksError(""); setPicksLoading(true);
             const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
             fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague)+"&refresh=1",{cache:"no-store"})
@@ -2489,7 +2492,7 @@ export default function App() {
             <span className="bookmaker-match-summary"><b>{match.bookmakerOdds!=null?match.bookmakerOdds.toFixed(2):"Voir les marchés"}</b><small>{match.bookmakerName||"Cote bookmaker non reçue"}</small></span><i aria-hidden="true">›</i>
           </button>)}
           {!filteredMarketMatches.length&&<div className="empty-state">{marketTeamQuery.trim()?"Aucune rencontre trouvée pour « "+marketTeamQuery.trim()+" » dans les prochains jours. Essaie le nom complet du club ou une autre compétition.":"Aucune rencontre à venir n’est disponible pour ce sport et cette compétition. Actualise la liste ou choisis une autre compétition."}</div>}
-          {filteredMarketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(filteredMarketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(filteredMarketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(marketMatches.length/25)-1}>Suivant</button></div>}
+          {filteredMarketMatches.length>25&&<div className="bookmaker-pagination"><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.max(0,page-1))} disabled={marketMatchesPage===0}>Précédent</button><span>Page {marketMatchesPage+1} / {Math.ceil(filteredMarketMatches.length/25)}</span><button type="button" onClick={()=>setMarketMatchesPage(page=>Math.min(Math.ceil(filteredMarketMatches.length/25)-1,page+1))} disabled={marketMatchesPage>=Math.ceil(filteredMarketMatches.length/25)-1}>Suivant</button></div>}
         </div>}
         {bookmakerDetailMatch && createPortal(
           <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)closeBookmakerOdds();}}>

@@ -2499,9 +2499,11 @@ export default function App() {
                           // Only show probabilities actually returned by the M Sports model.
                           // Bookmaker-implied probabilities must never masquerade as model analysis.
                           const directMarketProbability=value.modelProbabilityPct;
-                          const rawProbability=directMarketProbability!==undefined?directMarketProbability:(side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null);
-                          const modelProbability=rawProbability!==null&&rawProbability!==undefined&&Number.isFinite(Number(rawProbability))
-                            ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
+                          const fallbackProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                          const modelProbability=directMarketProbability!==undefined&&directMarketProbability!==null&&Number.isFinite(Number(directMarketProbability))
+                            ?Number(directMarketProbability)
+                            :fallbackProbability!==null&&Number.isFinite(Number(fallbackProbability))
+                              ?(Number(fallbackProbability)>=0&&Number(fallbackProbability)<=1?Number(fallbackProbability)*100:Number(fallbackProbability)):null;
                           const band=oddsProbabilityBand(modelProbability);
                           const probabilityTitle=modelProbability===null
                             ?"M Sports n'a pas encore de modèle validé pour cette sélection."

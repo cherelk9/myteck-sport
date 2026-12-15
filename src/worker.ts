@@ -133,7 +133,8 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
     endpoint.searchParams.set("from", from);
     endpoint.searchParams.set("to", to);
     endpoint.searchParams.set("statusId", "0");
-    endpoint.searchParams.set("hasOdds", "true");
+     endpoint.searchParams.set("hasOdds", "true");
+     endpoint.searchParams.set("language", "fr");
     endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
     const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 6000);
     if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
@@ -153,8 +154,8 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
       strHomeTeam: home,
       strAwayTeam: away,
       start_time: startTime,
-      strLeague: String(row.competitionName ?? row.leagueName ?? row.tournamentName ?? "Compétition bookmaker"),
-      competition_id: String(row.competitionId ?? row.leagueId ?? row.competitionName ?? "OddsPapi"),
+       strLeague: String(row.tournamentName ?? row.tournamentSlug ?? row.categoryName ?? row.leagueName ?? row.competitionName ?? "Compétition bookmaker"),
+       competition_id: String(row.tournamentId ?? row.tournamentSlug ?? row.competitionId ?? row.leagueId ?? row.tournamentName ?? "OddsPapi"),
       home_team_id: String(row.participant1Id ?? home),
       away_team_id: String(row.participant2Id ?? away),
       strStatus: "Not Started",
@@ -1242,18 +1243,41 @@ export default {
           if (!fixtureRows.length) throw error;
           console.warn("D1 fixture catalogue unavailable; serving verified Neon rows", sport, String(error));
         }
-        // Union by stable fixture ID. Neon wins duplicate IDs; D1-only rows are preserved.
-        const mergedFixtures = new Map(legacyFixtures.map(row => [row.id, row]));
-        for (const row of fixtureRows) mergedFixtures.set(row.id, row);
+        // Union by stable fixture ID, then merge cross-provider duplicates by teams and local match date.
+         const mergedFixtures = new Map(legacyFixtures.map(row => [row.id, row]));
+         for (const row of fixtureRows) mergedFixtures.set(row.id, row);
          const providerPriority = (provider: string) => /OddsPapi/i.test(provider) ? 0 : /API[- ]?SPORTS/i.test(provider) ? 1 : /ESPN/i.test(provider) ? 2 : 3;
+         const competitionPriority = (fixture: typeof fixtureRows[number]) => {
+           const competition = normalizeOddsName(fixture.competition || "");
+           const teams = normalizeOddsName(fixture.home_team + " " + fixture.away_team);
+           const label = competition + " " + teams;
+           if (/\b(srl|virtual|simulated|simulation|esoccer|efootball)\b/.test(label)) return 5;
+           if (/\b(reserve|reserves|youth|u 17|u 18|u 19|u 20|u 21|u 23)\b/.test(label)) return 4;
+           if (/premier league|la liga|serie a|bundesliga|ligue 1|carabao|fa cup|copa del rey|champions league|europa league|nba|euroleague|euro cup|wnba|nca a|world cup|africa cup|copa america/.test(competition)) return 0;
+           return 1;
+         };
          const uniqueFixtures = new Map<string, typeof fixtureRows[number]>();
          const providerOrdered = [...mergedFixtures.values()].sort((left,right)=>providerPriority(left.provider)-providerPriority(right.provider));
          for (const fixture of providerOrdered) {
            const identity = [sport, teamIdentity(fixture.home_team), teamIdentity(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
-           if (!uniqueFixtures.has(identity)) uniqueFixtures.set(identity, fixture);
+           const existing = uniqueFixtures.get(identity);
+           if (!existing) {
+             uniqueFixtures.set(identity, fixture);
+             continue;
+           }
+           const preferred = providerPriority(existing.provider) <= providerPriority(fixture.provider) ? existing : fixture;
+           const metadata = competitionPriority(fixture) < competitionPriority(existing) ? fixture : existing;
+           uniqueFixtures.set(identity, {
+             ...preferred,
+             competition: metadata.competition || preferred.competition,
+             competition_id: metadata.competition_id || preferred.competition_id,
+             providerFixtureId: preferred.providerFixtureId || existing.providerFixtureId || fixture.providerFixtureId
+           });
          }
-         fixtureRows = [...uniqueFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
-        const fixtures = { results: fixtureRows };
+         fixtureRows = [...uniqueFixtures.values()]
+           .sort((left,right)=>competitionPriority(left)-competitionPriority(right) || left.start_time.localeCompare(right.start_time))
+           .slice(0,500);
+         const fixtures = { results: fixtureRows };
         // Neon is the primary source for the active M Sports model. D1 is retained
         // as a compatibility fallback if Neon is unavailable or has no published
         // ratings for this discipline. The fixture catalogue remains in D1 for now.
@@ -1274,7 +1298,9 @@ export default {
         const ratingFor=(name:string)=> ratingRows.find(row=>teamIdentity(row.team_name)===teamIdentity(name));
         const legacyTerms:Record<string,string>={epl:"premier",championship:"championship",laliga:"liga",seriea:"serie",bundesliga:"bundes",ligue1:"ligue 1",mls:"mls",brasileirao:"brasile",worldcup:"world cup",aleague:"a-league",nba:"nba",wnba:"wnba",ncaab:"ncaa",mlb:"mlb",nhl:"nhl",cricket:"",tennis:"",nrl:""};
         const term=legacyTerms[league];
-        const candidates=(fixtures.results??[]).filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league));
+        const candidates=(fixtures.results??[])
+          .filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league))
+          .sort((left,right)=>competitionPriority(left)-competitionPriority(right) || left.start_time.localeCompare(right.start_time));
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
@@ -1846,7 +1872,7 @@ export default {
       const away = url.searchParams.get("away") || "";
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (oddsFixtureId && !/^[0-9]{1,16}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
       if (!fixtureId && !oddsFixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
       // FixtureOdds public demo remains available without an account or API key.
       const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
@@ -1902,7 +1928,7 @@ export default {
               if(!oddsRaw){
                 const oddsUrl=new URL("https://api.oddspapi.io/v4/odds");
                 oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
-                oddsUrl.searchParams.set("language","en"); oddsUrl.searchParams.set("verbosity","3");
+                 oddsUrl.searchParams.set("language","fr"); oddsUrl.searchParams.set("verbosity","3");
                 oddsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
                 const oddsResponse=await oddsFetch(oddsUrl.toString(),{headers:{Accept:"application/json"}},3500);
                 if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
@@ -1910,11 +1936,11 @@ export default {
                 await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
               }
               const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
-              const marketsCacheKey="oddspapi:markets:v1:en";
+               const marketsCacheKey="oddspapi:markets:v1:fr";
               let marketsRaw=await env.CACHE.get(marketsCacheKey);
               if(!marketsRaw){
                 const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
-                marketsUrl.searchParams.set("language","en");
+                 marketsUrl.searchParams.set("language","fr");
                 marketsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
                 const marketsResponse=await oddsFetch(marketsUrl.toString(),{headers:{Accept:"application/json"}},2500);
                 if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);

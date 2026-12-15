@@ -1580,7 +1580,7 @@ export default function App() {
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
        if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {
          const oddsFixtureId = String(selected.providerFixtureId).replace(new RegExp("^" + selected.sport + ":"), "");
-         if (/^[0-9]{1,16}$/.test(oddsFixtureId)) params.set("oddsFixture", oddsFixtureId);
+         if (/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) params.set("oddsFixture", oddsFixtureId);
        }
       const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: controller.signal });
       const raw = await response.text();

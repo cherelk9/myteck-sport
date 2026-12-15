@@ -4,6 +4,7 @@ import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, i
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -4012,7 +4013,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   const fixtures: NeonHistoricalFixture[] = [];
   let processedSeasons = 0;
   for (const season of seasons) {
-    const currentSeason = season === seasons[0];
+    const cacheTtls = getOpenFootballCacheTtls(season, currentSeason);
     const seasonKey = "m-sports:neon-openfootball:imported:v2:" + season;
     if (await env.CACHE.get(seasonKey)) continue;
     let successfulFiles = 0;
@@ -4031,7 +4032,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
           if (!response.ok) continue;
           const raw = await response.text();
           try { payload = JSON.parse(raw); } catch { continue; }
-          await env.CACHE.put(dataKey, raw, { expirationTtl: currentSeason ? 6 * 3600 : 180 * 86400 }).catch(() => undefined);
+          await env.CACHE.put(dataKey, raw, { expirationTtl: cacheTtls.dataTtlSeconds }).catch(() => undefined);
         }
         const rows = parseOpenFootballSeason(season, league, payload);
         fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
@@ -4041,7 +4042,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
       }
     }
     if (successfulFiles > 0) {
-      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: currentSeason ? 6 * 3600 : 365 * 86400 }).catch(() => undefined);
+      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: cacheTtls.markerTtlSeconds }).catch(() => undefined);
       processedSeasons += 1;
     }
     if (processedSeasons >= 2) break;
@@ -4161,9 +4162,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
 }
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
-  if (!env.NEON_DATABASE_URL) {
-    throw new Error("NEON_DATABASE_URL is required. M Sports training never falls back to D1.");
-  }
+  requireNeonTrainingDatabase(env.NEON_DATABASE_URL);
   await runNeonMSportsTraining(env, syncSport, refreshHistory);
 }
 

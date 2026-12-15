@@ -149,6 +149,9 @@ describe("cross-provider team identity matching", () => {
   it("matches harmless club-name variants without merging different clubs", () => {
     expect(teamIdentity("FC Barcelona")).toBe(teamIdentity("Barcelona"));
     expect(teamIdentity("Manchester City FC")).toBe(teamIdentity("Manchester City"));
+    expect(teamIdentity("Manchester City (ENG)")).toBe(teamIdentity("Manchester City FC"));
+    expect(teamIdentity("FC Barcelona (ESP)")).toBe(teamIdentity("Barcelona"));
+    expect(teamIdentity("Bradford City AFC")).toBe(teamIdentity("Bradford City"));
     expect(teamIdentity("Barcelona SC")).not.toBe(teamIdentity("FC Barcelona"));
   });
 });

@@ -1146,8 +1146,24 @@ export default {
         if (!subscription?.endpoint?.startsWith("https://") || !subscription.keys?.p256dh || !subscription.keys?.auth) {
           return Response.json({ error: "Abonnement push invalide." }, { status: 400, headers: JSON_HEADERS });
         }
-        await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
-          .bind(subscription.endpoint, JSON.stringify(subscription)).run();
+        const serialized = JSON.stringify(subscription);
+        if (env.NEON_DATABASE_URL) {
+          const sql = neon(env.NEON_DATABASE_URL);
+          await sql`INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at)
+            VALUES (${subscription.endpoint}, ${serialized}, CURRENT_TIMESTAMP::text)
+            ON CONFLICT (endpoint) DO UPDATE SET subscription_json = EXCLUDED.subscription_json, last_seen_at = CURRENT_TIMESTAMP::text`;
+          // D1 remains a secondary mirror. Push delivery no longer depends on D1
+          // read availability or its daily free-tier row-read allowance.
+          try {
+            await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
+              .bind(subscription.endpoint, serialized).run();
+          } catch (mirrorError) {
+            console.warn("Push subscription D1 mirror deferred; Neon is authoritative", String(mirrorError));
+          }
+        } else {
+          await env.DB.prepare("INSERT INTO push_subscriptions (endpoint, subscription_json, last_seen_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET subscription_json = excluded.subscription_json, last_seen_at = CURRENT_TIMESTAMP")
+            .bind(subscription.endpoint, serialized).run();
+        }
         return Response.json({ ok: true }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Impossible d'enregistrer cet appareil." }, { status: 400, headers: JSON_HEADERS });
@@ -1158,8 +1174,6 @@ export default {
       try {
         const email = await authenticatedEmail(request, env);
         if (!email) return Response.json({ error: "Connecte-toi pour tester les notifications de cet appareil." }, { status: 401, headers: JSON_HEADERS });
-        const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM push_subscriptions").first<{ count: number }>();
-        if (!count?.count) return Response.json({ error: "Aucun téléphone n’est encore enregistré pour les notifications." }, { status: 409, headers: JSON_HEADERS });
         const delivery = await sendSportPush(env, {
           id: "push-test-" + crypto.randomUUID(),
           title: "MYTECK SPORT",
@@ -1177,7 +1191,17 @@ export default {
       try {
         const body = await request.json() as { endpoint?: string };
         if (!body.endpoint?.startsWith("https://")) return Response.json({ error: "Abonnement invalide." }, { status: 400, headers: JSON_HEADERS });
-        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+        if (env.NEON_DATABASE_URL) {
+          const sql = neon(env.NEON_DATABASE_URL);
+          await sql`DELETE FROM push_subscriptions WHERE endpoint = ${body.endpoint}`;
+          try {
+            await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+          } catch (mirrorError) {
+            console.warn("Push subscription D1 deletion mirror deferred", String(mirrorError));
+          }
+        } else {
+          await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(body.endpoint).run();
+        }
         return Response.json({ ok: true }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Impossible de désactiver cet appareil." }, { status: 400, headers: JSON_HEADERS });
@@ -2867,8 +2891,25 @@ function feedIsLive(status: string): boolean {
 async function sendSportPush(env: Env, notification: { id: string; title: string; message: string; href: string }): Promise<{ sent: number; failed: number; expired: number }> {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return { sent: 0, failed: 0, expired: 0 };
   const vapid: VapidKeys = { subject: env.VAPID_SUBJECT, publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY };
-  const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
-  const outcomes = await Promise.all((rows.results ?? []).map(async (row) => {
+  let subscriptions: Array<{ endpoint: string; subscription_json: string }> = [];
+  if (env.NEON_DATABASE_URL) {
+    try {
+      const sql = neon(env.NEON_DATABASE_URL);
+      const rows = await sql`SELECT endpoint, subscription_json FROM push_subscriptions`;
+      subscriptions = rows.map((row) => ({
+        endpoint: String(row.endpoint),
+        subscription_json: String(row.subscription_json)
+      }));
+    } catch (neonError) {
+      console.error("Neon push subscription read failed; trying D1 fallback", String(neonError));
+      const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+      subscriptions = rows.results ?? [];
+    }
+  } else {
+    const rows = await env.DB.prepare("SELECT endpoint, subscription_json FROM push_subscriptions").all<{ endpoint: string; subscription_json: string }>();
+    subscriptions = rows.results ?? [];
+  }
+  const outcomes = await Promise.all(subscriptions.map(async (row) => {
     try {
       const subscription = JSON.parse(row.subscription_json) as WebPushSubscription;
       const payload = await buildPushPayload({

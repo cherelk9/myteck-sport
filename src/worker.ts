@@ -106,6 +106,51 @@ function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, awa
   const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
+
+async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forceRefresh = false): Promise<FeedMatch[]> {
+  if (!env.ODDSPAPI_API_KEY || !ODDS_PAPI_SPORT_IDS[sport]) return [];
+  const localMidnight = Date.parse(date + "T00:00:00+01:00");
+  if (!Number.isFinite(localMidnight)) return [];
+  const from = new Date(localMidnight).toISOString();
+  const to = new Date(localMidnight + 24 * 60 * 60 * 1000 - 1000).toISOString();
+  const cacheKey = "oddspapi:schedule:v1:" + sport + ":" + date;
+  let raw = forceRefresh ? null : await env.CACHE.get(cacheKey);
+  if (!raw) {
+    const endpoint = new URL("https://api.oddspapi.io/v4/fixtures");
+    endpoint.searchParams.set("sportId", String(ODDS_PAPI_SPORT_IDS[sport]));
+    endpoint.searchParams.set("from", from);
+    endpoint.searchParams.set("to", to);
+    endpoint.searchParams.set("statusId", "0");
+    endpoint.searchParams.set("hasOdds", "true");
+    endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
+    const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 6000);
+    if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
+    const payload = await response.json() as unknown;
+    raw = JSON.stringify(Array.isArray(payload) ? payload : []);
+    await env.CACHE.put(cacheKey, raw, { expirationTtl: 600 }).catch(() => undefined);
+  }
+  const rows = JSON.parse(raw) as Array<Record<string, unknown>>;
+  return rows.flatMap(row => {
+    const fixtureId = String(row.fixtureId ?? row.id ?? "").trim();
+    const home = String(row.participant1Name ?? row.participant1ShortName ?? "").trim();
+    const away = String(row.participant2Name ?? row.participant2ShortName ?? "").trim();
+    const startTime = String(row.startTime ?? row.start_time ?? "").trim();
+    if (!fixtureId || !home || !away || !startTime) return [];
+    return [{
+      idEvent: fixtureId,
+      strHomeTeam: home,
+      strAwayTeam: away,
+      start_time: startTime,
+      strLeague: String(row.competitionName ?? row.leagueName ?? row.tournamentName ?? "Compétition bookmaker"),
+      competition_id: String(row.competitionId ?? row.leagueId ?? row.competitionName ?? "OddsPapi"),
+      home_team_id: String(row.participant1Id ?? home),
+      away_team_id: String(row.participant2Id ?? away),
+      strStatus: "Not Started",
+      home_score: null,
+      away_score: null
+    } as unknown as FeedMatch];
+  });
+}
 function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions: Array<Record<string, unknown>>): Array<{name:string;bets:Array<{name:string;updatedAt:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> {
   const all=payload.bookmakerOdds&&typeof payload.bookmakerOdds==="object"?payload.bookmakerOdds as Record<string,unknown>:{};
   const definitions=new Map(marketDefinitions.map(item=>[String(item.marketId),item]));
@@ -1185,11 +1230,11 @@ export default {
         // Union by stable fixture ID. Neon wins duplicate IDs; D1-only rows are preserved.
         const mergedFixtures = new Map(legacyFixtures.map(row => [row.id, row]));
         for (const row of fixtureRows) mergedFixtures.set(row.id, row);
-         const providerPriority = (provider: string) => /API[- ]?SPORTS/i.test(provider) ? 0 : /ESPN/i.test(provider) ? 1 : 2;
+         const providerPriority = (provider: string) => /OddsPapi/i.test(provider) ? 0 : /API[- ]?SPORTS/i.test(provider) ? 1 : /ESPN/i.test(provider) ? 2 : 3;
          const uniqueFixtures = new Map<string, typeof fixtureRows[number]>();
          const providerOrdered = [...mergedFixtures.values()].sort((left,right)=>providerPriority(left.provider)-providerPriority(right.provider));
          for (const fixture of providerOrdered) {
-           const identity = [sport, normalizeOddsName(fixture.home_team), normalizeOddsName(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
+           const identity = [sport, teamIdentity(fixture.home_team), teamIdentity(fixture.away_team), String(fixture.start_time).slice(0,10)].join("|");
            if (!uniqueFixtures.has(identity)) uniqueFixtures.set(identity, fixture);
          }
          fixtureRows = [...uniqueFixtures.values()].sort((left,right)=>left.start_time.localeCompare(right.start_time)).slice(0,500);
@@ -3251,16 +3296,16 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
     const rawFixtureId = feedText(fixture.idEvent ?? fixture.id ?? fixture.eventId ?? fixture.fixture_id, "").trim();
     const teams = feedTeams(fixture);
     if (!rawFixtureId || teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") continue;
-    // ESPN IDs are only unique inside an ESPN sport namespace, while our D1 unique keys are provider-wide.
-    const fixtureId = provider === "ESPN" ? sport + ":" + rawFixtureId : rawFixtureId;
+    // ESPN and OddsPapi IDs may be scoped to a sport, while D1 provider keys are provider-wide.
+    const fixtureId = provider === "ESPN" || provider === "OddsPapi" ? sport + ":" + rawFixtureId : rawFixtureId;
     const competitionName = feedText(fixture.competition ?? fixture.strLeague ?? fixture.league, "Compétition non précisée").slice(0, 160);
     const rawCompetitionProviderId = feedText(fixture.competition_id ?? fixture.idLeague ?? fixture.league_id, competitionName).slice(0, 120);
-    const competitionProviderId = provider === "ESPN" ? sport + ":" + rawCompetitionProviderId : rawCompetitionProviderId;
+    const competitionProviderId = provider === "ESPN" || provider === "OddsPapi" ? sport + ":" + rawCompetitionProviderId : rawCompetitionProviderId;
     const competitionId = sport + ":" + provider + ":competition:" + competitionProviderId;
     const rawHomeProviderId = feedText(fixture.home_team_id ?? fixture.idHomeTeam ?? fixture.homeTeamId, teams.home).slice(0, 120);
     const rawAwayProviderId = feedText(fixture.away_team_id ?? fixture.idAwayTeam ?? fixture.awayTeamId, teams.away).slice(0, 120);
-    const homeProviderId = provider === "ESPN" ? sport + ":" + rawHomeProviderId : rawHomeProviderId;
-    const awayProviderId = provider === "ESPN" ? sport + ":" + rawAwayProviderId : rawAwayProviderId;
+    const homeProviderId = provider === "ESPN" || provider === "OddsPapi" ? sport + ":" + rawHomeProviderId : rawHomeProviderId;
+    const awayProviderId = provider === "ESPN" || provider === "OddsPapi" ? sport + ":" + rawAwayProviderId : rawAwayProviderId;
     const homeId = sport + ":" + provider + ":team:" + homeProviderId;
     const awayId = sport + ":" + provider + ":team:" + awayProviderId;
     const dateValue = feedText(fixture.start_time ?? fixture.dateEvent ?? fixture.date ?? fixture.date_utc, "");
@@ -3367,7 +3412,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const teams = feedTeams(event);
       if (teams.home === "Équipe à confirmer" || teams.away === "Équipe à confirmer") return false;
       const kickoff = feedText(event.start_time ?? event.dateEvent ?? event.date ?? event.date_utc, date).slice(0, 10);
-      const key = [normalizeOddsName(teams.home), normalizeOddsName(teams.away), kickoff].join("|");
+      const key = [teamIdentity(teams.home), teamIdentity(teams.away), kickoff].join("|");
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -3384,9 +3429,14 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     let provider = "Sources sportives";
     try {
       let apiSportsEvents: FeedMatch[] = [];
+      let oddsPapiEvents: FeedMatch[] = [];
       let espnEvents: FeedMatch[] = [];
       let dailyEvents: FeedMatch[] = [];
 
+      if ((sport === "football" || sport === "basketball") && env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
+        try { oddsPapiEvents = await fetchOddsPapiSchedule(env, sport, date, forceRefresh); }
+        catch (error) { console.warn("OddsPapi fixture schedule sync failed", sport, error); }
+      }
       // Full daily fixtures are ingested for the two sports most used in bookmaker markets.
       if (sport === "football" && env.API_SPORTS_KEY) {
         try { apiSportsEvents = await fetchApiSportsFootball(env, date, date); }
@@ -3400,23 +3450,23 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
-      // TheSportsDB is a free supplemental source (up to three events), not the only source.
-      // Merge it with ESPN/API-SPORTS so one source returning a single fixture cannot hide others.
-      try {
-        const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-        const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
-        if (response.ok) {
-          const payload = await response.json() as { events?: FeedMatch[] | null };
-          dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
-        }
-      } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
-
-
+      if (sport === "football" || sport === "basketball" || (!apiSportsEvents.length && !espnEvents.length)) {
+        // TheSportsDB free demo returns at most three events; use it as a supplement/fallback.
+        try {
+          const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+          const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
+          if (response.ok) {
+            const payload = await response.json() as { events?: FeedMatch[] | null };
+            dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+          }
+        } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
+      }
+      if (oddsPapiEvents.length) await persistProviderFixtures(env, sport, "OddsPapi", oddsPapiEvents);
       if (apiSportsEvents.length) await persistProviderFixtures(env, sport, "API-SPORTS", apiSportsEvents);
       if (espnEvents.length) await persistProviderFixtures(env, sport, "ESPN", espnEvents);
       if (dailyEvents.length) await persistProviderFixtures(env, sport, "TheSportsDB", dailyEvents);
-      const events = dedupe([...apiSportsEvents, ...espnEvents, ...dailyEvents]);
-      const providers = [apiSportsEvents.length ? "API-SPORTS" : "", espnEvents.length ? "ESPN" : "", dailyEvents.length ? "TheSportsDB" : ""].filter(Boolean);
+      const events = dedupe([...oddsPapiEvents, ...apiSportsEvents, ...espnEvents, ...dailyEvents]);
+      const providers = [oddsPapiEvents.length ? "OddsPapi" : "", apiSportsEvents.length ? "API-SPORTS" : "", espnEvents.length ? "ESPN" : "", dailyEvents.length ? "TheSportsDB" : ""].filter(Boolean);
       provider = providers.join(" + ") || "Sources sportives";
       await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 1800 });
 
@@ -4214,7 +4264,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
-      const initialSyncKey = "sports-scheduler:initial-fixtures-v3";
+      const initialSyncKey = "sports-scheduler:initial-fixtures-v4";
       if (!(await this.env.CACHE.get(initialSyncKey))) {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });

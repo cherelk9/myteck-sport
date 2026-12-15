@@ -9,24 +9,32 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerMarketKind("Score correct temps réglementaire")).toBe("correct-score");
     expect(bookmakerSelectionLabel("1-0", home, away, "Score correct temps réglementaire")).toBe("1 – 0");
     expect(bookmakerSelectionLabel("2:1", home, away, "Correct Score")).toBe("2 – 1");
-    expect(bookmakerSelectionLabel(home, home, away, "Correct Score")).toBe("Score exact non communiqué");
+    expect(bookmakerSelectionLabel(home, home, away, "Correct Score")).toBe("Score unavailable");
   });
 
   it("maps first-half result outcomes to the correct home/draw/away identities", () => {
     const market = "Résultat première mi-temps";
     expect(bookmakerMarketKind(market)).toBe("three-way");
     expect(bookmakerSelectionLabel(home, home, away, market)).toBe("1 · Chiangrai United");
-    expect(bookmakerSelectionLabel("Draw", home, away, market)).toBe("X · Match nul");
+    expect(bookmakerSelectionLabel("Draw", home, away, market)).toBe("X · Draw");
     expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
   });
 
-  it("preserves the bookmaker market name verbatim in English", () => {
+  it("preserves English provider labels and normalizes known French market translations", () => {
     expect(bookmakerMarketLabel("Over/Under 1st Half")).toBe("Over/Under 1st Half");
     expect(bookmakerMarketLabel("European Handicap")).toBe("European Handicap");
     expect(bookmakerMarketLabel("Correct Score")).toBe("Correct Score");
+    expect(bookmakerMarketLabel("Score correct temps réglementaire")).toBe("Correct Score (Full Time)");
+    expect(bookmakerMarketLabel("Handicap européen")).toBe("European Handicap");
+    expect(bookmakerMarketLabel("Résultat première mi-temps")).toBe("1st Half Result");
+    expect(bookmakerMarketLabel("Plus ou moins")).toBe("Over/Under");
+    expect(bookmakerMarketKind("Plus ou moins")).toBe("totals");
+    expect(bookmakerMarketLabel("Temps réglementaire")).toBe("Full Time");
     expect(bookmakerMarketLabel("First Half Result")).toBe("First Half Result");
     expect(bookmakerSelectionLabel("Over 1.5", home, away, "Over/Under 1st Half")).toBe("Over 1.5");
     expect(bookmakerSelectionLabel("Under 2.5", home, away, "Total Goals")).toBe("Under 2.5");
+    expect(bookmakerSelectionLabel("Yes", home, away, "Both Teams To Score")).toBe("Yes · Both Teams To Score");
+    expect(bookmakerSelectionLabel("No", home, away, "Both Teams To Score")).toBe("No · At Least One Team Fails To Score");
   });
 
   it("does not guess a side from a partial team-name fragment", () => {

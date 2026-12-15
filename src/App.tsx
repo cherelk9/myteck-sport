@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes } from "./bookmakerDisplay";
+import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, type OddsSide } from "./bookmakerDisplay";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -123,6 +123,36 @@ const bookmakerBadgeCache = new Map<string, string>();
 
 function bookmakerTeamKey(name: string): string {
   return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function bookmakerMarketSection(label: string): string {
+  const value = normalizeOddsOutcome(bookmakerMarketLabel(label));
+  if (/correct score|score correct|score exact/.test(value)) return "Correct Score";
+  if (/first half result|1st half result|resultat premiere mi temps|resultat 1ere mi temps/.test(value)) return "First Half Result";
+  if (/first half|1st half|premiere mi temps|1ere mi temps/.test(value)) return "Goals · First Half";
+  if (/second half result|2nd half result|resultat deuxieme mi temps|resultat seconde mi temps|resultat 2e mi temps/.test(value)) return "Second Half Result";
+  if (/second half|2nd half|deuxieme mi temps|seconde mi temps|2e mi temps/.test(value)) return "Goals · Second Half";
+  if (/corner/.test(value)) return "Corners";
+  if (/card/.test(value)) return "Cards";
+  if (/handicap/.test(value)) return "Handicap";
+  if (/over under|total goals|goals|team total|btts|both teams to score/.test(value)) return "Goals · Full Match";
+  if (/full time|match result|match winner|1x2|moneyline|money line|winner/.test(value)) return "Full Time Result";
+  return "Other Markets";
+}
+
+function bookmakerSelectionTeamSide(selection: string, market: string, home: string, away: string): OddsSide | null {
+  const outcome = oddsOutcomeSide(selection, home, away);
+  if (outcome) return outcome;
+  const marketValue = normalizeOddsOutcome(market);
+  const selectionValue = normalizeOddsOutcome(selection);
+  const combined = marketValue + " " + selectionValue;
+  const homeKey = bookmakerTeamKey(home);
+  const awayKey = bookmakerTeamKey(away);
+  if (homeKey.length > 2 && (" " + combined + " ").includes(" " + homeKey + " ")) return "home";
+  if (awayKey.length > 2 && (" " + combined + " ").includes(" " + awayKey + " ")) return "away";
+  if (/\b(home|home team)\b/.test(combined) && /(team total|team goals|team corners|to score|to win)/.test(combined)) return "home";
+  if (/\b(away|away team)\b/.test(combined) && /(team total|team goals|team corners|to score|to win)/.test(combined)) return "away";
+  return null;
 }
 
 function BookmakerTeamCrest({ name, sport, logo }: { name: string; sport: string; logo?: string }) {
@@ -2447,34 +2477,49 @@ export default function App() {
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
                  <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>
-                {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
-                  <h3>{bookmaker.name}</h3>
-                  {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
-                    <div className="bookmaker-market-heading"><b>{bookmakerMarketLabel(bet.name)}</b></div>
-                    <div className={"bookmaker-market-values "+bookmakerMarketKind(bet.name)+" "+(bet.values.length===2?"two-outcomes":bet.values.length===3?"three-outcomes":"many-outcomes")}>{sortBookmakerOutcomes(bet.values,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name).map((value,valueIndex)=>{
-                      const market=normalizeOddsOutcome(bet.name);
-                      const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
-                        && !/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning|player|team total)/.test(market);
-                      const side=outcomeMarket?oddsOutcomeSide(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam):null;
-                       const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                       const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
-                         ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
-                       const impliedTotal=bet.values.reduce((sum,item)=>sum+(Number.isFinite(item.odd)&&item.odd>1?1/item.odd:0),0);
-                       const impliedProbability=Number.isFinite(value.odd)&&value.odd>1&&impliedTotal>0?(1/value.odd)/impliedTotal*100:null;
-                       const probability=modelProbability??impliedProbability;
-                       const band=oddsProbabilityBand(probability);
-                       const probabilityTitle=probability===null?"Probabilité indisponible":modelProbability!==null
-                         ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
-                         :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
-                      return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{bookmakerSelectionLabel(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
-                        <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
-                        <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
-                        {value.suspended&&<em>Suspendue</em>}
-                      </div>;
-                    })}</div>
-                  </section>)}
-                </article>)}
+                {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=>{
+                  const groups = new Map<string, typeof bookmaker.bets>();
+                  bookmaker.bets.forEach(bet=>{
+                    const section=bookmakerMarketSection(bet.name);
+                    const current=groups.get(section)||[];
+                    current.push(bet);
+                    groups.set(section,current);
+                  });
+                  return <article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
+                    <h3>{bookmaker.name}</h3>
+                    {Array.from(groups.entries()).map(([section,bets])=><section className="bookmaker-market-section" key={section}>
+                      <h4 className="bookmaker-market-section-title">{section}</h4>
+                      {bets.map((bet,betIndex)=><div className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
+                        <div className="bookmaker-market-heading"><b>{bookmakerMarketLabel(bet.name)}</b></div>
+                        <div className={"bookmaker-market-values "+bookmakerMarketKind(bet.name)+" "+(bet.values.length===2?"two-outcomes":bet.values.length===3?"three-outcomes":"many-outcomes")}>{sortBookmakerOutcomes(bet.values,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name).map((value,valueIndex)=>{
+                          const side=bookmakerMarketKind(bet.name)==="three-way"
+                            ?oddsOutcomeSide(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam)
+                            :bookmakerSelectionTeamSide(value.label,bet.name,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam);
+                          const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                          const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
+                            ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
+                          const impliedTotal=bet.values.reduce((sum,item)=>sum+(Number.isFinite(item.odd)&&item.odd>1?1/item.odd:0),0);
+                          const impliedProbability=Number.isFinite(value.odd)&&value.odd>1&&impliedTotal>0?(1/value.odd)/impliedTotal*100:null;
+                          const probability=modelProbability??impliedProbability;
+                          const band=oddsProbabilityBand(probability);
+                          const probabilityTitle=probability===null?"Probability unavailable":modelProbability!==null
+                            ?("M Sports estimated probability: "+probability.toFixed(1)+"%")
+                            :("Odds-implied probability: "+probability.toFixed(1)+"%");
+                          const selectionLabel=side==="home"?"Home":side==="away"?"Away":side==="draw"?"Draw":bookmakerSelectionLabel(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name);
+                          return <div className={"bookmaker-market-value"+(side?" has-team-crest":"")} key={value.label+valueIndex}>
+                            <span className="bookmaker-selection">
+                              {side&&side!=="draw"&&<BookmakerTeamCrest name={side==="home"?bookmakerDetailMatch.homeTeam:bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={(side==="home"?bookmakerDetailMatch.homeLogo:bookmakerDetailMatch.awayLogo)||teamLogo(bookmakerDetailMatch as Match,side)}/>}
+                              <span>{selectionLabel}</span>
+                            </span>
+                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{probability===null?"Probability unavailable":(modelProbability!==null?"M Sports · ":"Odds implied · ")+probability.toFixed(1)+"%"}</small>
+                            <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
+                            {value.suspended&&<em>Suspended</em>}
+                          </div>;
+                        })}</div>
+                      </div>)}
+                    </section>)}
+                  </article>;
+                })}
               </div>}
               <p className="bookmaker-sheet-footnote">Probabilités indicatives, non garanties · Écussons fournis par TheSportsDB.</p>
             </section>

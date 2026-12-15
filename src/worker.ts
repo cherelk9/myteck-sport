@@ -1430,6 +1430,7 @@ export default {
             return Response.json({ deleted: deleted.length, id }, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
+            await tombstoneSportNotificationIds(env, [id], "user_deleted", false);
             const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
             await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
               operationId: await stableOperationId("sport_notifications|delete|" + id), entity: "sport_notifications", rowKey: id, operation: "delete", payload: { id }
@@ -1467,7 +1468,8 @@ export default {
           if (!isTransientDatabaseFailure(error)) throw error;
           const ids = [...new Set(d1Ids)].sort();
           if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: false }, { headers: JSON_HEADERS });
-          const mutations = d1MutationsFor(ids);
+          await tombstoneSportNotificationIds(env, ids, "user_deleted", false);
+           const mutations = d1MutationsFor(ids);
           const operationId = await stableOperationId("sport_notifications|delete|all|" + ids.join("|"));
           await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
             mutations: mutations as unknown as D1FailoverStatement[],
@@ -2521,10 +2523,10 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
   await mutation.run();
 }
 
-async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string): Promise<void> {
+async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return;
-  if (env.NEON_DATABASE_URL) {
+  if (includeNeon && env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     await sql`INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
       SELECT event_key,id,NOW(),${reason} FROM sport_notifications

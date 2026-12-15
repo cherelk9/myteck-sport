@@ -124,13 +124,14 @@ function bookmakerTeamKey(name: string): string {
   return normalizeOddsOutcome(name).replace(/\\b(fc|cf|sc|ac|afc|club|deportivo|football club)\\b/g, " ").replace(/\\s+/g, " ").trim();
 }
 
-function BookmakerTeamCrest({ name, sport }: { name: string; sport: string }) {
-  const [src, setSrc] = useState("");
+function BookmakerTeamCrest({ name, sport, logo }: { name: string; sport: string; logo?: string }) {
+  const [src, setSrc] = useState(logo || "");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
     const key = bookmakerTeamKey(name);
     setFailed(false);
+    if (logo && /^https?:\\/\\//i.test(logo)) { setSrc(logo); return () => { active = false; }; }
     const supplied = bookmakerBadgeCache.get(key);
     if (supplied) { setSrc(supplied); return () => { active = false; }; }
     try {
@@ -166,7 +167,7 @@ function BookmakerTeamCrest({ name, sport }: { name: string; sport: string }) {
       } catch { if (active) setFailed(true); }
     }, 120);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [name, sport]);
+  }, [name, sport, logo]);
   return <span className="bookmaker-team-crest" aria-hidden="true">
     {src && !failed
       ? <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
@@ -2430,9 +2431,9 @@ export default function App() {
                 <div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div>
                 <button type="button" className="bookmaker-close-button" aria-label="Fermer" onClick={event=>{event.stopPropagation();closeBookmakerOdds();}}>×</button>
                 <div className="bookmaker-matchup">
-                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.homeTeam} sport={bookmakerDetailMatch.sport}/><b>{bookmakerDetailMatch.homeTeam}</b></div>
+                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.homeTeam} sport={bookmakerDetailMatch.sport} logo={teamLogo(bookmakerDetailMatch as Match,"home")}/><b>{bookmakerDetailMatch.homeTeam}</b></div>
                   <span className="bookmaker-versus">VS</span>
-                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport}/><b>{bookmakerDetailMatch.awayTeam}</b></div>
+                  <div className="bookmaker-team"><BookmakerTeamCrest name={bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={teamLogo(bookmakerDetailMatch as Match,"away")}/><b>{bookmakerDetailMatch.awayTeam}</b></div>
                 </div>
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>

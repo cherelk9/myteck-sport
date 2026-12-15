@@ -4235,10 +4235,14 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
+    const minute = now.getUTCMinutes();
+    const scheduleMinute = minute % 15;
+    const isScheduleWindow = scheduleMinute >= 1 && scheduleMinute <= 4;
+    let scheduleSyncRan = false;
     try {
       // Drain the durable D1 outbox on the recurring scheduler, not only when a
       // user opens the predictions page. Unregistered entities remain quarantined.
-      if (this.env.NEON_DATABASE_URL) {
+      if (this.env.NEON_DATABASE_URL && !isScheduleWindow) {
         try {
           const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
           const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
@@ -4264,11 +4268,18 @@ export class SportsScheduler extends DurableObject<Env> {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
-      const initialSyncKey = "sports-scheduler:initial-fixtures-v4";
-      if (!(await this.env.CACHE.get(initialSyncKey))) {
-        await syncScheduledFixtures(this.env);
-        await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
+      const initialFootballKey = "sports-scheduler:initial-football-v5";
+      const initialBasketballKey = "sports-scheduler:initial-basketball-v5";
+      if (!(await this.env.CACHE.get(initialFootballKey))) {
+        await syncScheduledFixtures(this.env, ["football"]);
+        await this.env.CACHE.put(initialFootballKey, "1", { expirationTtl: 7 * 86400 });
+        scheduleSyncRan = true;
+      } else if (!(await this.env.CACHE.get(initialBasketballKey))) {
+        await syncScheduledFixtures(this.env, ["basketball"]);
+        await this.env.CACHE.put(initialBasketballKey, "1", { expirationTtl: 7 * 86400 });
+        scheduleSyncRan = true;
       }
+      if (!scheduleSyncRan) {
       const nativeBootstrapKey = "m-sports:training:native-v7";
       const expandedHistoryBootstrapKey = "m-sports:training:openfootball-v3-bootstrap";
       const dedicatedModelsBootstrapKey = "m-sports:training:dedicated-models-neon-history-v3-bootstrap";
@@ -4295,24 +4306,33 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
       const minute = now.getUTCMinutes();
-      const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-      // Do not poll D1 every minute for an optional training request. The
-      // scheduled learning cycle below is the source of truth for automatic work.
-      if (minute % 5 === 0) await syncLiveEvents(this.env);
-      else if (minute % 15 === 1) await syncScheduledFixtures(this.env);
-      else if (minute === 16) await syncNewsEvents(this.env);
-      else if (minute === 6 && now.getUTCHours() % 3 === 0) {
-        // Train one sport every three hours. The eight dedicated profiles are
-        // each refreshed once per day, cutting repeated full-history D1 scans
-        // by about 3x while retaining a daily learning cycle.
-        const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
-        const dayKey = now.toISOString().slice(0, 10);
-        const learningKey = "m-sports:training:daily:" + dayKey + ":" + sport;
-        if (!(await this.env.CACHE.get(learningKey))) {
-          await runMSportsTraining(this.env, sport);
-          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 36 * 3600 });
+        const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
+        // Each schedule run handles exactly one sport to stay below the Workers subrequest limit.
+        if (minute % 5 === 0) await syncLiveEvents(this.env);
+        else if (scheduleMinute === 1) await syncScheduledFixtures(this.env, ["football"]);
+        else if (scheduleMinute === 2) await syncScheduledFixtures(this.env, ["basketball"]);
+        else if (scheduleMinute === 3) {
+          const rotatingSports = DAILY_SCHEDULE_SPORTS.filter(sport => sport !== "football" && sport !== "basketball");
+          const cursorKey = "sports-schedule:rotation-cursor-v2";
+          const cursor = Number(await this.env.CACHE.get(cursorKey).catch(() => "0") || "0") % Math.max(1, rotatingSports.length);
+          const sport = rotatingSports[cursor];
+          if (sport) {
+            await syncScheduledFixtures(this.env, [sport]);
+            await this.env.CACHE.put(cursorKey, String((cursor + 1) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
+          }
         }
-        if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
+        else if (scheduleMinute === 4) await syncNewsEvents(this.env);
+        else if (minute === 6 && now.getUTCHours() % 3 === 0) {
+          // Train one sport every three hours. The eight dedicated profiles are refreshed once per day.
+          const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];
+          const dayKey = now.toISOString().slice(0, 10);
+          const learningKey = "m-sports:training:daily:" + dayKey + ":" + sport;
+          if (!(await this.env.CACHE.get(learningKey))) {
+            await runMSportsTraining(this.env, sport);
+            await this.env.CACHE.put(learningKey, "1", { expirationTtl: 36 * 3600 });
+          }
+          if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
+        }
       }
     } catch (error) {
       console.error("Myteck Sport scheduler alarm failed", error);

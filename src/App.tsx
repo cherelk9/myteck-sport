@@ -1491,7 +1491,7 @@ export default function App() {
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) {
         params.set("fixture", selected.providerFixtureId);
       }
-      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store" });
+      const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: AbortSignal.timeout(16000) });
       const payload = await response.json() as NonNullable<typeof bookmakerDetail> & {error?:string};
       if (!response.ok && response.status !== 503) throw new Error(payload.error || payload.message || "Cotes indisponibles.");
       setBookmakerDetail(payload);
@@ -2187,7 +2187,7 @@ export default function App() {
         {bookmakerDetailMatch && <div className="bookmaker-detail-backdrop" role="presentation" onClick={event=>{if(event.target===event.currentTarget)setBookmakerDetailMatch(null);}}>
           <section className="bookmaker-detail-sheet" role="dialog" aria-modal="true" aria-label={"Cotes de "+bookmakerDetailMatch.game}>
             <header><div><small>MYTECK SPORT · COTES</small><h2>{bookmakerDetailMatch.game}</h2><p>{bookmakerDetailMatch.competition||"Rencontre"} · {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{dateStyle:"medium",timeStyle:"short"}):"Horaire à confirmer"}</p></div><button type="button" aria-label="Fermer" onClick={()=>setBookmakerDetailMatch(null)}>×</button></header>
-            {bookmakerDetailLoading&&<div className="empty-state">Récupération des marchés et des prix bookmaker…</div>}
+            {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><div className="bookmaker-loading-heading"><span className="bookmaker-loading-pulse"/> Recherche des cotes disponibles</div><div className="bookmaker-loading-track"><i/></div><div className="bookmaker-loading-grid">{[0,1,2].map(item=><div className="bookmaker-loading-card" key={item}><span/><span/><span/></div>)}</div><small>Les sources sont interrogées automatiquement. La fenêtre reste ouverte pendant la recherche.</small></div>}
             {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data">{bookmakerDetailError}<small>Les fournisseurs gratuits ne couvrent pas toutes les disciplines et compétitions. Aucun prix n'est inventé.</small></div>}
             {!bookmakerDetailLoading&&bookmakerDetail?.available&&<><div className="bookmaker-source-note">{bookmakerDetail.provider||"Source bookmaker"} · relevé {bookmakerDetail.fetchedAt?new Date(bookmakerDetail.fetchedAt).toLocaleString("fr-FR"):"à l'instant"}</div>
               <div className="bookmaker-probability-legend"><span><i className="bookmaker-probability-dot green"/> Favorable · ≥ 65 %</span><span><i className="bookmaker-probability-dot orange"/> Incertain · 45–64,9 %</span><span><i className="bookmaker-probability-dot red"/> Échec probable · &lt; 45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>

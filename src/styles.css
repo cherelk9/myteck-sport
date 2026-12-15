@@ -1527,3 +1527,21 @@ html,body,#root{width:100%;max-width:100%;min-width:0;overflow-x:clip}
 .bookmaker-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 2px;color:var(--muted);font-size:11px}
 .bookmaker-pagination button{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--surface,#fff);color:var(--ink);font-weight:700}
 .bookmaker-pagination button:disabled{opacity:.4;cursor:not-allowed}
+
+
+/* Bookmaker odds: progressive loading state that keeps the selected match visible. */
+.bookmaker-loading{display:grid;gap:14px;padding:18px 0;color:var(--muted)}
+.bookmaker-loading-heading{display:flex;align-items:center;gap:9px;color:var(--ink);font-size:13px;font-weight:800}
+.bookmaker-loading-pulse{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 rgba(23,107,82,.28);animation:bookmaker-pulse 1.4s infinite}
+.bookmaker-loading-track{height:4px;overflow:hidden;border-radius:20px;background:var(--surface-2)}
+.bookmaker-loading-track i{display:block;width:38%;height:100%;border-radius:20px;background:var(--accent);animation:bookmaker-progress 1.5s ease-in-out infinite}
+.bookmaker-loading-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.bookmaker-loading-card{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:13px;background:var(--surface)}
+.bookmaker-loading-card span{height:9px;border-radius:8px;background:linear-gradient(90deg,var(--surface-2),#e5eae7,var(--surface-2));background-size:200% 100%;animation:bookmaker-shimmer 1.4s linear infinite}
+.bookmaker-loading-card span:first-child{width:62%}
+.bookmaker-loading-card span:last-child{width:78%}
+.bookmaker-loading>small{font-size:11px;line-height:1.5}
+@keyframes bookmaker-pulse{70%{box-shadow:0 0 0 8px rgba(23,107,82,0)}100%{box-shadow:0 0 0 0 rgba(23,107,82,0)}}
+@keyframes bookmaker-progress{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
+@keyframes bookmaker-shimmer{to{background-position:-200% 0}}
+@media(max-width:420px){.bookmaker-loading-grid{grid-template-columns:1fr}.bookmaker-loading-card{grid-template-columns:1fr 1fr 1fr;align-items:center}.bookmaker-loading-card span{width:100%!important}}

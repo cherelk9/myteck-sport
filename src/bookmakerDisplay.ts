@@ -14,17 +14,9 @@ export function bookmakerMarketKind(label: string): "correct-score" | "three-way
 }
 
 export function bookmakerMarketLabel(label: string): string {
-  const value = normalizeOddsOutcome(label);
-  if (/correct score|score correct|score exact/.test(value)) return "Correct Score · Full Time";
-  if (/over under|totals?|total goals|goals over|team total/.test(value) && /(first half|1st half|half time|second half|2nd half)/.test(value)) return label;
-  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "First Half Result";
-  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Second Half Result";
-  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Full Time Result";
-  if (/both teams to score|btts/.test(value)) return "Both Teams To Score";
-  if (/double chance/.test(value)) return "Double Chance";
-  if (/draw no bet/.test(value)) return "Draw No Bet";
-  if (/corner|card|booking|over under|totals?|total goals|goals over|team total/.test(value)) return label;
-  return label || "Marché bookmaker";
+  // Market names are provider terminology. Keep their original English wording
+  // (including periods such as 1st Half) instead of applying lossy translations.
+  return label.trim() || "Bookmaker Market";
 }
 
 export function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {

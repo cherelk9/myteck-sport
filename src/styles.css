@@ -2291,3 +2291,50 @@ body.bookmaker-dialog-open .bookmaker-market-value>em{grid-area:suspended!import
   body.bookmaker-dialog-open .bookmaker-selection{font-size:8px!important}
   body.bookmaker-dialog-open .bookmaker-market-value>small.bookmaker-probability-text{font-size:7.5px!important}
 }
+
+/* Correct Score: give the large outcome list a calmer, more readable layout. */
+.bookmaker-market-values.correct-score{
+  display:grid!important;
+  grid-template-columns:repeat(3,minmax(0,1fr))!important;
+  gap:10px!important;
+}
+.bookmaker-market-values.correct-score .bookmaker-market-value{
+  min-width:0!important;
+  min-height:76px!important;
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  align-content:center!important;
+  justify-items:stretch!important;
+  gap:9px!important;
+  padding:12px!important;
+  border:1px solid rgba(25,93,62,.11)!important;
+  border-radius:14px!important;
+  background:rgba(247,250,248,.94)!important;
+}
+.bookmaker-market-values.correct-score .bookmaker-selection{
+  justify-content:flex-start!important;
+  font-size:11px!important;
+  font-weight:800!important;
+  color:#52675a!important;
+}
+.bookmaker-market-values.correct-score .bookmaker-market-value>b{
+  width:100%!important;
+  padding:9px 8px!important;
+  border-radius:10px!important;
+  font-size:16px!important;
+  letter-spacing:.02em!important;
+}
+.bookmaker-market-values.correct-score .bookmaker-market-value>small{
+  display:block!important;
+  font-size:9px!important;
+}
+@media(max-width:560px){
+  .bookmaker-market-values.correct-score{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+  .bookmaker-market-values.correct-score .bookmaker-market-value{min-height:82px!important;padding:12px 11px!important;gap:9px!important}
+  .bookmaker-market-values.correct-score .bookmaker-selection{font-size:11px!important}
+}
+@media(max-width:350px){
+  .bookmaker-market-values.correct-score{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+  .bookmaker-market-values.correct-score .bookmaker-market-value{padding:10px 8px!important}
+}
+

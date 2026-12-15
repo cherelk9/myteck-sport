@@ -8,12 +8,12 @@ export function normalizeOddsOutcome(value: unknown): string {
 export function bookmakerMarketKind(label: string): "correct-score" | "three-way" | "totals" | "generic" {
   const value = normalizeOddsOutcome(label);
   if (/correct score|score exact/.test(value)) return "correct-score";
-  if (/(^| )(1x2|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value)) return "three-way";
+  if (/(^| )(1x2|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
   if (/over under|totals?|total goals|goals over|team total|corners|cards/.test(value)) return "totals";
   return "generic";
 }
 
-export function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {
+export function bookmakerMarketLabel(label: string): string {\n  const value = normalizeOddsOutcome(label);\n  if (/correct score|score exact/.test(value)) return "Score exact · match entier";\n  if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "Résultat · première mi-temps";\n  if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Résultat · deuxième mi-temps";\n  if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Résultat du match";\n  if (/both teams to score|btts/.test(value)) return "Les deux équipes marquent";\n  if (/double chance/.test(value)) return "Double chance";\n  if (/draw no bet/.test(value)) return "Remboursé si nul";\n  if (/corner/.test(value)) return "Total de corners";\n  if (/card|booking/.test(value)) return "Total de cartons";\n  if (/over under|totals?|total goals|goals over|team total/.test(value)) return "Total de buts";\n  return label || "Marché bookmaker";\n}\n\nexport function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {
   const value = normalizeOddsOutcome(label);
   const home = normalizeOddsOutcome(homeTeam);
   const away = normalizeOddsOutcome(awayTeam);

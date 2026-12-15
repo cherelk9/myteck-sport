@@ -1768,8 +1768,10 @@ export default {
         if (env.ODDSPAPI_API_KEY && home && away && startsAt && ODDS_PAPI_SPORT_IDS[sport]) {
           const expectedTime=Date.parse(startsAt);
           if(Number.isFinite(expectedTime)){
-            const from=new Date(expectedTime-12*60*60*1000).toISOString(), to=new Date(expectedTime+12*60*60*1000).toISOString();
-            const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10)+":"+to.slice(0,10);
+            const kickoff=new Date(expectedTime);
+            const dayStart=Date.UTC(kickoff.getUTCFullYear(),kickoff.getUTCMonth(),kickoff.getUTCDate());
+            const from=new Date(dayStart).toISOString(), to=new Date(dayStart+24*60*60*1000-1000).toISOString();
+            const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10);
             let fixtureRaw=await env.CACHE.get(fixtureCacheKey);
             if(!fixtureRaw){
               const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");

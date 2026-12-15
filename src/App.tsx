@@ -121,7 +121,7 @@ function TeamBadge({ src, sport }: { src: string; sport: string }) {
 const bookmakerBadgeCache = new Map<string, string>();
 
 function bookmakerTeamKey(name: string): string {
-  return normalizeOddsOutcome(name).replace(/\\b(fc|cf|sc|ac|afc|club|deportivo|football club)\\b/g, " ").replace(/\\s+/g, " ").trim();
+  return normalizeOddsOutcome(name).replace(/\b(fc|cf|sc|ac|afc|club|deportivo|football club)\b/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function BookmakerTeamCrest({ name, sport, logo }: { name: string; sport: string; logo?: string }) {
@@ -131,7 +131,7 @@ function BookmakerTeamCrest({ name, sport, logo }: { name: string; sport: string
     let active = true;
     const key = bookmakerTeamKey(name);
     setFailed(false);
-    if (logo && /^https?:\\/\\//i.test(logo)) { setSrc(logo); return () => { active = false; }; }
+    if (logo && (logo.startsWith("https://") || logo.startsWith("http://"))) { setSrc(logo); return () => { active = false; }; }
     const supplied = bookmakerBadgeCache.get(key);
     if (supplied) { setSrc(supplied); return () => { active = false; }; }
     try {

@@ -3465,8 +3465,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         ...(rotatingSports.length && rotateOtherSports ? [rotatingSports[cursor]] : [])
       ];
   if (!requestedSports?.length) {
-    await env.CACHE.put(priorityCursorKey, String((priorityCursor + 1) % Math.max(1, prioritySports.length)), { expirationTtl: 7 * 86400 });
-    if (rotatingSports.length && rotateOtherSports) await env.CACHE.put(cursorKey, String((cursor + 1) % rotatingSports.length), { expirationTtl: 7 * 86400 });
+    await env.CACHE.put(priorityCursorKey, String((priorityCursor + 1) % Math.max(1, prioritySports.length)), { expirationTtl: 7 * 86400 }).catch(() => undefined);
+    if (rotatingSports.length && rotateOtherSports) await env.CACHE.put(cursorKey, String((cursor + 1) % rotatingSports.length), { expirationTtl: 7 * 86400 }).catch(() => undefined);
   }
 
   const dedupe = (rows: FeedMatch[]) => {
@@ -3532,10 +3532,11 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const events = dedupe([...oddsPapiEvents, ...apiSportsEvents, ...espnEvents, ...dailyEvents]);
       const providers = [oddsPapiEvents.length ? "OddsPapi" : "", apiSportsEvents.length ? "API-SPORTS" : "", espnEvents.length ? "ESPN" : "", dailyEvents.length ? "TheSportsDB" : ""].filter(Boolean);
       provider = providers.join(" + ") || "Sources sportives";
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 1800 });
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 1800 }).catch(() => undefined);
 
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
-      const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
+      let previous: Record<string,boolean> = {};
+      try { previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string,boolean>; } catch { /* state cache is an optimization */ }
       const next: Record<string, boolean> = {};
       for (const event of events) {
         const teams = feedTeams(event);
@@ -3550,9 +3551,9 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         }
         next[stableEventKey] = true;
       }
-      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
+      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
-        await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(provider).run();
+        await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(provider).run().catch(error => console.warn("Provider success state write deferred", provider, String(error)));
       }
     } catch (error) {
       console.error("Scheduled fixture sync failed", sport, error);

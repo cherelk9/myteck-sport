@@ -9,14 +9,14 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerMarketKind("Score correct temps réglementaire")).toBe("correct-score");
     expect(bookmakerSelectionLabel("1-0", home, away, "Score correct temps réglementaire")).toBe("1 – 0");
     expect(bookmakerSelectionLabel("2:1", home, away, "Correct Score")).toBe("2 – 1");
-    expect(bookmakerSelectionLabel(home, home, away, "Correct Score")).toBe("Score exact non communiqué");
+    expect(bookmakerSelectionLabel(home, home, away, "Correct Score")).toBe("Score unavailable");
   });
 
   it("maps first-half result outcomes to the correct home/draw/away identities", () => {
     const market = "Résultat première mi-temps";
     expect(bookmakerMarketKind(market)).toBe("three-way");
     expect(bookmakerSelectionLabel(home, home, away, market)).toBe("1 · Chiangrai United");
-    expect(bookmakerSelectionLabel("Draw", home, away, market)).toBe("X · Match nul");
+    expect(bookmakerSelectionLabel("Draw", home, away, market)).toBe("X · Draw");
     expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
   });
 

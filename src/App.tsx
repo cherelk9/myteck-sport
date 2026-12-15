@@ -2316,7 +2316,7 @@ export default function App() {
               {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
-                <div className="bookmaker-probability-legend" aria-label="Légende des estimations M Sports"><span><i className="bookmaker-probability-dot green"/> Probabilité modèle élevée</span><span><i className="bookmaker-probability-dot orange"/> Probabilité intermédiaire</span><span><i className="bookmaker-probability-dot red"/> Probabilité faible</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
+                 <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée</span><span><i className="bookmaker-probability-dot orange"/> Intermédiaire</span><span><i className="bookmaker-probability-dot red"/> Faible</span><span><i className="bookmaker-probability-dot unknown"/> Indisponible</span></div>
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
@@ -2326,10 +2326,16 @@ export default function App() {
                       const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
                         && !/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning|player|team total)/.test(market);
                       const side=outcomeMarket?oddsOutcomeSide(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam):null;
-                      const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
-                      const probability=rawProbability!==null&&rawProbability>=0&&rawProbability<=1?rawProbability*100:rawProbability;
-                      const band=oddsProbabilityBand(probability);
-                      const probabilityTitle=probability===null?"Probabilité M Sports non disponible":("Probabilité M Sports estimée : "+probability.toFixed(1)+" %");
+                       const rawProbability=side?bookmakerDetailMatch.marketProbabilities?.[side]??null:null;
+                       const modelProbability=rawProbability!==null&&Number.isFinite(Number(rawProbability))
+                         ?(Number(rawProbability)>=0&&Number(rawProbability)<=1?Number(rawProbability)*100:Number(rawProbability)):null;
+                       const impliedTotal=bet.values.reduce((sum,item)=>sum+(Number.isFinite(item.odd)&&item.odd>1?1/item.odd:0),0);
+                       const impliedProbability=Number.isFinite(value.odd)&&value.odd>1&&impliedTotal>0?(1/value.odd)/impliedTotal*100:null;
+                       const probability=modelProbability??impliedProbability;
+                       const band=oddsProbabilityBand(probability);
+                       const probabilityTitle=probability===null?"Probabilité indisponible":modelProbability!==null
+                         ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
+                         :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
                         <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam)}</span>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>

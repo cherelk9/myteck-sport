@@ -7,7 +7,7 @@ export function normalizeOddsOutcome(value: unknown): string {
 
 export function bookmakerMarketKind(label: string): "correct-score" | "three-way" | "totals" | "generic" {
   const value = normalizeOddsOutcome(label);
-  if (/correct score|score exact/.test(value)) return "correct-score";
+  if (/correct score|score correct|score exact/.test(value)) return "correct-score";
   if (/(^| )(1x2|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
   if (/over under|totals?|total goals|goals over|team total|corners|cards/.test(value)) return "totals";
   return "generic";
@@ -15,7 +15,7 @@ export function bookmakerMarketKind(label: string): "correct-score" | "three-way
 
 export function bookmakerMarketLabel(label: string): string {
   const value = normalizeOddsOutcome(label);
-  if (/correct score|score exact/.test(value)) return "Score exact · match entier";
+  if (/correct score|score correct|score exact/.test(value)) return "Score exact · match entier";
   if (/first half result|1st half result|half time result|resultat premiere mi temps/.test(value)) return "Résultat · première mi-temps";
   if (/second half result|2nd half result|resultat deuxieme mi temps/.test(value)) return "Résultat · deuxième mi-temps";
   if (/full time result|match result|1x2|match winner|head to head|h2h|moneyline|money line/.test(value)) return "Résultat du match";

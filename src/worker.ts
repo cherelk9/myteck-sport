@@ -1405,6 +1405,11 @@ export default {
         const id = (url.searchParams.get("id") || "").trim();
         if (id && !/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
         if (!env.NEON_DATABASE_URL) {
+          if (id) await tombstoneSportNotificationIds(env, [id], "user_deleted");
+          else {
+            const rows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
+            await tombstoneSportNotificationIds(env, (rows.results ?? []).map(row => row.id), "user_deleted");
+          }
           const result = id
             ? await env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id).run()
             : await env.DB.prepare("DELETE FROM sport_notifications").run();
@@ -1413,6 +1418,7 @@ export default {
         const sql = neon(env.NEON_DATABASE_URL);
         if (id) {
           try {
+            await tombstoneSportNotificationIds(env, [id], "user_deleted");
             const deleted = await sql`DELETE FROM sport_notifications WHERE id = ${id} RETURNING id`;
             const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
             try { await mutation.run(); } catch (mirrorError) {
@@ -1445,6 +1451,7 @@ export default {
           const neonRows = await sql`SELECT id FROM sport_notifications` as unknown as Array<{id:string}>;
           const ids = [...new Set([...d1Ids, ...neonRows.map(row => row.id)])].sort();
           if (!ids.length) return Response.json({ deleted: 0, all: true }, { headers: JSON_HEADERS });
+          await tombstoneSportNotificationIds(env, ids, "user_deleted");
           const deleted = await sql`DELETE FROM sport_notifications WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)) RETURNING id`;
           const mutations = d1MutationsFor(ids);
           try { if (mutations.length) await env.DB.batch(mutations); } catch (mirrorError) {
@@ -2512,6 +2519,25 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
     }
   }
   await mutation.run();
+}
+
+async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string): Promise<void> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  if (!uniqueIds.length) return;
+  if (env.NEON_DATABASE_URL) {
+    const sql = neon(env.NEON_DATABASE_URL);
+    await sql`INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+      SELECT event_key,id,NOW(),${reason} FROM sport_notifications
+      WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(uniqueIds)}::jsonb))
+      ON CONFLICT (event_key) DO NOTHING`;
+  }
+  for (let offset = 0; offset < uniqueIds.length; offset += 80) {
+    const chunk = uniqueIds.slice(offset, offset + 80);
+    const placeholders = chunk.map(() => "?").join(",");
+    await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+      SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
+      .bind(reason, ...chunk).run();
+  }
 }
 
 async function isSportNotificationTombstoned(env: Env, eventKey: string): Promise<boolean> {

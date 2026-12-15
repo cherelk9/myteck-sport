@@ -601,9 +601,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, [active, day, dayOffset, online]);
 
-  useEffect(() => {
-    if (reconnectNonce > 0 && online && dayOffset >= -2 && dayOffset <= 7) void refresh(true);
-  }, [reconnectNonce]);
 
   useEffect(() => {
     if (!online) {
@@ -1070,11 +1067,17 @@ export default function App() {
       if (cancelled || requestInFlight) return;
       requestInFlight = true;
       if (firstLoad) {
+        let restoredCache = false;
         if (picksCacheKeyRef.current !== cacheKey) {
           const savedAt = restoreCachedPicks();
+          restoredCache = Boolean(savedAt);
           if (!savedAt) { setPicks([]); setPicksWatchlist([]); setMarketMatches([]); setOddsCoverage(null); }
+          setMarketMatchesPage(0);
           picksCacheKeyRef.current = cacheKey;
         }
+        setPicksLoading(!restoredCache && picks.length === 0 && marketMatches.length === 0);
+        setPicksError("");
+      }
         setPicksLoading(true);
         setPicksError("");
       }

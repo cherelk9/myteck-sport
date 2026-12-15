@@ -1293,7 +1293,7 @@ export default function App() {
         const clearBefore = Number(localStorage.getItem("myteck-sport-notification-clear-before-v1") || 0);
         const serverItems: SportNotification[] = payload.notifications.map((item) => ({
           id: item.id, title: item.title, message: item.message, href: item.href || "/#scores",
-          kind: item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" || item.kind === "prediction" ? item.kind : "fixture",
+          kind: (item.kind === "goal" || item.kind === "live" || item.kind === "news" || item.kind === "analysis" || item.kind === "prediction" ? item.kind : "fixture") as SportNotification["kind"],
           createdAt: Date.parse(item.createdAt) || Date.now(), read: false
         })).filter(item => item.createdAt > clearBefore);
         let localItems: SportNotification[] = [];

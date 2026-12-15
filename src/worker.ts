@@ -1837,14 +1837,16 @@ export default {
 
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
+      const oddsFixtureId = url.searchParams.get("oddsFixture") || "";
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
       const home = url.searchParams.get("home") || "";
       const away = url.searchParams.get("away") || "";
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
-      if (!fixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
+      if (oddsFixtureId && !/^[0-9]{1,16}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
+      if (!fixtureId && !oddsFixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
       // FixtureOdds public demo remains available without an account or API key.
-      const identity = fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
+      const identity = oddsFixtureId ? "oddspapi-fixture:" + oddsFixtureId : fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
       const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
@@ -1869,22 +1871,28 @@ export default {
             const kickoff=new Date(expectedTime);
             const dayStart=Date.UTC(kickoff.getUTCFullYear(),kickoff.getUTCMonth(),kickoff.getUTCDate());
             const from=new Date(dayStart).toISOString(), to=new Date(dayStart+24*60*60*1000-1000).toISOString();
-            const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10);
-            let fixtureRaw=await env.CACHE.get(fixtureCacheKey);
-            if(!fixtureRaw){
-              const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");
-              fixtureUrl.searchParams.set("sportId",String(ODDS_PAPI_SPORT_IDS[sport]));
-              fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
-              fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
-              fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-              const fixtureResponse=await oddsFetch(fixtureUrl.toString(),{headers:{Accept:"application/json"}},3500);
-              if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
-              const fixturePayload=await fixtureResponse.json() as unknown;
-              fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
-              await env.CACHE.put(fixtureCacheKey,fixtureRaw,{expirationTtl:1800}).catch(()=>undefined);
+            let oddsFixture: Record<string,unknown>|undefined;
+            if(oddsFixtureId){
+              // The schedule already carries the provider's fixture ID; query it directly.
+              oddsFixture={fixtureId:oddsFixtureId};
+            } else {
+              const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10);
+              let fixtureRaw=await env.CACHE.get(fixtureCacheKey);
+              if(!fixtureRaw){
+                const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");
+                fixtureUrl.searchParams.set("sportId",String(ODDS_PAPI_SPORT_IDS[sport]));
+                fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
+                fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
+                fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
+                const fixtureResponse=await oddsFetch(fixtureUrl.toString(),{headers:{Accept:"application/json"}},3500);
+                if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
+                const fixturePayload=await fixtureResponse.json() as unknown;
+                fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
+                await env.CACHE.put(fixtureCacheKey,fixtureRaw,{expirationTtl:1800}).catch(()=>undefined);
+              }
+              const fixtureRows=JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
+              oddsFixture=fixtureRows.find(row=>oddsPapiTeamMatches(row,home,away,startsAt));
             }
-            const fixtureRows=JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
-            const oddsFixture=fixtureRows.find(row=>oddsPapiTeamMatches(row,home,away,startsAt));
             if(oddsFixture?.fixtureId){
               const oddsCacheKey="oddspapi:odds:v1:"+String(oddsFixture.fixtureId);
               let oddsRaw=await env.CACHE.get(oddsCacheKey);

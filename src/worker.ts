@@ -1782,7 +1782,7 @@ export default {
               fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
               fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
               fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-              const fixtureResponse=await fetchWithTimeout(fixtureUrl.toString(),{headers:{Accept:"application/json"}});
+              const fixtureResponse=await fetchWithTimeout(fixtureUrl.toString(),{headers:{Accept:"application/json"}},4500);
               if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
               const fixturePayload=await fixtureResponse.json() as unknown;
               fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
@@ -1798,7 +1798,7 @@ export default {
                 oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
                 oddsUrl.searchParams.set("language","en"); oddsUrl.searchParams.set("verbosity","3");
                 oddsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-                const oddsResponse=await fetchWithTimeout(oddsUrl.toString(),{headers:{Accept:"application/json"}});
+                const oddsResponse=await fetchWithTimeout(oddsUrl.toString(),{headers:{Accept:"application/json"}},4500);
                 if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
                 oddsRaw=JSON.stringify(await oddsResponse.json());
                 await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
@@ -1810,7 +1810,7 @@ export default {
                 const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
                 marketsUrl.searchParams.set("language","en");
                 marketsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-                const marketsResponse=await fetchWithTimeout(marketsUrl.toString(),{headers:{Accept:"application/json"}});
+                const marketsResponse=await fetchWithTimeout(marketsUrl.toString(),{headers:{Accept:"application/json"}},4500);
                 if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);
                 const marketsPayload=await marketsResponse.json() as unknown;
                 marketsRaw=JSON.stringify(Array.isArray(marketsPayload)?marketsPayload:[]);

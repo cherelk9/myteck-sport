@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
-import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
+import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, trainEloModel, type LearningFixture } from "./mSportsLearning";
@@ -1379,24 +1379,26 @@ export default {
 
     if (url.pathname === "/api/notifications" && request.method === "GET") {
       try {
+        const d1Read = async () => {
+          const result = await env.DB.prepare(`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt
+            FROM sport_notifications n
+            WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
+            ORDER BY n.created_at DESC LIMIT 50`).all();
+          return result.results ?? [];
+        };
         if (env.NEON_DATABASE_URL) {
-          try {
-            const sql = neon(env.NEON_DATABASE_URL);
+          const routed = await routeBusinessRead(async () => {
+            const sql = neon(env.NEON_DATABASE_URL!);
             const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt",n.event_key AS "eventKey"
               FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
               ORDER BY n.created_at DESC LIMIT 100`;
             const d1Tombstones = await env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>();
             const hiddenKeys = new Set((d1Tombstones.results ?? []).map(row => row.event_key));
-            return Response.json({ notifications: notifications.filter(row => !hiddenKeys.has(String(row.eventKey))) }, { headers: JSON_HEADERS });
-          } catch (error) {
-            if (!isTransientDatabaseFailure(error)) throw error;
-            console.warn("Notifications using D1 after Neon outage", String(error));
-          }
+            return notifications.filter(row => !hiddenKeys.has(String(row.eventKey))).slice(0,50);
+          }, d1Read, error => console.warn("Notifications read routed to D1", String(error)));
+          return Response.json({ notifications: routed.value }, { headers: JSON_HEADERS });
         }
-        const result = await env.DB.prepare(`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS createdAt FROM sport_notifications n
-          WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
-          ORDER BY n.created_at DESC LIMIT 50`).all();
-        return Response.json({ notifications: result.results ?? [] }, { headers: JSON_HEADERS });
+        return Response.json({ notifications: await d1Read() }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "Centre de notifications indisponible." }, { status: 503, headers: JSON_HEADERS });
       }
@@ -2610,22 +2612,32 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
     .bind(id, sport, eventKey, kind, title, message, targetUrl);
   let created = false;
   if (env.NEON_DATABASE_URL) {
-    try {
-      const sql = neon(env.NEON_DATABASE_URL);
-      const rows = await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
-        VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
-        ON CONFLICT (event_key) DO NOTHING RETURNING id`;
-      created = rows.length > 0;
-      await mutation.run().catch(error => console.warn("D1 notification mirror deferred; Neon remains primary", String(error)));
-    } catch (error) {
-      if (!isTransientDatabaseFailure(error)) throw error;
-      const operationId = await stableOperationId("sport_notifications|insert|" + eventKey);
-      await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
-        operationId, entity: "sport_notifications", rowKey: eventKey, operation: "insert",
-        payload: payload as unknown as Record<string, unknown>
-      });
-      created = true;
-    }
+    const sql = neon(env.NEON_DATABASE_URL);
+    const journalFallback = async () => appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
+      operationId: await stableOperationId("sport_notifications|insert|" + eventKey),
+      entity: "sport_notifications", rowKey: eventKey, operation: "insert",
+      payload: payload as unknown as Record<string, unknown>
+    });
+    const routed = await routeBusinessWrite({
+      neonWrite: async () => {
+        const rows = await sql`INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
+          VALUES (${id},${sport},${eventKey},${kind},${title},${message},${targetUrl},CURRENT_TIMESTAMP::text)
+          ON CONFLICT (event_key) DO NOTHING RETURNING id`;
+        return rows.length > 0;
+      },
+      d1Mirror: async () => { await mutation.run(); },
+      onMirrorFailure: async error => {
+        if (!isTransientDatabaseFailure(error)) throw error;
+        console.warn("D1 notification mirror deferred; journaled for replay", String(error));
+        await journalFallback();
+      },
+      d1Fallback: async error => {
+        console.warn("Neon notification write unavailable; using D1 journal", String(error));
+        await journalFallback();
+        return true;
+      }
+    });
+    created = routed.value;
   } else {
     const inserted = await mutation.run();
     created = (inserted.meta?.changes ?? 0) > 0;
@@ -2633,6 +2645,7 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
   if (created) await sendSportPush(env, { id, title, message, href: targetUrl });
   return created;
 }
+
 function scoreAlertTitle(sport: string): string {
   const labels: Record<string, string> = {
     football: "⚽ BUT !", hockey: "🏒 BUT !", basketball: "🏀 PANIER !",

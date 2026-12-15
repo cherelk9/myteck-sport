@@ -1127,10 +1127,18 @@ export default {
       const league=leagueRaw.toLowerCase();
       const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if(!supported.has(sport)||!SPORTS[sport])return Response.json({error:"Cette discipline n'est pas encore couverte par le moteur de pronostics."},{status:400,headers:JSON_HEADERS});
+      const forceRefresh = url.searchParams.get("refresh") === "1";
+      const localDateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+      const localScheduleDate = localDateParts.find(part => part.type === "year")!.value + "-" + localDateParts.find(part => part.type === "month")!.value + "-" + localDateParts.find(part => part.type === "day")!.value;
+      if (sport === "football" || sport === "basketball") {
+        const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
+        const attempted = await env.CACHE.get(attemptKey).catch(() => null);
+        if (forceRefresh || !attempted) await syncScheduledFixtures(env, [sport], forceRefresh);
+      }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v8:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{
-        const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL) {
           try {
             const replay = await replayPendingSportsJournal(env.NEON_DATABASE_URL, env.DB as unknown as D1FailoverDatabase, 100);
@@ -3334,16 +3342,19 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
   await env.CACHE.put("m-sports:fixtures-version:" + sport, new Date().toISOString(), { expirationTtl: 7 * 86400 }).catch(() => undefined);
 }
 
-async function syncScheduledFixtures(env: Env) {
-  const date = new Date().toISOString().slice(0, 10);
+async function syncScheduledFixtures(env: Env, requestedSports?: string[], forceRefresh = false) {
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const date = dateParts.find(part => part.type === "year")!.value + "-" + dateParts.find(part => part.type === "month")!.value + "-" + dateParts.find(part => part.type === "day")!.value;
   const allSports = [...DAILY_SCHEDULE_SPORTS];
   const prioritySports = ["football", "basketball"].filter(sport => allSports.includes(sport));
   const rotatingSports = allSports.filter(sport => !prioritySports.includes(sport));
   const cursorKey = "sports-schedule:rotation-cursor";
   const cursor = Number(await env.CACHE.get(cursorKey) || "0") % Math.max(1, rotatingSports.length);
   const rotatingCount = Math.min(3, rotatingSports.length);
-  const selectedSports = [...prioritySports, ...Array.from({ length: rotatingCount }, (_, index) => rotatingSports[(cursor + index) % rotatingSports.length])];
-  await env.CACHE.put(cursorKey, String((cursor + rotatingCount) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
+  const selectedSports = requestedSports?.length
+    ? [...new Set(requestedSports.filter(sport => allSports.includes(sport)))]
+    : [...prioritySports, ...Array.from({ length: rotatingCount }, (_, index) => rotatingSports[(cursor + index) % rotatingSports.length])];
+  if (!requestedSports?.length) await env.CACHE.put(cursorKey, String((cursor + rotatingCount) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
 
   const dedupe = (rows: FeedMatch[]) => {
     const seen = new Set<string>();
@@ -3359,6 +3370,12 @@ async function syncScheduledFixtures(env: Env) {
   };
 
   for (const sport of selectedSports) {
+    const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
+    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 600 }).catch(() => undefined);
+    if (forceRefresh) {
+      if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
+      else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);
+    }
     let provider = "Sources sportives";
     try {
       let apiSportsEvents: FeedMatch[] = [];
@@ -4189,7 +4206,7 @@ export class SportsScheduler extends DurableObject<Env> {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
-      const initialSyncKey = "sports-scheduler:initial-fixtures";
+      const initialSyncKey = "sports-scheduler:initial-fixtures-v2";
       if (!(await this.env.CACHE.get(initialSyncKey))) {
         await syncScheduledFixtures(this.env);
         await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });

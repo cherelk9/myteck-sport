@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { bookmakerMarketKind, bookmakerSelectionLabel, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
+
+describe("bookmaker market-aware selection mapping", () => {
+  const home = "Chiangrai United";
+  const away = "FC Mahasarakham";
+
+  it("never turns a correct-score outcome into a team-win label", () => {
+    expect(bookmakerMarketKind("Score correct temps réglementaire")).toBe("correct-score");
+    expect(bookmakerSelectionLabel("1-0", home, away, "Score correct temps réglementaire")).toBe("1 – 0");
+    expect(bookmakerSelectionLabel("2:1", home, away, "Correct Score")).toBe("2 – 1");
+    expect(bookmakerSelectionLabel(home, home, away, "Correct Score")).toBe("Score exact non communiqué");
+  });
+
+  it("maps first-half result outcomes to the correct home/draw/away identities", () => {
+    const market = "Résultat première mi-temps";
+    expect(bookmakerMarketKind(market)).toBe("three-way");
+    expect(bookmakerSelectionLabel(home, home, away, market)).toBe("1 · Chiangrai United");
+    expect(bookmakerSelectionLabel("Draw", home, away, market)).toBe("X · Match nul");
+    expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
+  });
+
+  it("renders over/under thresholds with French decimal notation and the market unit", () => {
+    expect(bookmakerSelectionLabel("Over 2.5", home, away, "Total Goals")).toBe("Plus de 2,5 buts");
+    expect(bookmakerSelectionLabel("Moins de 1,5", home, away, "Total de buts")).toBe("Moins de 1,5 buts");
+  });
+
+  it("does not guess a side from a partial team-name fragment", () => {
+    expect(oddsOutcomeSide("Chiangr", home, away)).toBeNull();
+    expect(oddsOutcomeSide("Mahasarakham", home, away)).toBeNull();
+  });
+
+  it("orders a three-way market by home, draw, away rather than provider array order", () => {
+    const values = [{label:away,odd:4.7},{label:"Draw",odd:3.2},{label:home,odd:1.15}];
+    expect(sortBookmakerOutcomes(values,home,away,"Résultat première mi-temps").map(value=>value.label)).toEqual([home,"Draw",away]);
+  });
+
+  it("keeps probability bands and two-letter team crests explicit", () => {
+    expect(oddsProbabilityBand(70)).toBe("green");
+    expect(oddsProbabilityBand(55)).toBe("orange");
+    expect(oddsProbabilityBand(30)).toBe("red");
+    expect(oddsProbabilityBand(null)).toBe("unknown");
+    expect(teamInitials(home)).toBe("CU");
+    expect(teamInitials(away)).toBe("MA");
+  });
+});

@@ -48,9 +48,11 @@ function resolveOddsSide(label: unknown, home: string, away: string): OddsSide |
   const value = normalizeOddsName(label);
   const h = normalizeOddsName(home);
   const a = normalizeOddsName(away);
-  if (["draw", "tie", "x", "the draw", "match nul"].includes(value) || value.includes("draw")) return "draw";
-  if (["home", "home team", "1", "1x"].includes(value) || (h.length > 2 && (value === h || value.includes(h) || h.includes(value)))) return "home";
-  if (["away", "away team", "2", "x2"].includes(value) || (a.length > 2 && (value === a || value.includes(a) || a.includes(value)))) return "away";
+  if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
+  // Provider outcome labels must match a complete team name. Substring matching
+  // incorrectly turns score fragments and partial club names into home wins.
+  if (["home", "home team", "1", "1x"].includes(value) || (h.length > 2 && value === h)) return "home";
+  if (["away", "away team", "2", "x2"].includes(value) || (a.length > 2 && value === a)) return "away";
   return null;
 }
 function evaluateBookmakerOdds(markets: OddsMarketInput[], home: string, away: string, outcome: OddsSide, modelProbabilityPct: number, drawExpected: boolean): OddsValueResult | null {
@@ -177,6 +179,7 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
       const market=rawMarket as Record<string,unknown>;
       if(market.marketActive===false) return [];
       const definition=definitions.get(marketId);
+      const marketName=String(definition?.marketName??("Marché "+marketId));
       const outcomeNames=new Map((Array.isArray(definition?.outcomes)?definition.outcomes as Array<Record<string,unknown>>:[]).map(item=>[String(item.outcomeId),String(item.outcomeName??item.outcomeId)]));
       const outcomes=market.outcomes&&typeof market.outcomes==="object"?market.outcomes as Record<string,unknown>:{};
       const values=Object.entries(outcomes).flatMap(([outcomeId,rawOutcome])=>{
@@ -186,10 +189,14 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
         const player=(players["0"]??Object.values(players)[0]) as Record<string,unknown>|undefined;
         if(!player||player.active===false) return [];
         const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
-        const label=outcomeNames.get(outcomeId)??String(player.bookmakerOutcomeId??outcomeId);
+        const directLabel=String(outcome.outcomeName??outcome.name??player.bookmakerOutcomeName??player.outcomeName??"").trim();
+        const isCorrectScore=/correct score|score correct|score exact/i.test(marketName);
+        const scoreCandidate=[directLabel,outcomeNames.get(outcomeId)??"",String(player.bookmakerOutcomeId??outcomeId)]
+          .find(candidate=>/\b\d{1,2}\s*[-:–]\s*\d{1,2}\b/.test(candidate));
+        const label=isCorrectScore?(scoreCandidate??"Score exact non communiqué"):(directLabel||outcomeNames.get(outcomeId)||String(player.bookmakerOutcomeId??outcomeId));
         return [{label,odd,suspended:false}];
       });
-      return values.length?[{name:String(definition?.marketName??("Marché "+marketId)),updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];
+      return values.length?[{name:marketName,updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];
     });
     return bets.length?[{name:slug,bets}]:[];
   });

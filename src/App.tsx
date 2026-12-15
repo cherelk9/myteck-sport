@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, teamInitials } from "./bookmakerDisplay";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -88,53 +89,6 @@ function teamLogo(match: Match, side: "home" | "away"): string {
     }
   }
   return "";
-}
-function normalizeOddsOutcome(value: unknown): string {
-  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-}
-function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): "home" | "draw" | "away" | null {
-  const value=normalizeOddsOutcome(label), home=normalizeOddsOutcome(homeTeam), away=normalizeOddsOutcome(awayTeam);
-  if (["draw","tie","x","the draw","match nul","egalite"].includes(value) || /\\b(draw|tie)\\b/.test(value)) return "draw";
-  if (["1","home","home team","home win","1x"].includes(value) || (home.length>2&&(value===home||value.includes(home)||home.includes(value)))) return "home";
-  if (["2","away","away team","away win","x2"].includes(value) || (away.length>2&&(value===away||value.includes(away)||away.includes(value)))) return "away";
-  return null;
-}
-function bookmakerMarketContext(label: string): { title: string; unit: string; period: string } {
-  const value = normalizeOddsOutcome(label);
-  const period = /second half|2nd half|2e mi temps|second period/.test(value) ? " · deuxième mi-temps" : /first half|1st half|half time|mi temps/.test(value) ? " · première mi-temps" : " · match entier";
-  const unit = /corner/.test(value) ? "corners" : /card|booking/.test(value) ? "cartons" : /point|basket|total runs/.test(value) ? "points" : /shot/.test(value) ? "tirs" : "buts";
-  if (/both teams to score|btts/.test(value)) return { title: "Les deux équipes marquent" + period, unit: "buts", period };
-  if (/double chance/.test(value)) return { title: "Double chance" + period, unit, period };
-  if (/draw no bet/.test(value)) return { title: "Remboursé si nul" + period, unit, period };
-  if (/asian handicap|handicap/.test(value)) return { title: "Handicap" + period, unit, period };
-  if (/correct score/.test(value)) return { title: "Score exact" + period, unit, period };
-  if (/half time full time/.test(value)) return { title: "Mi-temps / fin du match", unit, period };
-  if (/half time result|1st half result|first half result/.test(value)) return { title: "Résultat à la mi-temps", unit, period };
-  if (/full time result|match result|1x2|match winner|winner|head to head|h2h|moneyline|money line/.test(value)) return { title: "Résultat du match" + (period === " · match entier" ? "" : period), unit, period };
-  if (/corner/.test(value)) return { title: "Total de corners" + period, unit, period };
-  if (/card|booking/.test(value)) return { title: "Total de cartons" + period, unit, period };
-  if (/over under|totals?|total goals|goals over|team total/.test(value)) return { title: (/team total|team goals/.test(value) ? "Total de l'équipe" : unit === "buts" ? "Total de buts" : "Total de " + unit) + period, unit, period };
-  if (/odd even/.test(value)) return { title: "Pair / impair" + period, unit, period };
-  return { title: label.replace(/\bover\b/gi, "Plus de").replace(/\bunder\b/gi, "Moins de") || "Marché bookmaker", unit, period };
-}
-function translateBookmakerMarket(label: string): string { return bookmakerMarketContext(label).title; }
-function translateBookmakerSelection(label: string, home: string, away: string, marketLabel = ""): string {
-  const side = oddsOutcomeSide(label, home, away);
-  if (side === "home") return "Victoire de " + home;
-  if (side === "away") return "Victoire de " + away;
-  if (side === "draw") return "Match nul";
-  const value = normalizeOddsOutcome(label);
-  if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
-  if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
-  const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
-  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + bookmakerMarketContext(marketLabel).unit;
-  if (value === "over") return "Plus de " + bookmakerMarketContext(marketLabel).unit;
-  if (value === "under") return "Moins de " + bookmakerMarketContext(marketLabel).unit;
-  return label;
-}
-function oddsProbabilityBand(probability: number | null | undefined): "green" | "orange" | "red" | "unknown" {
-  if (probability==null || !Number.isFinite(probability) || probability<0 || probability>100) return "unknown";
-  return probability>=65?"green":probability>=45?"orange":"red";
 }
 function SidebarIcon({ slug }: { slug: string }) {
   const paths: Record<string, string> = {
@@ -899,6 +853,8 @@ export default function App() {
       } else if (page === "analysis") {
         setActivePage("analysis");
         if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setAnalysisSport(sport);
+      } else if (page && ["home","catalog","upcoming","tv","ai-center","bilan","laboratory","dialogue","downloads"].includes(page)) {
+        setActivePage(page as typeof activePage);
       } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
         const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
         setSelectedCatalogSport(sport);
@@ -1614,6 +1570,21 @@ export default function App() {
     ["odds","oddsGame","oddsHome","oddsAway","oddsTime","oddsCompetition","oddsFixture","oddsFixtureProvider","oddsProb"].forEach(key=>routeUrl.searchParams.delete(key));
     window.history.replaceState({}, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
   };
+  const navigateToPage = (page: typeof activePage, hash = "") => {
+    if (bookmakerDetailMatch) closeBookmakerOdds();
+    const routeUrl = new URL(window.location.href);
+    ["odds","oddsGame","oddsHome","oddsAway","oddsTime","oddsCompetition","oddsFixture","oddsFixtureProvider","oddsProb"].forEach(key => routeUrl.searchParams.delete(key));
+    if (page === "home") {
+      routeUrl.searchParams.delete("page");
+      routeUrl.searchParams.delete("sport");
+    } else {
+      routeUrl.searchParams.set("page", page);
+    }
+    routeUrl.hash = hash;
+    window.history.replaceState(window.history.state, "", routeUrl.pathname + routeUrl.search + routeUrl.hash);
+    setActivePage(page);
+    setSidebarOpen(false);
+  };
   const openBookmakerOdds = async (match: {game:string;gameTimeUtc:string|null;competition?:string;sport?:string;homeTeam?:string;awayTeam?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}) => {
     bookmakerRequestRef.current?.controller.abort();
     const requestId = ++bookmakerRequestIdRef.current;
@@ -1680,6 +1651,7 @@ export default function App() {
     const scrollY = window.scrollY;
     const body = document.body;
     const previous = { position: body.style.position, top: body.style.top, width: body.style.width, overflow: body.style.overflow };
+    body.classList.add("bookmaker-dialog-open");
     body.style.position = "fixed";
     body.style.top = `-${scrollY}px`;
     body.style.width = "100%";
@@ -1689,9 +1661,13 @@ export default function App() {
       body.style.top = previous.top;
       body.style.width = previous.width;
       body.style.overflow = previous.overflow;
-      window.scrollTo(0, scrollY);
+      body.classList.remove("bookmaker-dialog-open");
+      window.requestAnimationFrame(() => window.scrollTo(0, scrollY));
     };
   }, [bookmakerDetailMatch]);
+  useEffect(() => {
+    if (bookmakerDetailMatch && activePage !== "picks") closeBookmakerOdds();
+  }, [activePage, bookmakerDetailMatch]);
 
   const loadEntityDetails = async (kind: "team" | "player", slug: string) => {
     if (!online || !slug) return;
@@ -2063,16 +2039,16 @@ export default function App() {
   return (
     <main className="shell">
       <header className="topbar">
-        <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen((value) => !value)}>☰</button>
-        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); setActivePage("home"); setSidebarOpen(false); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={() => setActivePage("home")}>Scores</a><button onClick={() => setActivePage("catalog")}>Sports</button><button onClick={() => setActivePage("picks")}>Pronostics</button><button onClick={() => setActivePage("stats")}>Statistiques</button><button onClick={() => {setActivePage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => setActivePage("news")}>Infos</button><button onClick={() => setActivePage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); setActivePage("tv"); }}>SPORT TV</button></nav>
+        <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => { if (bookmakerDetailMatch) { closeBookmakerOdds(); setSidebarOpen(true); } else setSidebarOpen((value) => !value); }}>☰</button>
+        <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateToPage("home"); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={event => { event.preventDefault(); navigateToPage("home", "#scores"); }}>Scores</a><button onClick={() => navigateToPage("catalog")}>Sports</button><button onClick={() => navigateToPage("picks")}>Pronostics</button><button onClick={() => navigateToPage("stats")}>Statistiques</button><button onClick={() => {navigateToPage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => navigateToPage("news")}>Infos</button><button onClick={() => navigateToPage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); navigateToPage("tv"); }}>SPORT TV</button></nav>
         <div className="topbar-tools">
           <span className={"profile-presence " + (online ? "is-online" : "is-offline")} title={online ? "Connecté à Internet" : "Hors connexion"} aria-label={online ? "En ligne" : "Hors ligne"}></span>
           <button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => {setNotificationsOpen(value=>!value);setDownloadMenuOpen(false);}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button>
           <button type="button" className={"download-hub-button"+(downloadMenuOpen?" is-open":"")+(downloadProgress!==null?" is-downloading":"")+(downloadDone?" is-done":"")} style={downloadProgress!==null?{background:`conic-gradient(var(--accent) ${downloadProgress}%, #e5eee8 0)`}:undefined} aria-label="Centre de téléchargement" aria-expanded={downloadMenuOpen} title={downloadDone?"Téléchargement terminé":downloadProgress!==null?"Téléchargement en cours":"Télécharger"} onClick={()=>{setDownloadMenuOpen(value=>!value);setDownloadStage("kind");setNotificationsOpen(false);void refreshLocalArchive();}}>
             {downloadDone?<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>:<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>}
           </button>
-          <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => setActivePage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
+          <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => navigateToPage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
           <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
           {downloadMenuOpen && createPortal(<section className="download-hub-menu" role="dialog" aria-label="Centre de téléchargement">
             <div className="download-hub-head"><div><span>MYTECK SPORT</span><b>{downloadStage==="kind"?"Centre de téléchargement":downloadStage==="sport"?"Choisir une discipline":"Choisir une période"}</b></div><button type="button" aria-label="Fermer" onClick={()=>setDownloadMenuOpen(false)}>×</button></div>
@@ -2140,26 +2116,26 @@ export default function App() {
         </div>
         <div className="sidebar-install-card"><span className="sidebar-action-icon">⇩</span><div><b>Installer MYTECK SPORT</b><small>{isInstalled ? "Application installée" : "Accès rapide sur votre écran d’accueil"}</small></div><button onClick={() => void installApp()} disabled={isInstalled}>{isInstalled ? "Installée" : "Installer"}</button></div>
         <button className="sidebar-push-action" onClick={() => void enablePushNotifications()}><span className="sidebar-action-icon">♧</span><div><b>Alertes sportives</b><small>{pushState || "Recevoir les buts, matchs et actualités"}</small></div><i>{pushState === "Alertes activées" ? "ON" : "ACTIVER"}</i></button>
-        <button className={activePage === "profile" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("profile"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Mon profil</b><small>Mes informations personnelles</small></div></button>
-        <button className={activePage === "dialogue" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("dialogue"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Dialogue</b><small>Assistant conversationnel indépendant</small></div></button>
+        <button className={activePage === "profile" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("profile"); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Mon profil</b><small>Mes informations personnelles</small></div></button>
+        <button className={activePage === "dialogue" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("dialogue"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Dialogue</b><small>Assistant conversationnel indépendant</small></div></button>
          <p className="sidebar-group-label">DÉCOUVRIR</p>
-        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("home"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
-        <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("upcoming"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
-        <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("picks"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
-        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("selections"); setPicksSport("football"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
-        <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("pronostic-ia"); setPicksLeague("all"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
-        <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("bilan"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
-        <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("laboratory"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Sports · Laboratoire</b><small>Performances, apprentissage et qualité des données</small></div></button>
-         <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("analysis"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>
-        <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
-        <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("ai-center"); setAiCenterTab("stats"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Statistics & Predictions</b><small>Historique des analyses et rencontres à venir</small></div></button>
-        <button className={activePage === "downloads" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("downloads"); setSidebarOpen(false); void refreshLocalArchive(); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Téléchargements</b><small>Rapports PDF et archives hors ligne</small></div></button>
-        <button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("news"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="news" /></span><div><b>Informations</b><small>Actualités, blessures et transferts</small></div></button>
-        <button className={activePage === "catalog" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActivePage("catalog"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="football" /></span><div><b>Explorer les sports</b><small>Choisir parmi 20 disciplines</small></div></button>
+        <button className={activePage === "home" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("home"); }}><span className="drawer-icon"><SidebarIcon slug="home" /></span><div><b>Accueil & scores</b><small>Rencontres et résultats sportifs</small></div></button>
+        <button className={activePage === "upcoming" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("upcoming"); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>À venir</b><small>Calendrier multisport · 7 prochains jours</small></div></button>
+        <button className={activePage === "picks" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("picks"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostics & cotes</b><small>Probabilités et cotes équitables du modèle</small></div></button>
+        <button className={activePage === "selections" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setPicksSport("football"); setPicksLeague("all"); navigateToPage("selections"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Predictions</b><small>Marchés sportifs classés par probabilité</small></div></button>
+        <button className={activePage === "pronostic-ia" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setPicksLeague("all"); navigateToPage("pronostic-ia"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Pronostic IA</b><small>Tickets intelligents · jour, 3 jours et semaine</small></div>{notifications.filter(item => item.kind === "prediction" && !item.read).length > 0 && <span className="sidebar-count">{notifications.filter(item => item.kind === "prediction" && !item.read).length > 99 ? "99+" : notifications.filter(item => item.kind === "prediction" && !item.read).length}</span>}</button>
+        <button className={activePage === "bilan" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("bilan"); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>M Predictions · Bilan</b><small>Pronostics archivés et résultats vérifiés</small></div></button>
+        <button className={activePage === "laboratory" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("laboratory"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Sports · Laboratoire</b><small>Performances, apprentissage et qualité des données</small></div></button>
+         <button className={activePage === "analysis" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("analysis"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>Analyses M Sports</b><small>Rapports quotidiens et M Hello</small></div></button>
+        <button className={activePage === "stats" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("stats"); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Statistiques sportives</b><small>Résultats et performances sur 7 jours</small></div></button>
+        <button className={activePage === "ai-center" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setAiCenterTab("stats"); navigateToPage("ai-center"); }}><span className="drawer-icon"><SidebarIcon slug="spark" /></span><div><b>M Statistics & Predictions</b><small>Historique des analyses et rencontres à venir</small></div></button>
+        <button className={activePage === "downloads" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("downloads"); void refreshLocalArchive(); }}><span className="drawer-icon"><SidebarIcon slug="stats" /></span><div><b>Téléchargements</b><small>Rapports PDF et archives hors ligne</small></div></button>
+        <button className={activePage === "news" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("news"); }}><span className="drawer-icon"><SidebarIcon slug="news" /></span><div><b>Informations</b><small>Actualités, blessures et transferts</small></div></button>
+        <button className={activePage === "catalog" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("catalog"); }}><span className="drawer-icon"><SidebarIcon slug="football" /></span><div><b>Explorer les sports</b><small>Choisir parmi 20 disciplines</small></div></button>
         <p className="sidebar-group-label">SPORTS · 20 DISCIPLINES</p>
-        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); setActivePage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug={sport.slug} /></span><div><b>{sport.name}</b><small>{sport.description}</small></div><em>{sport.supported ? "LIVE" : "AGENDA"}</em></button>)}</div>)}
+        {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); navigateToPage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug={sport.slug} /></span><div><b>{sport.name}</b><small>{sport.description}</small></div><em>{sport.supported ? "LIVE" : "AGENDA"}</em></button>)}</div>)}
         <p className="sidebar-group-label">DIRECT & MÉDIAS</p>
-        <button className={activePage === "tv" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActive("Tous"); setActivePage("tv"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug="tv" /></span><div><b>SPORT TV</b><small>Diffuseurs et plateformes officielles</small></div></button>
+        <button className={activePage === "tv" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActive("Tous"); navigateToPage("tv"); }}><span className="drawer-icon"><SidebarIcon slug="tv" /></span><div><b>SPORT TV</b><small>Diffuseurs et plateformes officielles</small></div></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
@@ -2397,9 +2373,9 @@ export default function App() {
                 <div className="bookmaker-sheet-brand">MYTECK SPORT <span>· COTES</span></div>
                 <button type="button" className="bookmaker-close-button" aria-label="Fermer" onClick={event=>{event.stopPropagation();closeBookmakerOdds();}}>×</button>
                 <div className="bookmaker-matchup">
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.homeTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark home-mark">{teamInitials(bookmakerDetailMatch.homeTeam)}</span><b>{bookmakerDetailMatch.homeTeam}</b></div>
                   <span className="bookmaker-versus">VS</span>
-                  <div className="bookmaker-team"><span className="bookmaker-team-mark">{(bookmakerDetailMatch.awayTeam||"É").trim().slice(0,1).toUpperCase()}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
+                  <div className="bookmaker-team"><span className="bookmaker-team-mark away-mark">{teamInitials(bookmakerDetailMatch.awayTeam)}</span><b>{bookmakerDetailMatch.awayTeam}</b></div>
                 </div>
                 <p className="bookmaker-match-meta">{bookmakerDetailMatch.competition||"Rencontre"} <span>·</span> {bookmakerDetailMatch.gameTimeUtc?new Date(bookmakerDetailMatch.gameTimeUtc).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire à confirmer"}</p>
               </header>
@@ -2407,12 +2383,12 @@ export default function App() {
               {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
                 <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
-                 <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée</span><span><i className="bookmaker-probability-dot orange"/> Intermédiaire</span><span><i className="bookmaker-probability-dot red"/> Faible</span><span><i className="bookmaker-probability-dot unknown"/> Indisponible</span></div>
+                 <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>
-                    <div className="bookmaker-market-heading"><b>{translateBookmakerMarket(bet.name)}</b></div>
-                    <div className="bookmaker-market-values">{bet.values.map((value,valueIndex)=>{
+                    <div className="bookmaker-market-heading"><b>{bookmakerMarketLabel(bet.name)}</b></div>
+                    <div className={"bookmaker-market-values "+bookmakerMarketKind(bet.name)+" "+(bet.values.length===2?"two-outcomes":bet.values.length===3?"three-outcomes":"many-outcomes")}>{sortBookmakerOutcomes(bet.values,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name).map((value,valueIndex)=>{
                       const market=normalizeOddsOutcome(bet.name);
                       const outcomeMarket=/(^| )(1x2|match winner|winner|full time result|match result|head to head|h2h|moneyline|money line|to win)( |$)/.test(market)
                         && !/(first half|1st half|second half|2nd half|half time|period|quarter|set|inning|player|team total)/.test(market);
@@ -2428,7 +2404,7 @@ export default function App() {
                          ?("Probabilité estimée par M Sports : "+probability.toFixed(1)+" %")
                          :("Probabilité implicite calculée à partir des cotes : "+probability.toFixed(1)+" %");
                       return <div className="bookmaker-market-value" key={value.label+valueIndex}>
-                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{translateBookmakerSelection(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
+                        <span className="bookmaker-selection"><i aria-label={probabilityTitle} title={probabilityTitle} className={"bookmaker-probability-dot "+band}/>{bookmakerSelectionLabel(value.label,bookmakerDetailMatch.homeTeam,bookmakerDetailMatch.awayTeam,bet.name)}</span>
                         <small className={"bookmaker-probability-text "+band}>{probability===null?"Probabilité indisponible":(modelProbability!==null?"M Sports · ":"Cote implicite · ")+probability.toFixed(1)+" %"}</small>
                         <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                         {value.suspended&&<em>Suspendue</em>}

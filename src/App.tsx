@@ -491,7 +491,7 @@ export default function App() {
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
-  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
@@ -2515,7 +2515,7 @@ export default function App() {
                               {side&&side!=="draw"&&<BookmakerTeamCrest name={side==="home"?bookmakerDetailMatch.homeTeam:bookmakerDetailMatch.awayTeam} sport={bookmakerDetailMatch.sport} logo={(side==="home"?bookmakerDetailMatch.homeLogo:bookmakerDetailMatch.awayLogo)||teamLogo(bookmakerDetailMatch as Match,side)}/>}
                               <span>{selectionLabel}</span>
                             </span>
-                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{modelProbability===null?"M Sports · Non évalué":"M Sports · "+modelProbability.toFixed(1)+" %"}</small>
+                            <small className={"bookmaker-probability-text "+band} title={probabilityTitle}>{modelProbability===null?"M Sports · Non évalué":"M Sports · "+modelProbability.toFixed(1)+" %"}</small>{modelProbability!==null&&value.valueEdgePct!=null&&<small className="bookmaker-probability-text">Écart marché {value.valueEdgePct>0?"+":""}{value.valueEdgePct.toFixed(1)} pts · EV {value.expectedValuePct==null?"—":(value.expectedValuePct>0?"+":"")+value.expectedValuePct.toFixed(1)+" %"}</small>}
                             <b>{Number.isFinite(value.odd)?value.odd.toFixed(2):"—"}</b>
                             {value.suspended&&<em>Suspended</em>}
                           </div>;

@@ -3451,15 +3451,16 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
 
       if (sport === "football" || sport === "basketball" || (!apiSportsEvents.length && !espnEvents.length)) {
-      // TheSportsDB is a free supplemental source (up to three events), not the only source.
-      // Merge it with ESPN/API-SPORTS so one source returning a single fixture cannot hide others.
+        // TheSportsDB free demo returns at most three events; use it as a supplement/fallback.
         try {
-        const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
-        const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
-        if (response.ok) {
-          const payload = await response.json() as { events?: FeedMatch[] | null };
-          dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
-        }
+          const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
+          const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
+          if (response.ok) {
+            const payload = await response.json() as { events?: FeedMatch[] | null };
+            dailyEvents = Array.isArray(payload.events) ? payload.events.slice(0, 3) : [];
+          }
+        } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
+      }
         } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
 
 

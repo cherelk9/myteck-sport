@@ -222,8 +222,8 @@ const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tenni
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
-  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores", "fifa.cwc", "uefa.euro", "concacaf.gold", "afc.asian.cup"] },
-  basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball", "fiba", "nbl"] },
+  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "esp.copa_del_rey", "ger.1", "ger.dfb_pokal", "ita.1", "ita.coppa_italia", "fra.1", "fra.coupe_de_france", "uefa.champions", "uefa.europa", "uefa.europa.conf", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores"] },
+  basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball", "euroleague", "eurocup", "fiba", "nbl"] },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
   motorsport: { sport: "racing", league: "f1" }
@@ -3399,12 +3399,20 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   const prioritySports = ["football", "basketball"].filter(sport => allSports.includes(sport));
   const rotatingSports = allSports.filter(sport => !prioritySports.includes(sport));
   const cursorKey = "sports-schedule:rotation-cursor";
+  const priorityCursorKey = "sports-schedule:priority-cursor";
   const cursor = Number(await env.CACHE.get(cursorKey).catch(() => "0") || "0") % Math.max(1, rotatingSports.length);
-  const rotatingCount = Math.min(3, rotatingSports.length);
+  const priorityCursor = Number(await env.CACHE.get(priorityCursorKey).catch(() => "0") || "0") % Math.max(1, prioritySports.length);
+  const rotateOtherSports = new Date().getUTCMinutes() % 15 === 1;
   const selectedSports = requestedSports?.length
     ? [...new Set(requestedSports.filter(sport => allSports.includes(sport)))]
-    : [...prioritySports, ...Array.from({ length: rotatingCount }, (_, index) => rotatingSports[(cursor + index) % rotatingSports.length])];
-  if (!requestedSports?.length) await env.CACHE.put(cursorKey, String((cursor + rotatingCount) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
+    : [
+        ...(prioritySports.length ? [prioritySports[priorityCursor]] : []),
+        ...(rotatingSports.length && rotateOtherSports ? [rotatingSports[cursor]] : [])
+      ];
+  if (!requestedSports?.length) {
+    await env.CACHE.put(priorityCursorKey, String((priorityCursor + 1) % Math.max(1, prioritySports.length)), { expirationTtl: 7 * 86400 });
+    if (rotatingSports.length && rotateOtherSports) await env.CACHE.put(cursorKey, String((cursor + 1) % rotatingSports.length), { expirationTtl: 7 * 86400 });
+  }
 
   const dedupe = (rows: FeedMatch[]) => {
     const seen = new Set<string>();
@@ -4299,7 +4307,7 @@ export class SportsScheduler extends DurableObject<Env> {
       // Do not poll D1 every minute for an optional training request. The
       // scheduled learning cycle below is the source of truth for automatic work.
       if (minute % 5 === 0) await syncLiveEvents(this.env);
-      else if (minute % 15 === 1) await syncScheduledFixtures(this.env);
+      else if (minute % 5 === 1) await syncScheduledFixtures(this.env);
       else if (minute === 16) await syncNewsEvents(this.env);
       else if (minute === 6 && now.getUTCHours() % 3 === 0) {
         // Train one sport every three hours. The eight dedicated profiles are

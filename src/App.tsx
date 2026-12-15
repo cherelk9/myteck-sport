@@ -2471,7 +2471,7 @@ export default function App() {
                   </section>)}
                 </article>)}
               </div>}
-              <p className="bookmaker-sheet-footnote">Les cotes et probabilités sont indicatives et peuvent évoluer.</p>
+              <p className="bookmaker-sheet-footnote">Probabilités indicatives, non garanties · Écussons fournis par TheSportsDB.</p>
             </section>
           </div>,
           document.body

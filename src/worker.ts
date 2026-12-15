@@ -503,6 +503,11 @@ export default {
             pushNotifications: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT),
             apiSports: Boolean(env.API_SPORTS_KEY)
           },
+          bookmakerProviders: {
+            oddsPapi: Boolean(env.ODDSPAPI_API_KEY),
+            theOddsApi: Boolean(env.THE_ODDS_API_KEY),
+            apiFootball: Boolean(env.API_SPORTS_KEY)
+          },
           sportsCatalog: sports,
           data: { fixtures, competitions, teams },
           offline: "IndexedDB with per-record 48h retention"

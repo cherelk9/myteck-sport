@@ -8,6 +8,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
+import { analyzeOddsMarkets } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
@@ -89,7 +90,7 @@ function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
   const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers as Array<Record<string, unknown>> : [];
   return bookmakers.flatMap(bookmaker => {
     const bets = Array.isArray(bookmaker.bets) ? bookmaker.bets as Array<Record<string, unknown>> : [];
-    return bets.filter(bet => /match winner|1x2|full.?time result|winner/i.test(String(bet.name ?? ""))).map(bet => ({
+    return bets.map(bet => ({
       bookmaker: String(bookmaker.name ?? "Bookmaker"),
       market: String(bet.name ?? "1X2"),
       updatedAt: String(bet.updated_at ?? row.updated_at ?? new Date().toISOString()),
@@ -1970,6 +1971,8 @@ export default {
       const home = url.searchParams.get("home") || "";
       const away = url.searchParams.get("away") || "";
       const competition = url.searchParams.get("competition") || "";
+      const modelProbRaw = (url.searchParams.get("modelProb") || "").split(",").map(value => Number(value));
+      const modelProbabilities = modelProbRaw.length === 3 && modelProbRaw.every(value => Number.isFinite(value) && value >= 0 && value <= 100) && Math.abs(modelProbRaw.reduce((sum,value)=>sum+value,0)-100)<=2 ? {home:modelProbRaw[0],draw:modelProbRaw[1],away:modelProbRaw[2]} : null;
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
       if (oddsFixtureId && !/^[A-Za-z0-9_-]{1,64}$/.test(oddsFixtureId)) return Response.json({ error: "Identifiant bookmaker invalide." }, { status: 400, headers: JSON_HEADERS });
@@ -2197,7 +2200,8 @@ export default {
             console.warn("FixtureOdds public demo fallback unavailable", home + " - " + away, error);
           }
         }
-        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
+        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities).map(bet => ({ ...bet, values: bet.values })) }));
+        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: modelProbabilities ? "1X2 indépendant" : null, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: modelProbabilities ? "Probabilités calculées par le modèle de buts Poisson ajusté aux probabilités 1X2 M Sports. Les marchés non couverts restent non évalués." : "Probabilité 1X2 M Sports absente : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
         await env.CACHE.put(cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });

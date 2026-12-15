@@ -5,6 +5,7 @@ import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
+import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -4097,6 +4098,81 @@ function toNeonTrainingFixtures(sport: string, matches: FeedMatch[], source: str
   return rows;
 }
 
+async function fetchOddsPapiFootballTrainingHistory(env: Env): Promise<FeedMatch[]> {
+  if (!env.ODDSPAPI_API_KEY) return [];
+  const now = Date.now();
+  const rangeStart = now - 7 * 86400000;
+  const windowMs = 42 * 3600000; // OddsPapi requires sport-only date windows under 48 hours.
+  const fixtureRows = new Map<string, Record<string, unknown>>();
+  let fixtureRequests = 0;
+  for (let cursor = rangeStart; cursor < now; cursor += windowMs) {
+    const windowEnd = Math.min(cursor + windowMs, now);
+    const from = new Date(cursor).toISOString();
+    const to = new Date(windowEnd).toISOString();
+    const cacheKey = "oddspapi:training:football-fixtures:v1:" + from.slice(0, 13);
+    let payload: unknown = null;
+    const cached = await env.CACHE.get(cacheKey);
+    if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }
+    if (!payload) {
+      if (fixtureRequests > 0) await new Promise(resolve => setTimeout(resolve, 2100));
+      const endpoint = new URL("https://api.oddspapi.io/v4/fixtures");
+      endpoint.searchParams.set("sportId", "10");
+      endpoint.searchParams.set("from", from);
+      endpoint.searchParams.set("to", to);
+      endpoint.searchParams.set("statusId", "2");
+      endpoint.searchParams.set("language", "en");
+      endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
+      try {
+        const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 8000);
+        fixtureRequests += 1;
+        if (!response.ok) continue;
+        payload = await response.json() as unknown;
+        await env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 6 * 3600 }).catch(() => undefined);
+      } catch (error) {
+        console.warn("OddsPapi recent football fixtures unavailable", String(error));
+        continue;
+      }
+    }
+    if (!Array.isArray(payload)) continue;
+    for (const row of payload as Array<Record<string, unknown>>) {
+      const id = String(row.fixtureId ?? "").trim();
+      if (id && (Number(row.statusId) === 2 || /finished/i.test(String(row.statusName ?? "")))) fixtureRows.set(id, row);
+    }
+  }
+
+  const candidates = [...fixtureRows.values()].sort((a, b) =>
+    Date.parse(String(b.startTime ?? "")) - Date.parse(String(a.startTime ?? ""))
+  ).slice(0, 12);
+  const results: FeedMatch[] = [];
+  let scoreRequests = 0;
+  for (const fixture of candidates) {
+    const fixtureId = String(fixture.fixtureId ?? "");
+    const scoreCacheKey = "oddspapi:training:football-score:v1:" + fixtureId;
+    let scorePayload: unknown = null;
+    const cached = await env.CACHE.get(scoreCacheKey);
+    if (cached) { try { scorePayload = JSON.parse(cached); } catch { scorePayload = null; } }
+    if (!scorePayload) {
+      if (scoreRequests > 0) await new Promise(resolve => setTimeout(resolve, 1100));
+      const endpoint = new URL("https://api.oddspapi.io/v4/scores");
+      endpoint.searchParams.set("fixtureId", fixtureId);
+      endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
+      try {
+        const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 8000);
+        scoreRequests += 1;
+        if (!response.ok) continue;
+        scorePayload = await response.json() as unknown;
+        await env.CACHE.put(scoreCacheKey, JSON.stringify(scorePayload), { expirationTtl: 30 * 86400 }).catch(() => undefined);
+      } catch (error) {
+        console.warn("OddsPapi football score unavailable", fixtureId, String(error));
+        continue;
+      }
+    }
+    const normalized = parseOddsPapiTrainingResult(fixture, scorePayload);
+    if (normalized) results.push(normalized as FeedMatch);
+  }
+  return results;
+}
+
 async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {
   if (!env.NEON_DATABASE_URL) throw new Error("NEON_DATABASE_URL is not configured");
   const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
@@ -4148,7 +4224,12 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));
-      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN";
+      const oddsPapiRows = await fetchOddsPapiFootballTrainingHistory(env).catch(error => {
+        console.warn("OddsPapi football training refresh failed; keeping existing Neon history", String(error));
+        return [];
+      });
+      incoming.push(...toNeonTrainingFixtures(selectedSport, oddsPapiRows, "OddsPapi"));
+      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN" + (oddsPapiRows.length ? " + OddsPapi" : "");
     }
   }
   const result = await trainAndPublishNeonSportModel(

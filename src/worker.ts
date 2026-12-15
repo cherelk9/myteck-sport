@@ -3433,6 +3433,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
           await storeSportNotification(env, sport, "schedule:" + sport + ":" + stableEventKey, "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport), "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
         }
         next[stableEventKey] = true;
+      }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 });
       if (events.length) {
         await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(provider).run();

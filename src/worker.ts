@@ -3909,6 +3909,38 @@ async function ensureSportsScheduler(env: Env): Promise<void> {
   }
 }
 
+async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
+  if (!env.NEON_DATABASE_URL) return false;
+  const sql = neon(env.NEON_DATABASE_URL);
+  const [d1, neonRows] = await Promise.all([
+    env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM sports) AS sports,
+      (SELECT COUNT(*) FROM competitions) AS competitions,
+      (SELECT COUNT(*) FROM teams) AS teams,
+      (SELECT COUNT(*) FROM fixtures) AS fixtures,
+      (SELECT COUNT(*) FROM ai_predictions) AS ai_predictions,
+      (SELECT COUNT(*) FROM sport_daily_analyses) AS sport_daily_analyses,
+      (SELECT COUNT(*) FROM m_sports_model_state) AS m_sports_model_state,
+      (SELECT COUNT(*) FROM m_sports_team_ratings) AS m_sports_team_ratings,
+      (SELECT COUNT(*) FROM sport_notifications) AS sport_notifications,
+      (SELECT COUNT(*) FROM provider_daily_usage) AS provider_daily_usage`).first<Record<string, number>>(),
+    sql`SELECT
+      (SELECT COUNT(*)::int FROM sports) AS sports,
+      (SELECT COUNT(*)::int FROM competitions) AS competitions,
+      (SELECT COUNT(*)::int FROM teams) AS teams,
+      (SELECT COUNT(*)::int FROM fixtures) AS fixtures,
+      (SELECT COUNT(*)::int FROM ai_predictions) AS ai_predictions,
+      (SELECT COUNT(*)::int FROM sport_daily_analyses) AS sport_daily_analyses,
+      (SELECT COUNT(*)::int FROM m_sports_model_state) AS m_sports_model_state,
+      (SELECT COUNT(*)::int FROM m_sports_team_ratings) AS m_sports_team_ratings,
+      (SELECT COUNT(*)::int FROM sport_notifications) AS sport_notifications,
+      (SELECT COUNT(*)::int FROM provider_daily_usage) AS provider_daily_usage`
+  ]);
+  if (!d1 || !neonRows.length) return false;
+  const keys = ["sports","competitions","teams","fixtures","ai_predictions","sport_daily_analyses","m_sports_model_state","m_sports_team_ratings","sport_notifications","provider_daily_usage"];
+  return keys.every(key => Number(d1[key] ?? -1) === Number(neonRows[0][key] ?? -2));
+}
+
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
     const current = await this.ctx.storage.getAlarm();
@@ -3932,7 +3964,13 @@ export class SportsScheduler extends DurableObject<Env> {
           const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
           const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
           const currentState = await readFailoverState(failoverDb);
-          const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified:false});
+          const reconciliationVerified = replay.pending === 0 && replay.conflicts === 0
+            ? await verifyBusinessReconciliation(this.env).catch(error => {
+                console.warn("Independent D1/Neon reconciliation check deferred", String(error));
+                return false;
+              })
+            : false;
+          const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified});
           await persistFailoverState(failoverDb,mode,true);
           if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
         } catch (replayError) {

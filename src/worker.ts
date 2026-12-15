@@ -8,7 +8,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
-import { analyzeOddsMarkets } from "./bookmakerMarketModel";
+import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
@@ -122,6 +122,23 @@ function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
 
+async function loadHistoricalBookmakerGoalRates(env: Env, home: string, away: string, competition: string, startsAt: string): Promise<ReturnType<typeof deriveHistoricalGoalRates>> {
+  if (!env.NEON_DATABASE_URL || !home.trim() || !away.trim()) return null;
+  const kickoff = Date.parse(startsAt); if (!Number.isFinite(kickoff)) return null;
+  const sql = neon(env.NEON_DATABASE_URL); const cutoff = new Date(kickoff - 730 * 86400000).toISOString(); const before = new Date(kickoff).toISOString();
+  const [homeRows, awayRows, baselineRows] = await Promise.all([
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(home_team)) = lower(trim(${home})) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(away_team)) = lower(trim(${away})) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT AVG(home_score)::float8 AS "homeGoals", AVG(away_score)::float8 AS "awayGoals", COUNT(*)::int AS "sampleCount" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND (${competition} = '' OR lower(trim(competition)) = lower(trim(${competition})))`
+  ]);
+  let baseline = baselineRows[0] as {homeGoals:number|null;awayGoals:number|null;sampleCount:number};
+  if (!baseline || Number(baseline.sampleCount ?? 0) < 20) {
+    const fallback = await sql`SELECT AVG(home_score)::float8 AS "homeGoals", AVG(away_score)::float8 AS "awayGoals", COUNT(*)::int AS "sampleCount" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff}`;
+    baseline = fallback[0] as {homeGoals:number|null;awayGoals:number|null;sampleCount:number};
+  }
+  if (!baseline || baseline.homeGoals == null || baseline.awayGoals == null) return null;
+  return deriveHistoricalGoalRates(home, away, homeRows as unknown as HistoricalGoalFixture[], awayRows as unknown as HistoricalGoalFixture[], {homeGoals:Number(baseline.homeGoals),awayGoals:Number(baseline.awayGoals),sampleCount:Number(baseline.sampleCount)});
+}
 async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forceRefresh = false): Promise<FeedMatch[]> {
   if (!env.ODDSPAPI_API_KEY || !ODDS_PAPI_SPORT_IDS[sport]) return [];
   const localMidnight = Date.parse(date + "T00:00:00+01:00");
@@ -2200,8 +2217,14 @@ export default {
             console.warn("FixtureOdds public demo fallback unavailable", home + " - " + away, error);
           }
         }
-        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities).map(bet => ({ ...bet, values: bet.values })) }));
-        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: modelProbabilities ? "1X2 indépendant" : null, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: modelProbabilities ? "Probabilités calculées par le modèle de buts Poisson ajusté aux probabilités 1X2 M Sports. Les marchés non couverts restent non évalués." : "Probabilité 1X2 M Sports absente : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
+        let historicalGoalRates = null;
+        if (sport === "football" && home && away && startsAt && env.NEON_DATABASE_URL) {
+          try { historicalGoalRates = await loadHistoricalBookmakerGoalRates(env, home, away, competition, startsAt); }
+          catch (historyError) { console.warn("Historical bookmaker goal model unavailable; retaining calibrated 1X2 fallback", String(historyError)); }
+        }
+        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates).map(bet => ({ ...bet, values: bet.values })) }));
+        const modelMethod = historicalGoalRates ? "historique réel des équipes (domicile/extérieur)" : modelProbabilities ? "Poisson ajusté au 1X2 M Sports (secours)" : "données insuffisantes";
+        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
         await env.CACHE.put(cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
         await env.CACHE.put(cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });

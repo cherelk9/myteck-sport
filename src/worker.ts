@@ -4376,12 +4376,15 @@ export class SportsScheduler extends DurableObject<Env> {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
         // intentionally independent of D1 so a D1 outage cannot block learning.
+        console.log("Neon training queue check", { neonConfigured: Boolean(this.env.NEON_DATABASE_URL) });
         if (this.env.NEON_DATABASE_URL) {
           const requestedRows = await neon(this.env.NEON_DATABASE_URL)`SELECT state_value
             FROM m_sports_model_state WHERE state_key = 'training_requested_football' LIMIT 1`;
           const requestedSport = String(requestedRows[0]?.state_value ?? "").trim().toLowerCase();
           const retryKey = requestedSport ? "m-sports:training:neon-request-retry:" + requestedSport : "";
-          if (trainingSports.includes(requestedSport) && !(await this.env.CACHE.get(retryKey))) {
+          const retryBlocked = retryKey ? Boolean(await this.env.CACHE.get(retryKey)) : false;
+          console.log("Neon training queue state", { rows: requestedRows.length, requestedSport, retryBlocked });
+          if (trainingSports.includes(requestedSport) && !retryBlocked) {
             try {
               await runMSportsTraining(this.env, requestedSport, true);
               await neon(this.env.NEON_DATABASE_URL)`UPDATE m_sports_model_state

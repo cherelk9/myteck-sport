@@ -1,0 +1,81 @@
+export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; modelMethod: string | null };
+export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
+export type GoalModelInput = { home: number; draw: number | null; away: number };
+export type GoalModelRates = { homeGoals: number; awayGoals: number; fitError: number };
+
+const factorial = (n: number): number => {
+  let value = 1;
+  for (let i = 2; i <= n; i++) value *= i;
+  return value;
+};
+function poisson(lambda: number, max = 12): number[] {
+  const values = Array.from({ length: max + 1 }, (_, k) => Math.exp(-lambda) * Math.pow(lambda, k) / factorial(k));
+  const tail = Math.max(0, 1 - values.reduce((sum, value) => sum + value, 0));
+  values[max] += tail;
+  return values;
+}
+function outcomeProbabilities(homeGoals: number, awayGoals: number): { home: number; draw: number; away: number } {
+  const h = poisson(homeGoals), a = poisson(awayGoals);
+  let home = 0, draw = 0, away = 0;
+  h.forEach((hp, hi) => a.forEach((ap, ai) => {
+    if (hi > ai) home += hp * ap;
+    else if (hi === ai) draw += hp * ap;
+    else away += hp * ap;
+  }));
+  const total = home + draw + away || 1;
+  return { home: home / total, draw: draw / total, away: away / total };
+}
+
+/** Fits an independent Poisson score model to M Sports' independently produced 1X2 forecast. */
+export function fitGoalModel(input: GoalModelInput): GoalModelRates | null {
+  const target = [input.home, input.draw, input.away].map(value => value == null ? NaN : value / 100);
+  if (target.some(value => !Number.isFinite(value) || value < 0 || value > 1) || Math.abs(target.reduce((a,b)=>a+b,0)-1) > 0.025) return null;
+  let best: GoalModelRates | null = null;
+  for (let home = 0.25; home <= 3.5; home += 0.05) {
+    for (let away = 0.2; away <= 3.25; away += 0.05) {
+      const predicted = outcomeProbabilities(home, away);
+      const error = Math.pow(predicted.home-target[0],2)+Math.pow(predicted.draw-target[1],2)+Math.pow(predicted.away-target[2],2);
+      if (!best || error < best.fitError) best = { homeGoals: Number(home.toFixed(2)), awayGoals: Number(away.toFixed(2)), fitError: error };
+    }
+  }
+  return best && best.fitError <= 0.035 ? best : null;
+}
+function scoreProbability(home: number, away: number, rates: GoalModelRates): number {
+  return poisson(rates.homeGoals)[home] * poisson(rates.awayGoals)[away];
+}
+function marketProbability(market: string, selection: string, rates: GoalModelRates): number | null {
+  const m = market.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  const s = selection.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
+  const h = poisson(rates.homeGoals), a = poisson(rates.awayGoals);
+  const isBtts = /both teams to score|btts|les deux equipes marquent/.test(m);
+  if (isBtts && /^(yes|oui)$/.test(s)) return (1-h[0])*(1-a[0]);
+  if (isBtts && /^(no|non)$/.test(s)) return 1-(1-h[0])*(1-a[0]);
+  const score = s.match(/(?:^|[^0-9])(\d{1,2})\s*[-:–]\s*(\d{1,2})(?:$|[^0-9])/);
+  if (/correct score|score correct|score exact/.test(m) && score) return scoreProbability(Number(score[1]),Number(score[2]),rates);
+  const totalMatch = (s+" "+m).match(/\b(over|under|plus|moins|above|below)\s*(\d+(?:\.\d+)?)\b/i);
+  if (totalMatch && /over.?under|total goals|total buts|goals|buts|corners|cards/.test(m)) {
+    // Goal rates only support goal totals; corners/cards need their own trained distributions.
+    if (/corner|card|carton/.test(m)) return null;
+    const line = Number(totalMatch[2]);
+    if (!Number.isFinite(line) || line < 0 || line > 12) return null;
+    let over = 0;
+    h.forEach((hp, hi) => a.forEach((ap, ai) => { if (hi+ai > line) over += hp*ap; }));
+    const isOver = /^(over|plus|above)$/.test(totalMatch[1].toLowerCase());
+    return isOver ? over : 1-over-(Number.isInteger(line) ? h.reduce((sum,v)=>sum+v,0)*0 : 0);
+  }
+  return null;
+}
+export function analyzeOddsMarkets<T extends { name: string; values: Array<{label:string;odd:number}> }>(
+  markets: T[], input: GoalModelInput | null
+): Array<T & { values: ModelOddsValue[]; modelStatus: string }> {
+  const rates = input ? fitGoalModel(input) : null;
+  return markets.map(market => ({
+    ...market,
+    modelStatus: rates ? "poisson-fit-1x2" : "insufficient-model-data",
+    values: market.values.map(value => {
+      const probability = rates ? marketProbability(market.name,value.label,rates) : null;
+      const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
+      return { ...value, modelProbabilityPct: supported ? Number((probability!*100).toFixed(2)) : null, modelMethod: supported ? "M Sports · Poisson calibré sur le 1X2" : null };
+    })
+  }));
+}

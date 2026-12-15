@@ -4235,6 +4235,9 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
+    const initialFootballKey = "sports-scheduler:initial-football-v5";
+    const initialBasketballKey = "sports-scheduler:initial-basketball-v5";
+    const initialSchedulePending = !(await this.env.CACHE.get(initialFootballKey)) || !(await this.env.CACHE.get(initialBasketballKey));
     const minute = now.getUTCMinutes();
     const scheduleMinute = minute % 15;
     const isScheduleWindow = scheduleMinute >= 1 && scheduleMinute <= 4;
@@ -4242,7 +4245,7 @@ export class SportsScheduler extends DurableObject<Env> {
     try {
       // Drain the durable D1 outbox on the recurring scheduler, not only when a
       // user opens the predictions page. Unregistered entities remain quarantined.
-      if (this.env.NEON_DATABASE_URL && !isScheduleWindow) {
+      if (this.env.NEON_DATABASE_URL && !isScheduleWindow && !initialSchedulePending) {
         try {
           const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
           const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
@@ -4264,12 +4267,10 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
       const retentionKey = "sports-scheduler:notification-retention:" + now.toISOString().slice(0, 13);
-      if (now.getUTCMinutes() === 0 && !(await this.env.CACHE.get(retentionKey))) {
+      if (!initialSchedulePending && minute === 0 && !(await this.env.CACHE.get(retentionKey))) {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
-      const initialFootballKey = "sports-scheduler:initial-football-v5";
-      const initialBasketballKey = "sports-scheduler:initial-basketball-v5";
       if (!(await this.env.CACHE.get(initialFootballKey))) {
         await syncScheduledFixtures(this.env, ["football"]);
         await this.env.CACHE.put(initialFootballKey, "1", { expirationTtl: 7 * 86400 });
@@ -4305,7 +4306,6 @@ export class SportsScheduler extends DurableObject<Env> {
           await this.env.CACHE.put(dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });
         }
       }
-      const minute = now.getUTCMinutes();
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Each schedule run handles exactly one sport to stay below the Workers subrequest limit.
         if (minute % 5 === 0) await syncLiveEvents(this.env);

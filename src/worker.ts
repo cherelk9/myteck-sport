@@ -1261,7 +1261,7 @@ export default {
         }
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
-      const cacheKey="m-sports:picks:v9:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
+      const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL) {
@@ -2322,7 +2322,7 @@ export default {
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
             activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
-            bookmakerOdds: { provider: env.ODDSPAPI_API_KEY ? "OddsPapi + API-Football + The Odds API" : env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
+            bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
           };
           const json = JSON.stringify(statusBody);
@@ -2402,7 +2402,7 @@ export default {
           featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
           activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
-          bookmakerOdds: { provider: env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
+          bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         };
         const statusBodyJson = JSON.stringify(statusBody);
@@ -2552,7 +2552,7 @@ export default {
       }
       if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
       const selectedSports = selectedSport === "all" ? ["football", "basketball", "tennis", "cricket", "rugby", "baseball", "motorsport", "hockey"] : [selectedSport];
-      const cacheKey = "upcoming:v3:" + from + ":" + to + ":" + selectedSport;
+      const cacheKey = "upcoming:v4:" + from + ":" + to + ":" + selectedSport;
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];

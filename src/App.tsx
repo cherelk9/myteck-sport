@@ -389,6 +389,7 @@ export default function App() {
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
+  const refreshRequestRef = useRef<{ key: string; controller: AbortController } | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(() => Date.now());
@@ -433,6 +434,7 @@ export default function App() {
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
+  const picksCacheKeyRef = useRef<string | null>(null);
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [marketMatches,setMarketMatches] = useState<Array<{id:string;sport:string;game:string;homeTeam:string;awayTeam:string;gameTimeUtc:string;competition:string;providerFixtureId:string|null;fixtureProvider:string;modelled:boolean;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;marketProbabilities?:{home:number;draw:number|null;away:number}|null;bookmakerOdds?:number|null;bookmakerName?:string|null}>>([]);
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
@@ -473,7 +475,6 @@ export default function App() {
   const profileStorageKey = authEmail ? "myteck-sport-profile-v1:" + authEmail.toLowerCase() : "myteck-sport-profile-v1";
 
   useEffect(() => {
-    const dayClock = window.setInterval(() => setClock(Date.now()), 60000);
     try { setNotifications(JSON.parse(localStorage.getItem("myteck-sport-notifications-v1") || "[]") as SportNotification[]); } catch { setNotifications([]); }
     setSoundEnabled(localStorage.getItem("myteck-sport-sound-enabled") === "true");
     const update = () => {
@@ -520,49 +521,62 @@ export default function App() {
     }
     pruneExpiredSnapshots().catch(() => undefined);
     if ("storage" in navigator && navigator.storage.persist) navigator.storage.persist().catch(() => false);
-    return () => { window.clearInterval(dayClock); window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
 
   const refresh = async (force = false) => {
-    // Keep today and the recent past synchronizable: installed PWAs often
-    // reopen a cached matchday after the result has already changed online.
     if (!navigator.onLine || dayOffset < -2 || dayOffset > 7) return;
-    setLoading(true);
-    setMessage("");
+    const requestKey = active + "|" + day;
+    const existing = refreshRequestRef.current;
+    if (existing?.key === requestKey && !force) return;
+    if (existing) existing.controller.abort();
+    const controller = new AbortController();
+    refreshRequestRef.current = { key: requestKey, controller };
     const entries: Array<[string, string]> = active === "Tous"
       ? Object.entries(sportKeys)
       : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
-    // Keep the provider fan-out bounded when "Tous les sports" is selected.
-    for (let offset = 0; offset < entries.length; offset += 4) {
-      const batch = entries.slice(offset, offset + 4);
-      await Promise.all(batch.map(async ([, key]) => {
-        try {
-          const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (force ? "&refresh=1" : ""), { cache: "no-store" });
-          if (!response.ok) throw new Error("Source indisponible");
-          const payload = await response.json() as MatchResponse;
-          const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
-          if (hasFreshRecords) {
-            const savedAt = Date.now();
-            await saveDaySnapshot(key, day, payload);
-            setItems((old) => ({ ...old, [key]: { payload, savedAt } }));
-          } else {
-            // Preserve the last useful snapshot instead of replacing it with an empty response.
-            const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-            if (cached) {
-              setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+    const hasVisibleSnapshot = entries.some(([, key]) => Boolean(items[key]));
+    if (!hasVisibleSnapshot) setLoading(true);
+    setMessage("");
+    try {
+      for (let offset = 0; offset < entries.length; offset += 4) {
+        if (controller.signal.aborted) return;
+        const batch = entries.slice(offset, offset + 4);
+        await Promise.all(batch.map(async ([, key]) => {
+          try {
+            const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (force ? "&refresh=1" : ""), { cache: "no-store", signal: controller.signal });
+            if (!response.ok) throw new Error("Source indisponible");
+            const payload = await response.json() as MatchResponse;
+            if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
+            const hasFreshRecords = Boolean(payload.matches?.length || payload.events?.length || payload.data?.length);
+            if (hasFreshRecords) {
+              const savedAt = Date.now();
+              await saveDaySnapshot(key, day, payload);
+              if (!controller.signal.aborted && refreshRequestRef.current?.controller === controller) setItems((old) => ({ ...old, [key]: { payload, savedAt } }));
             } else {
-              setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() } }));
+              const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+              if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
+              if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+              else setItems((old) => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() } }));
             }
+          } catch (error) {
+            if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+            const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
+            if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
+            if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+            else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
           }
-        } catch {
-          const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-          if (cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-          else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
-        }
-      }));
+        }));
+      }
+    } finally {
+      if (refreshRequestRef.current?.controller === controller) {
+        refreshRequestRef.current = null;
+        setLoading(false);
+      }
     }
-    setLoading(false);
   };
+
+  useEffect(() => () => { refreshRequestRef.current?.controller.abort(); }, []);
 
   useEffect(() => {
     if (!online || dayOffset < -2 || dayOffset > 7) return;

@@ -130,3 +130,54 @@ export async function markFallbackWrite(db: D1FailoverDatabase, operationId: str
     last_error = ?, updated_at = ? WHERE operation_id = ?`)
     .bind(status, status, error?.slice(0, 1000) ?? null, new Date().toISOString(), operationId).run();
 }
+
+
+export type BusinessRouteSource = "neon" | "d1";
+export interface BusinessRouteResult<T> {
+  value: T;
+  source: BusinessRouteSource;
+  pendingSync: boolean;
+}
+
+/** Common read router: Neon is primary; D1 is used only for transient infrastructure failures. */
+export async function routeBusinessRead<T>(
+  neonRead: () => Promise<T>,
+  d1Read: () => Promise<T>,
+  onNeonFailure?: (error: unknown) => void
+): Promise<BusinessRouteResult<T>> {
+  try {
+    return { value: await neonRead(), source: "neon", pendingSync: false };
+  } catch (error) {
+    if (!isTransientDatabaseFailure(error)) throw error;
+    onNeonFailure?.(error);
+    return { value: await d1Read(), source: "d1", pendingSync: true };
+  }
+}
+
+/**
+ * Common write router. The caller supplies table-specific idempotent D1 fallback
+ * logic, which must append the durable journal in the same D1 transaction.
+ */
+export async function routeBusinessWrite<T>(input: {
+  neonWrite: () => Promise<T>;
+  d1Mirror?: () => Promise<unknown>;
+  d1Fallback: (error: unknown) => Promise<T>;
+  onMirrorFailure?: (error: unknown) => Promise<void> | void;
+}): Promise<BusinessRouteResult<T>> {
+  let value: T;
+  try {
+    value = await input.neonWrite();
+  } catch (error) {
+    if (!isTransientDatabaseFailure(error)) throw error;
+    return { value: await input.d1Fallback(error), source: "d1", pendingSync: true };
+  }
+  if (input.d1Mirror) {
+    try {
+      await input.d1Mirror();
+    } catch (error) {
+      await input.onMirrorFailure?.(error);
+      return { value, source: "neon", pendingSync: true };
+    }
+  }
+  return { value, source: "neon", pendingSync: false };
+}

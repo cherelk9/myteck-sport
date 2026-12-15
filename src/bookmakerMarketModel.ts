@@ -47,6 +47,7 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
   const m = market.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
   const s = selection.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
   const h = poisson(rates.homeGoals), a = poisson(rates.awayGoals);
+  if (/first half|1st half|2nd half|second half|mi temps|half time/.test(m)) return null;
   const isBtts = /both teams to score|btts|les deux equipes marquent/.test(m);
   if (isBtts && /^(yes|oui)$/.test(s)) return (1-h[0])*(1-a[0]);
   if (isBtts && /^(no|non)$/.test(s)) return 1-(1-h[0])*(1-a[0]);
@@ -58,10 +59,10 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
     if (/corner|card|carton/.test(m)) return null;
     const line = Number(totalMatch[2]);
     if (!Number.isFinite(line) || line < 0 || line > 12) return null;
-    let over = 0;
-    h.forEach((hp, hi) => a.forEach((ap, ai) => { if (hi+ai > line) over += hp*ap; }));
+    let over = 0, push = 0;
+    h.forEach((hp, hi) => a.forEach((ap, ai) => { if (hi+ai > line) over += hp*ap; else if (hi+ai === line) push += hp*ap; }));
     const isOver = /^(over|plus|above)$/.test(totalMatch[1].toLowerCase());
-    return isOver ? over : 1-over-(Number.isInteger(line) ? h.reduce((sum,v)=>sum+v,0)*0 : 0);
+    return isOver ? over : 1-over-push;
   }
   return null;
 }

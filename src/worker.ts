@@ -4267,7 +4267,7 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
       const retentionKey = "sports-scheduler:notification-retention:" + now.toISOString().slice(0, 13);
-      if (!initialSchedulePending && minute === 0 && !(await this.env.CACHE.get(retentionKey))) {
+      if (!initialSchedulePending && !isScheduleWindow && minute === 0 && !(await this.env.CACHE.get(retentionKey))) {
         await expireSportNotifications(this.env);
         await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
@@ -4278,6 +4278,22 @@ export class SportsScheduler extends DurableObject<Env> {
       } else if (!(await this.env.CACHE.get(initialBasketballKey))) {
         await syncScheduledFixtures(this.env, ["basketball"]);
         await this.env.CACHE.put(initialBasketballKey, "1", { expirationTtl: 7 * 86400 });
+        scheduleSyncRan = true;
+      }
+      if (!scheduleSyncRan && isScheduleWindow) {
+        // Keep each calendar import in its own Worker invocation to stay below the 50-subrequest cap.
+        if (scheduleMinute === 1) await syncScheduledFixtures(this.env, ["football"]);
+        else if (scheduleMinute === 2) await syncScheduledFixtures(this.env, ["basketball"]);
+        else if (scheduleMinute === 3) {
+          const rotatingSports = DAILY_SCHEDULE_SPORTS.filter(sport => sport !== "football" && sport !== "basketball");
+          const cursorKey = "sports-schedule:rotation-cursor-v2";
+          const cursor = Number(await this.env.CACHE.get(cursorKey).catch(() => "0") || "0") % Math.max(1, rotatingSports.length);
+          const sport = rotatingSports[cursor];
+          if (sport) {
+            await syncScheduledFixtures(this.env, [sport]);
+            await this.env.CACHE.put(cursorKey, String((cursor + 1) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
+          }
+        } else if (scheduleMinute === 4) await syncNewsEvents(this.env);
         scheduleSyncRan = true;
       }
       if (!scheduleSyncRan) {
@@ -4307,21 +4323,7 @@ export class SportsScheduler extends DurableObject<Env> {
         }
       }
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
-        // Each schedule run handles exactly one sport to stay below the Workers subrequest limit.
         if (minute % 5 === 0) await syncLiveEvents(this.env);
-        else if (scheduleMinute === 1) await syncScheduledFixtures(this.env, ["football"]);
-        else if (scheduleMinute === 2) await syncScheduledFixtures(this.env, ["basketball"]);
-        else if (scheduleMinute === 3) {
-          const rotatingSports = DAILY_SCHEDULE_SPORTS.filter(sport => sport !== "football" && sport !== "basketball");
-          const cursorKey = "sports-schedule:rotation-cursor-v2";
-          const cursor = Number(await this.env.CACHE.get(cursorKey).catch(() => "0") || "0") % Math.max(1, rotatingSports.length);
-          const sport = rotatingSports[cursor];
-          if (sport) {
-            await syncScheduledFixtures(this.env, [sport]);
-            await this.env.CACHE.put(cursorKey, String((cursor + 1) % Math.max(1, rotatingSports.length)), { expirationTtl: 7 * 86400 });
-          }
-        }
-        else if (scheduleMinute === 4) await syncNewsEvents(this.env);
         else if (minute === 6 && now.getUTCHours() % 3 === 0) {
           // Train one sport every three hours. The eight dedicated profiles are refreshed once per day.
           const sport = trainingSports[Math.floor(now.getUTCHours() / 3) % trainingSports.length];

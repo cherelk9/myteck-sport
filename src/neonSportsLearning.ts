@@ -349,7 +349,17 @@ export async function mirrorNeonPredictions(
         odds_updated_at text
       )
       ON CONFLICT (prediction_key) DO UPDATE SET
+        league = EXCLUDED.league,
+        game = EXCLUDED.game,
+        game_time_utc = EXCLUDED.game_time_utc,
+        market = EXCLUDED.market,
+        selection = EXCLUDED.selection,
         model_probability_pct = EXCLUDED.model_probability_pct,
+        fair_odds = EXCLUDED.fair_odds,
+        confidence = EXCLUDED.confidence,
+        verdict = EXCLUDED.verdict,
+        provider = EXCLUDED.provider,
+        model_version = EXCLUDED.model_version,
         bookmaker_odds = COALESCE(EXCLUDED.bookmaker_odds, ai_predictions.bookmaker_odds),
         bookmaker_name = COALESCE(EXCLUDED.bookmaker_name, ai_predictions.bookmaker_name),
         bookmaker_market = COALESCE(EXCLUDED.bookmaker_market, ai_predictions.bookmaker_market),

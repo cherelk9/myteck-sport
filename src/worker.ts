@@ -2589,7 +2589,8 @@ async function expireSportNotifications(env: Env): Promise<{d1:number;neon:numbe
         ON CONFLICT (event_key) DO NOTHING RETURNING event_key
       ), deletable AS (
         SELECT e.event_key FROM expired e
-        WHERE EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=e.event_key)
+        WHERE EXISTS (SELECT 1 FROM tombstoned t WHERE t.event_key=e.event_key)
+           OR EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=e.event_key)
       )
       DELETE FROM sport_notifications n USING deletable d
       WHERE n.event_key=d.event_key RETURNING n.id`;

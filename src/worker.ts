@@ -3705,24 +3705,42 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       let espnEvents: FeedMatch[] = [];
       let dailyEvents: FeedMatch[] = [];
 
+      // The bookmaker directory must cover upcoming fixtures, not only matches
+      // scheduled for today. Keep the horizon bounded to protect the free Worker
+      // subrequest budget while making major-club searches useful for one week.
+      const horizonDays = sport === "football" ? 7 : sport === "basketball" ? 3 : 1;
+      const horizonEnd = new Date(Date.parse(date + "T00:00:00Z") + (horizonDays - 1) * 86400000).toISOString().slice(0, 10);
       if ((sport === "football" || sport === "basketball") && env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
-        try { oddsPapiEvents = await fetchOddsPapiSchedule(env, sport, date, forceRefresh); }
-        catch (error) { console.warn("OddsPapi fixture schedule sync failed", sport, error); }
+        const scheduleDates = Array.from({ length: horizonDays }, (_, index) =>
+          new Date(Date.parse(date + "T00:00:00Z") + index * 86400000).toISOString().slice(0, 10)
+        );
+        const schedules = await Promise.all(scheduleDates.map(async scheduleDate => {
+          try { return await fetchOddsPapiSchedule(env, sport, scheduleDate, forceRefresh); }
+          catch (error) {
+            console.warn("OddsPapi fixture schedule sync failed", sport, scheduleDate, error);
+            return [];
+          }
+        }));
+        oddsPapiEvents = schedules.flat();
       }
-      // Full daily fixtures are ingested for the two sports most used in bookmaker markets.
+      // API-Sports supports a bounded from/to range for football. Other sports
+      // use the provider's daily endpoint, cached per date.
       if (sport === "football" && env.API_SPORTS_KEY) {
-        try { apiSportsEvents = await fetchApiSportsFootball(env, date, date); }
+        try { apiSportsEvents = await fetchApiSportsFootball(env, date, horizonEnd); }
         catch (error) { console.warn("API-SPORTS football schedule sync failed", error); }
       } else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
-        try { apiSportsEvents = await fetchApiSportsGames(env, sport, date, date); }
+        try { apiSportsEvents = await fetchApiSportsGames(env, sport, date, horizonEnd); }
         catch (error) { console.warn("API-SPORTS game schedule sync failed", sport, error); }
       }
       if (ESPN_FEEDS[sport]) {
-        try { espnEvents = await fetchEspnMatches(sport, date); }
+        const espnRange = horizonDays > 1 ? date + "-" + horizonEnd : date;
+        try { espnEvents = await fetchEspnMatches(sport, espnRange); }
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
-      if ((sport === "football" || sport === "basketball") ? (apiSportsEvents.length + espnEvents.length < 3) : (!apiSportsEvents.length && !espnEvents.length)) {
+      if ((sport === "football" || sport === "basketball")
+        ? (apiSportsEvents.length + espnEvents.length < 3 && oddsPapiEvents.length < 3)
+        : (!apiSportsEvents.length && !espnEvents.length)) {
         // TheSportsDB free demo returns at most three events; use it as a supplement/fallback.
         try {
           const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
@@ -3740,7 +3758,12 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const events = dedupe([...oddsPapiEvents, ...apiSportsEvents, ...espnEvents, ...dailyEvents]);
       const providers = [oddsPapiEvents.length ? "OddsPapi" : "", apiSportsEvents.length ? "API-SPORTS" : "", espnEvents.length ? "ESPN" : "", dailyEvents.length ? "TheSportsDB" : ""].filter(Boolean);
       provider = providers.join(" + ") || "Sources sportives";
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events, provider }), { expirationTtl: 1800 }).catch(() => undefined);
+      // Keep the daily score feed strictly scoped to the selected date. The
+      // complete 7-day catalogue is persisted to fixtures for picks and odds.
+      const todayEvents = events.filter(event =>
+        feedText(event.start_time ?? event.dateEvent ?? event.date ?? event.date_utc, date).slice(0, 10) === date
+      );
+      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events: todayEvents, provider }), { expirationTtl: 1800 }).catch(() => undefined);
 
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       let previous: Record<string,boolean> = {};

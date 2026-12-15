@@ -1,4 +1,4 @@
-export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; modelMethod: string | null };
+export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; marketProbabilityPct: number | null; valueEdgePct: number | null; expectedValuePct: number | null; modelMethod: string | null };
 export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
 export type GoalModelInput = { home: number; draw: number | null; away: number };
 export type GoalModelRates = { homeGoals: number; awayGoals: number; fitError: number };
@@ -70,13 +70,24 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
   markets: T[], input: GoalModelInput | null
 ): Array<T & { values: ModelOddsValue[]; modelStatus: string }> {
   const rates = input ? fitGoalModel(input) : null;
-  return markets.map(market => ({
-    ...market,
-    modelStatus: rates ? "poisson-fit-1x2" : "insufficient-model-data",
-    values: market.values.map(value => {
-      const probability = rates ? marketProbability(market.name,value.label,rates) : null;
-      const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
-      return { ...value, modelProbabilityPct: supported ? Number((probability!*100).toFixed(2)) : null, modelMethod: supported ? "M Sports · Poisson calibré sur le 1X2" : null };
-    })
-  }));
+  return markets.map(market => {
+    const validOdds = market.values.filter(value=>Number.isFinite(value.odd)&&value.odd>1);
+    const impliedTotal = validOdds.reduce((sum,value)=>sum+1/value.odd,0);
+    return {
+      ...market,
+      modelStatus: rates ? "poisson-fit-1x2" : "insufficient-model-data",
+      values: market.values.map(value => {
+        const probability = rates ? marketProbability(market.name,value.label,rates) : null;
+        const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
+        const marketProbabilityPct = impliedTotal>0&&Number.isFinite(value.odd)&&value.odd>1 ? Number(((1/value.odd)/impliedTotal*100).toFixed(2)) : null;
+        const modelProbabilityPct = supported ? Number((probability!*100).toFixed(2)) : null;
+        return {
+          ...value, modelProbabilityPct, marketProbabilityPct,
+          valueEdgePct: supported&&marketProbabilityPct!==null ? Number((modelProbabilityPct!-marketProbabilityPct).toFixed(2)) : null,
+          expectedValuePct: supported ? Number(((probability!*value.odd-1)*100).toFixed(2)) : null,
+          modelMethod: supported ? "M Sports · Poisson calibré sur le 1X2" : null
+        };
+      })
+    };
+  });
 }

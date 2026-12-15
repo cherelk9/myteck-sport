@@ -1079,9 +1079,6 @@ export default function App() {
         setPicksLoading(!restoredCache && picks.length === 0 && marketMatches.length === 0);
         setPicksError("");
       }
-        setPicksLoading(true);
-        setPicksError("");
-      }
       try {
         const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" });
         const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };

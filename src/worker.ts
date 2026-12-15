@@ -1204,7 +1204,7 @@ export default {
         }
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
-      const cacheKey="m-sports:picks:v8:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
+      const cacheKey="m-sports:picks:v9:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL) {
@@ -3511,7 +3511,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   let scheduleNotificationsCreated = 0;
   for (const sport of selectedSports) {
     const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
-    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 600 }).catch(() => undefined);
+    // A transient upstream outage must not suppress a fresh on-demand retry for ten minutes.
+    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
     if (forceRefresh) {
       if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
       else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);

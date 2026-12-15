@@ -3463,8 +3463,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         } catch (error) { console.warn("TheSportsDB supplemental schedule unavailable", sport, error); }
 
 
-      if (oddsPapiEvents.length) await persistProviderFixtures(env, sport, "OddsPapi", oddsPapiEvents);
       }
+      if (oddsPapiEvents.length) await persistProviderFixtures(env, sport, "OddsPapi", oddsPapiEvents);
       if (apiSportsEvents.length) await persistProviderFixtures(env, sport, "API-SPORTS", apiSportsEvents);
       if (espnEvents.length) await persistProviderFixtures(env, sport, "ESPN", espnEvents);
       if (dailyEvents.length) await persistProviderFixtures(env, sport, "TheSportsDB", dailyEvents);

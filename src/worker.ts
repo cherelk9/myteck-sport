@@ -178,7 +178,7 @@ const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tenni
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
   football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "fifa.world", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores", "fifa.cwc", "uefa.euro", "concacaf.gold", "afc.asian.cup"] },
-  basketball: { sport: "basketball", league: "nba" },
+  basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball"] },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
   motorsport: { sport: "racing", league: "f1" }

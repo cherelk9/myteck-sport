@@ -391,6 +391,7 @@ export default function App() {
   const [dayOffset, setDayOffset] = useState(0);
   const [items, setItems] = useState<Record<string, Saved>>({});
   const refreshRequestRef = useRef<{ key: string; controller: AbortController } | null>(null);
+  const lastRefreshSuccessRef = useRef<Record<string, number>>({});
   const notificationSyncStartedRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -564,12 +565,18 @@ export default function App() {
     const requestKey = active + "|" + day;
     const existing = refreshRequestRef.current;
     if (existing?.key === requestKey && !force) return;
+    // Avoid repeating the same daily feed request after rapid route/connectivity
+    // state changes. The visible refresh button still bypasses this cooldown.
+    if (!force && Date.now() - (lastRefreshSuccessRef.current[requestKey] ?? 0) < 45000) return;
     if (existing) existing.controller.abort();
     const controller = new AbortController();
     refreshRequestRef.current = { key: requestKey, controller };
     const entries: Array<[string, string]> = active === "Tous" ? Object.entries(sportKeys) : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
     if (!entries.some(([, key]) => Boolean(items[key]))) setLoading(true);
     setMessage("");
+    const updates: Record<string, { payload: MatchResponse; savedAt: number }> = {};
+    let hadError = false;
+    let allSucceeded = true;
     try {
       for (let offset = 0; offset < entries.length; offset += 4) {
         if (controller.signal.aborted) return;
@@ -584,21 +591,27 @@ export default function App() {
             if (hasFreshRecords) {
               const savedAt = Date.now();
               await saveDaySnapshot(key, day, payload);
-              if (!controller.signal.aborted && refreshRequestRef.current?.controller === controller) setItems(old => ({ ...old, [key]: { payload, savedAt } }));
+              updates[key] = { payload, savedAt };
             } else {
               const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
               if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
-              if (cached) setItems(old => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-              else setItems(old => ({ ...old, [key]: { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() } }));
+              if (cached) updates[key] = { payload: cached.payload as MatchResponse, savedAt: cached.savedAt };
+              else updates[key] = { payload: { ...payload, notice: payload.notice || "Aucun événement récent n’est disponible pour le moment." }, savedAt: Date.now() };
             }
           } catch (error) {
             if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+            allSucceeded = false;
             const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
             if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;
-            if (cached) setItems(old => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
-            else setMessage("Aucune copie locale récente pour cette journée. Connecte-toi pour la synchroniser.");
+            if (cached) updates[key] = { payload: cached.payload as MatchResponse, savedAt: cached.savedAt };
+            else hadError = true;
           }
         }));
+      }
+      if (!controller.signal.aborted && refreshRequestRef.current?.controller === controller) {
+        if (Object.keys(updates).length) setItems(old => ({ ...old, ...updates }));
+        if (allSucceeded) lastRefreshSuccessRef.current[requestKey] = Date.now();
+        if (hadError) setMessage("Aucune copie locale récente pour une ou plusieurs disciplines. Connecte-toi pour les synchroniser.");
       }
     } finally {
       if (refreshRequestRef.current?.controller === controller) { refreshRequestRef.current = null; setLoading(false); }
@@ -614,10 +627,12 @@ export default function App() {
       const entries: Array<[string, string]> = active === "Tous"
         ? Object.entries(sportKeys)
         : [[active, sportKeys[active as Exclude<Sport, "Tous">]]];
+      const cachedItems: Record<string, { payload: MatchResponse; savedAt: number }> = {};
       for (const [, key] of entries) {
         const cached = await readDaySnapshot<Match>(key, day).catch(() => null);
-        if (!cancelled && cached) setItems((old) => ({ ...old, [key]: { payload: cached.payload as MatchResponse, savedAt: cached.savedAt } }));
+        if (!cancelled && cached) cachedItems[key] = { payload: cached.payload as MatchResponse, savedAt: cached.savedAt };
       }
+      if (!cancelled && Object.keys(cachedItems).length) setItems(old => ({ ...old, ...cachedItems }));
       if (!cancelled && navigator.onLine && dayOffset >= -2 && dayOffset <= 7) void refresh();
     };
     void load();

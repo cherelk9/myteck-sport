@@ -2270,10 +2270,25 @@ export default function App() {
           <button onClick={() => {
             setPicksError(""); setPicksLoading(true);
             const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
-            fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague),{cache:"no-store"})
-              .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
-              .then(payload=>{const saved={picks:payload.picks??[],watchlist:payload.watchlist??[],savedAt:new Date().toISOString()};setPicks(saved.picks);setPicksWatchlist(saved.watchlist);try{localStorage.setItem(cacheKey,JSON.stringify(saved));}catch{/* storage may be full or disabled */}})
-              .catch(error=>{let restored=false;try{const raw=localStorage.getItem(cacheKey);if(raw){const saved=JSON.parse(raw) as {picks?:typeof picks;watchlist?:typeof picksWatchlist;savedAt?:string};if(Array.isArray(saved.picks)){setPicks(saved.picks);setPicksWatchlist(Array.isArray(saved.watchlist)?saved.watchlist:[]);restored=true;}}}catch{/* keep the last in-memory results */}setPicksError(restored?"Actualisation impossible. Les dernières estimations enregistrées restent affichées.":error instanceof Error?error.message:"Estimations momentanément indisponibles.");})
+            fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague)+"&refresh=1",{cache:"no-store"})
+              .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
+              .then(payload=>{
+                const saved={picks:payload.picks??[],watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:new Date().toISOString()};
+                setPicks(saved.picks);setPicksWatchlist(saved.watchlist);setMarketMatches(saved.marketMatches);setOddsCoverage(saved.oddsCoverage);setPicksError("");
+                picksCacheKeyRef.current=cacheKey;
+                try{localStorage.setItem(cacheKey,JSON.stringify(saved));}catch{/* storage may be full or disabled */}
+              })
+              .catch(error=>{
+                let restored=false;
+                try{
+                  const raw=localStorage.getItem(cacheKey);
+                  if(raw){
+                    const saved=JSON.parse(raw) as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;savedAt?:string};
+                    if(Array.isArray(saved.picks)){setPicks(saved.picks);setPicksWatchlist(Array.isArray(saved.watchlist)?saved.watchlist:[]);if(Array.isArray(saved.marketMatches))setMarketMatches(saved.marketMatches);if(saved.oddsCoverage)setOddsCoverage(saved.oddsCoverage);restored=true;}
+                  }
+                }catch{/* keep the last in-memory results */}
+                setPicksError(restored?"Actualisation impossible. Les dernières estimations enregistrées restent affichées.":error instanceof Error?error.message:"Estimations momentanément indisponibles.");
+              })
               .finally(()=>setPicksLoading(false));
           }} disabled={!online || picksLoading}>↻ Actualiser</button>
         </div>

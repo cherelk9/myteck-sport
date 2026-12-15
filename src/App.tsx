@@ -1113,8 +1113,8 @@ export default function App() {
       }
     };
     void loadPicks();
-    const timer = activePage === "pronostic-ia" ? window.setInterval(() => void loadPicks(), 60_000) : null;
-    return () => { cancelled = true; if (timer !== null) window.clearInterval(timer); };
+    // Keep prediction lists stable while users inspect bookmaker markets. Refresh is user-driven.
+    return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);
 
   useEffect(() => {
@@ -1559,6 +1559,24 @@ export default function App() {
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closeBookmakerOdds(); };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
+  }, [bookmakerDetailMatch]);
+
+  useEffect(() => {
+    if (!bookmakerDetailMatch) return;
+    const scrollY = window.scrollY;
+    const body = document.body;
+    const previous = { position: body.style.position, top: body.style.top, width: body.style.width, overflow: body.style.overflow };
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    return () => {
+      body.style.position = previous.position;
+      body.style.top = previous.top;
+      body.style.width = previous.width;
+      body.style.overflow = previous.overflow;
+      window.scrollTo(0, scrollY);
+    };
   }, [bookmakerDetailMatch]);
 
   const loadEntityDetails = async (kind: "team" | "player", slug: string) => {
@@ -2258,7 +2276,8 @@ export default function App() {
               {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><span className="bookmaker-loading-pulse"/><b>Recherche des cotes…</b><div className="bookmaker-loading-track"><i/></div></div>}
               {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Aucune cote disponible</b><small>Aucun marché exploitable n’a été trouvé pour cet événement.</small></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
-                <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales</small></div>
+                <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
+                <div className="bookmaker-probability-legend" aria-label="Légende des estimations M Sports"><span><i className="bookmaker-probability-dot green"/> Probabilité modèle élevée</span><span><i className="bookmaker-probability-dot orange"/> Probabilité intermédiaire</span><span><i className="bookmaker-probability-dot red"/> Probabilité faible</span><span><i className="bookmaker-probability-dot unknown"/> Non évalué</span></div>
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=><article className="bookmaker-provider-card" key={String(bookmaker.id??bookmaker.name)+bIndex}>
                   <h3>{bookmaker.name}</h3>
                   {bookmaker.bets.map((bet,betIndex)=><section className="bookmaker-market-block" key={String(bet.id??bet.name)+betIndex}>

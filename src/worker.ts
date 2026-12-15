@@ -480,7 +480,7 @@ export default {
 
     if (url.pathname === "/api/health") {
       // v3 invalidates the former D1-backed health response cache.
-      const healthCacheKey = "api:health:v3";
+      const healthCacheKey = "api:health:v4";
       const cachedHealth = await env.CACHE.get(healthCacheKey);
       if (cachedHealth) return new Response(cachedHealth, { headers: JSON_HEADERS });
       try {

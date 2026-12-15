@@ -61,10 +61,10 @@ export function bookmakerSelectionLabel(label: string, home: string, away: strin
   }
   if (value === "yes") return /both teams to score|btts/i.test(marketLabel) ? "Oui · les deux équipes marquent" : "Oui";
   if (value === "no") return /both teams to score|btts/i.test(marketLabel) ? "Non · au moins une équipe ne marque pas" : "Non";
-  const total = value.match(/^(over|under)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
+  const total = value.match(/^(over|under|plus de|moins de)\s+(\d+(?:\s+\d+)?)(?:\s+(?:goals?|points?|corners?|cards?))?$/);
   const market = normalizeOddsOutcome(marketLabel);
   const unit = /corner/.test(market) ? "corners" : /card|booking/.test(market) ? "cartons" : /point|basket|total runs/.test(market) ? "points" : "buts";
-  if (total) return (total[1] === "over" ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + unit;
+  if (total) return (/^(over|plus de)$/.test(total[1]) ? "Plus de " : "Moins de ") + total[2].replace(/\s+/, ",") + " " + unit;
   if (value === "over") return "Plus de " + unit;
   if (value === "under") return "Moins de " + unit;
   return label;

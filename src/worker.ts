@@ -1804,7 +1804,7 @@ export default {
             }
           }
         }
-        if (fixtureId && env.API_SPORTS_KEY) {
+        if (!bookmakers.length && fixtureId && env.API_SPORTS_KEY) {
           const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
           if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
           const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };

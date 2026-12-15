@@ -3553,7 +3553,9 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
-        await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(provider).run().catch(error => console.warn("Provider success state write deferred", provider, String(error)));
+        for (const providerName of providers) {
+          await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(providerName).run().catch(error => console.warn("Provider success state write deferred", providerName, String(error)));
+        }
       }
     } catch (error) {
       console.error("Scheduled fixture sync failed", sport, error);

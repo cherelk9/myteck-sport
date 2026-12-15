@@ -1760,6 +1760,15 @@ export default {
       // FixtureOdds public demo remains available without an account or API key.
       const identity = fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
       const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
+      // Bound the complete multi-provider lookup, not only each individual HTTP call.
+      // The UI must receive a usable response before its own request deadline.
+      const oddsDeadline = Date.now() + 12000;
+      const oddsRemaining = () => oddsDeadline - Date.now();
+      const oddsFetch = (input: RequestInfo | URL, init: RequestInit = {}, perCallMs = 3500) => {
+        const remaining = oddsRemaining();
+        if (remaining < 500) throw new Error("Bookmaker lookup deadline reached");
+        return fetchWithTimeout(input, init, Math.max(500, Math.min(perCallMs, remaining)));
+      };
       try {
         const cached = await env.CACHE.get(cacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
@@ -1782,7 +1791,7 @@ export default {
               fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
               fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
               fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-              const fixtureResponse=await fetchWithTimeout(fixtureUrl.toString(),{headers:{Accept:"application/json"}},4500);
+              const fixtureResponse=await oddsFetch(fixtureUrl.toString(),{headers:{Accept:"application/json"}},3500);
               if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
               const fixturePayload=await fixtureResponse.json() as unknown;
               fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
@@ -1798,7 +1807,7 @@ export default {
                 oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
                 oddsUrl.searchParams.set("language","en"); oddsUrl.searchParams.set("verbosity","3");
                 oddsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-                const oddsResponse=await fetchWithTimeout(oddsUrl.toString(),{headers:{Accept:"application/json"}},4500);
+                const oddsResponse=await oddsFetch(oddsUrl.toString(),{headers:{Accept:"application/json"}},3500);
                 if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
                 oddsRaw=JSON.stringify(await oddsResponse.json());
                 await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
@@ -1810,7 +1819,7 @@ export default {
                 const marketsUrl=new URL("https://api.oddspapi.io/v4/markets");
                 marketsUrl.searchParams.set("language","en");
                 marketsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
-                const marketsResponse=await fetchWithTimeout(marketsUrl.toString(),{headers:{Accept:"application/json"}},4500);
+                const marketsResponse=await oddsFetch(marketsUrl.toString(),{headers:{Accept:"application/json"}},2500);
                 if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);
                 const marketsPayload=await marketsResponse.json() as unknown;
                 marketsRaw=JSON.stringify(Array.isArray(marketsPayload)?marketsPayload:[]);
@@ -1825,8 +1834,8 @@ export default {
             console.warn("OddsPapi unavailable; trying configured fallback providers", sport, String(oddsPapiError));
           }
         }
-        if (!bookmakers.length && fixtureId && env.API_SPORTS_KEY) {
-          const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
+        if (!bookmakers.length && fixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
+          const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3000);
           if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
           const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
           if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
@@ -1844,11 +1853,11 @@ export default {
           })) : []);
           provider = "API-Football";
         }
-        if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away) {
+        if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
           const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
           let cachedOdds = await env.CACHE.get(oddsKey);
           if (!cachedOdds) {
-            const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
+            const response = await oddsFetch("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } },3000);
             if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
             const payload = await response.json() as Array<Record<string, unknown>>;
             cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString() });
@@ -1873,13 +1882,11 @@ export default {
 
         // Final no-account fallback: FixtureOdds public demo (limited 1xBet stat markets).
         // Authenticated providers with broader coverage always take precedence.
-        if (!bookmakers.length && sport === "football" && home && away && startsAt) {
+        if (!bookmakers.length && sport === "football" && home && away && startsAt && oddsRemaining() > 1000) {
           try {
             const demoHeaders = { Authorization: "Bearer demo", Accept: "application/json" };
-            const fixturesResponse = await fetchWithTimeout(
-              "https://fixtureodds.com/api/v1/1xbet/fixtures?family=corners",
-              { headers: demoHeaders }, 3500
-            );
+            const fixturesResponse = await oddsFetch("https://fixtureodds.com/api/v1/1xbet/fixtures?family=corners",
+              { headers: demoHeaders },2500);
             if (!fixturesResponse.ok) throw new Error("FixtureOdds demo fixtures HTTP " + fixturesResponse.status);
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
@@ -1894,10 +1901,8 @@ export default {
               return !Number.isFinite(actual) || !Number.isFinite(expected) || Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
             });
             if (fixture?.id) {
-              const marketsResponse = await fetchWithTimeout(
-                "https://fixtureodds.com/api/v1/1xbet/fixtures/" + encodeURIComponent(String(fixture.id)) + "/markets",
-                { headers: demoHeaders }, 3500
-              );
+              const marketsResponse = await oddsFetch("https://fixtureodds.com/api/v1/1xbet/fixtures/" + encodeURIComponent(String(fixture.id)) + "/markets",
+                { headers: demoHeaders },2500);
               if (!marketsResponse.ok) throw new Error("FixtureOdds demo markets HTTP " + marketsResponse.status);
               const marketsPayload = await marketsResponse.json() as { data?: Array<Record<string, unknown>> };
               const rows = Array.isArray(marketsPayload.data) ? marketsPayload.data : [];

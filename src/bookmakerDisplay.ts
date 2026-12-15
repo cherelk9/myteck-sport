@@ -14,9 +14,26 @@ export function bookmakerMarketKind(label: string): "correct-score" | "three-way
 }
 
 export function bookmakerMarketLabel(label: string): string {
-  // Market names are provider terminology. Keep their original English wording
-  // (including periods such as 1st Half) instead of applying lossy translations.
-  return label.trim() || "Bookmaker Market";
+  const raw = label.trim();
+  if (!raw) return "Bookmaker Market";
+  const value = normalizeOddsOutcome(raw);
+  const known: Array<[RegExp, string]> = [
+    [/score correct|score exact|score exact temps reglementaire/, "Correct Score"],
+    [/handicap europeen/, "European Handicap"],
+    [/plus moins|plus ou moins|total buts|buts totaux/, "Over/Under"],
+    [/resultat premiere mi temps|resultat 1ere mi temps/, "1st Half Result"],
+    [/resultat deuxieme mi temps|resultat seconde mi temps|resultat 2e mi temps/, "2nd Half Result"],
+    [/premiere mi temps|1ere mi temps/, "1st Half"],
+    [/deuxieme mi temps|seconde mi temps|2e mi temps/, "2nd Half"],
+    [/temps reglementaire|resultat final|resultat du match/, "Full Time"],
+    [/corners?/, "Corners"],
+    [/cartons?/, "Cards"]
+  ];
+  for (const [pattern, english] of known) if (pattern.test(value)) {
+    if (english === "Correct Score" && /temps reglementaire/.test(value)) return "Correct Score (Full Time)";
+    return english;
+  }
+  return raw;
 }
 
 export function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: string): OddsSide | null {

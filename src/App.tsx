@@ -599,7 +599,11 @@ export default function App() {
       if (!cancelled && navigator.onLine && dayOffset >= -2 && dayOffset <= 7) void refresh();
     };
     void load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      const current = refreshRequestRef.current;
+      if (current?.key === active + "|" + day) { current.controller.abort(); refreshRequestRef.current = null; setLoading(false); }
+    };
   }, [active, day, dayOffset, online]);
 
 

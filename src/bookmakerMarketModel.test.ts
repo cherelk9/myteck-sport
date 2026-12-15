@@ -19,7 +19,7 @@ describe("M Sports bookmaker market model", () => {
     expect(result[0].values.every(value=>value.modelProbabilityPct!==null)).toBe(true);
     expect(result[1].values[0].modelProbabilityPct).toBeGreaterThan(0);
     expect(result[2].values[0].modelProbabilityPct).toBeGreaterThan(0);
-    expect(result[0].values[0].modelProbabilityPct!+result[0].values[1].modelProbabilityPct!).toBeLessThan(100);
+    expect(result[0].values[0].modelProbabilityPct!+result[0].values[1].modelProbabilityPct!).toBeCloseTo(100,1);
   });
 
   it("does not publish estimates for half-time, corners, cards or unsupported selections", () => {

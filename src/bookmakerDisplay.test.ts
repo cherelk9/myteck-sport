@@ -33,6 +33,8 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerMarketLabel("First Half Result")).toBe("First Half Result");
     expect(bookmakerSelectionLabel("Over 1.5", home, away, "Over/Under 1st Half")).toBe("Over 1.5");
     expect(bookmakerSelectionLabel("Under 2.5", home, away, "Total Goals")).toBe("Under 2.5");
+    expect(bookmakerSelectionLabel("Yes", home, away, "Both Teams To Score")).toBe("Yes · Both Teams To Score");
+    expect(bookmakerSelectionLabel("No", home, away, "Both Teams To Score")).toBe("No · At Least One Team Fails To Score");
   });
 
   it("does not guess a side from a partial team-name fragment", () => {

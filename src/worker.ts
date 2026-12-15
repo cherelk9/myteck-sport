@@ -1132,11 +1132,16 @@ export default {
       const localScheduleDate = localDateParts.find(part => part.type === "year")!.value + "-" + localDateParts.find(part => part.type === "month")!.value + "-" + localDateParts.find(part => part.type === "day")!.value;
       if (sport === "football" || sport === "basketball") {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
+        const lockKey = attemptKey + ":lock";
         const attempted = await env.CACHE.get(attemptKey).catch(() => null);
-        if (forceRefresh || !attempted) {
+        const locked = await env.CACHE.get(lockKey).catch(() => null);
+        if ((forceRefresh || !attempted) && !locked) {
+          await env.CACHE.put(lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
           try { await syncScheduledFixtures(env, [sport], forceRefresh); }
           catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }
+          finally { await env.CACHE.delete(lockKey).catch(() => undefined); }
         }
+      }
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v8:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
@@ -3350,7 +3355,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   const prioritySports = ["football", "basketball"].filter(sport => allSports.includes(sport));
   const rotatingSports = allSports.filter(sport => !prioritySports.includes(sport));
   const cursorKey = "sports-schedule:rotation-cursor";
-  const cursor = Number(await env.CACHE.get(cursorKey) || "0") % Math.max(1, rotatingSports.length);
+  const cursor = Number(await env.CACHE.get(cursorKey).catch(() => "0") || "0") % Math.max(1, rotatingSports.length);
   const rotatingCount = Math.min(3, rotatingSports.length);
   const selectedSports = requestedSports?.length
     ? [...new Set(requestedSports.filter(sport => allSports.includes(sport)))]

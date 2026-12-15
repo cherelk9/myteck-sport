@@ -128,7 +128,9 @@ function bookmakerTeamKey(name: string): string {
 function bookmakerMarketSection(label: string): string {
   const value = normalizeOddsOutcome(label);
   if (/correct score|score correct|score exact/.test(value)) return "Correct Score";
+  if (/first half result|1st half result|resultat premiere mi temps|resultat 1ere mi temps/.test(value)) return "First Half Result";
   if (/first half|1st half|premiere mi temps|1ere mi temps/.test(value)) return "Goals · First Half";
+  if (/second half result|2nd half result|resultat deuxieme mi temps|resultat seconde mi temps|resultat 2e mi temps/.test(value)) return "Second Half Result";
   if (/second half|2nd half|deuxieme mi temps|seconde mi temps|2e mi temps/.test(value)) return "Goals · Second Half";
   if (/corner/.test(value)) return "Corners";
   if (/card/.test(value)) return "Cards";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
+import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
 describe("database failover state machine", () => {
   it("falls back only for infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
@@ -98,5 +98,39 @@ describe("journal crash recovery", () => {
     expect(pending[0].status).toBe("processing");
     expect(pending[0].attempts).toBe(2);
     expect(pending[0].payload).toEqual({ id: "prediction-1" });
+  });
+});
+
+
+describe("common business database router", () => {
+  it("reads from Neon first and falls back to D1 only on transient failures", async () => {
+    const routed = await routeBusinessRead(
+      async () => { throw new Error("Neon HTTP 503"); },
+      async () => ["d1-row"]
+    );
+    expect(routed).toEqual({ value: ["d1-row"], source: "d1", pendingSync: true });
+  });
+  it("does not hide Neon data or validation errors behind D1 fallback", async () => {
+    const fallback = async () => ["should-not-run"];
+    await expect(routeBusinessRead(
+      async () => { throw new Error("invalid input syntax"); },
+      fallback
+    )).rejects.toThrow("invalid input syntax");
+  });
+  it("keeps Neon as primary and reports a failed D1 mirror for replay", async () => {
+    const routed = await routeBusinessWrite({
+      neonWrite: async () => "neon-row",
+      d1Mirror: async () => { throw new Error("D1 network timeout"); },
+      d1Fallback: async () => "unexpected-fallback",
+      onMirrorFailure: async () => undefined
+    });
+    expect(routed).toEqual({ value: "neon-row", source: "neon", pendingSync: true });
+  });
+  it("uses the journal-backed D1 fallback only when Neon is transiently unavailable", async () => {
+    const routed = await routeBusinessWrite({
+      neonWrite: async () => { throw new Error("connection timed out"); },
+      d1Fallback: async () => "saved-in-d1-journal"
+    });
+    expect(routed).toEqual({ value: "saved-in-d1-journal", source: "d1", pendingSync: true });
   });
 });

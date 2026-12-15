@@ -228,6 +228,9 @@ const SPORTS: Record<string, string> = {
   athletics: "Athletics", swimming: "Swimming", golf: "Golf", hockey: "Ice Hockey",
   "table-tennis": "Table Tennis", badminton: "Badminton", esports: "Esports", ski: "Winter Sports"
 };
+function doualaDateKey(value: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
+}
 const LIVE_SPORTS = new Set(["football", "basketball", "cricket", "tennis"]);
 const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 // Schedule Day supports every mapped sport. The free tier returns up to 3 events per request,
@@ -1466,7 +1469,7 @@ export default {
 
     if (url.pathname === "/api/analyses" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "").toLowerCase();
-      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      const date = url.searchParams.get("date") || doualaDateKey();
       if (sport && !SPORTS[sport]) return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Date invalide." }, { status: 400, headers: JSON_HEADERS });
       try {
@@ -1754,7 +1757,7 @@ export default {
 
     if (url.pathname === "/api/match-weather" && request.method === "GET") {
       const city = (url.searchParams.get("city") || "").trim().slice(0, 100);
-      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      const date = url.searchParams.get("date") || doualaDateKey();
       if (!city || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return Response.json({ error: "Ville et date ISO requises." }, { status: 400, headers: JSON_HEADERS });
       const cacheKey = "match-weather:v2:" + city.toLowerCase() + ":" + date;
       const cached = await env.CACHE.get(cacheKey);
@@ -2451,7 +2454,7 @@ export default {
     }
 
     if (url.pathname === "/api/upcoming" && request.method === "GET") {
-      const from = url.searchParams.get("from") || new Date().toISOString().slice(0, 10);
+      const from = url.searchParams.get("from") || doualaDateKey();
       const to = url.searchParams.get("to") || new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
       const selectedSport = (url.searchParams.get("sport") || "all").toLowerCase();
       const fromMs = Date.parse(from + "T00:00:00Z");
@@ -2537,7 +2540,7 @@ export default {
     }
     if (url.pathname === "/api/matches") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+      const date = url.searchParams.get("date") || doualaDateKey();
 
       if (!SPORTS[sport]) {
         return Response.json({ error: "Sport non pris en charge." }, { status: 400, headers: JSON_HEADERS });
@@ -2624,7 +2627,7 @@ export default {
       // every user's refresh. The scheduled sync owns durable fixture updates.
 
       let fallbackRange = false;
-      if (!liveMatches.length && !dayEvents.length && parsedDate.getTime() >= Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) {
+      if (!liveMatches.length && !dayEvents.length && parsedDate.getTime() >= Date.parse(doualaDateKey() + "T00:00:00Z")) {
         const rangeEnd = new Date(parsedDate.getTime() + 6 * 86400000).toISOString().slice(0, 10);
         if (ESPN_FEEDS[sport]) {
           try {
@@ -2948,12 +2951,12 @@ async function syncLiveEvents(env: Env) {
       let matchProvider = "ESPN";
       if (sport === "football" && env.API_SPORTS_KEY) {
         try {
-          matches = await fetchApiSportsFootball(env, new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10), true);
+          matches = await fetchApiSportsFootball(env, doualaDateKey(), doualaDateKey(), true);
           if (matches.length) matchProvider = "API-SPORTS";
         } catch (error) { console.warn("API-SPORTS live fallback", error); }
       }      else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
         try {
-          const today = new Date().toISOString().slice(0, 10);
+          const today = doualaDateKey();
           matches = await fetchApiSportsGames(env, sport, today, today, true);
           if (matches.length) matchProvider = "API-SPORTS";
         } catch (error) { console.warn("API-SPORTS live fallback", sport, error); }
@@ -2970,7 +2973,7 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length && ESPN_FEEDS[sport]) {
         // Keep live fallback bounded; full schedule sync covers the complete league catalogue.
-        matches = await fetchEspnMatches(sport, new Date().toISOString().slice(0, 10), true);
+        matches = await fetchEspnMatches(sport, doualaDateKey(), true);
         if (matches.length) matchProvider = "ESPN";
       }
       if (!matches.length) continue;
@@ -3018,7 +3021,7 @@ async function syncLiveEvents(env: Env) {
 
 
 async function generateDailyAnalyses(env: Env) {
-  const analysisDate = new Date().toISOString().slice(0, 10);
+  const analysisDate = doualaDateKey();
   const upcomingFrom = (matches: FeedMatch[]) => matches.filter((match) => {
     const status = feedStatus(match);
     if (feedIsLive(status) || /finished|full time|ended|cancel|postpon|terminé|final/i.test(status)) return false;
@@ -3446,8 +3449,7 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
 }
 
 async function syncScheduledFixtures(env: Env, requestedSports?: string[], forceRefresh = false) {
-  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  const date = dateParts.find(part => part.type === "year")!.value + "-" + dateParts.find(part => part.type === "month")!.value + "-" + dateParts.find(part => part.type === "day")!.value;
+  const date = doualaDateKey();
   const allSports = [...DAILY_SCHEDULE_SPORTS];
   const prioritySports = ["football", "basketball"].filter(sport => allSports.includes(sport));
   const rotatingSports = allSports.filter(sport => !prioritySports.includes(sport));

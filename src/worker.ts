@@ -3514,7 +3514,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
-      if (sport === "football" || sport === "basketball" || (!apiSportsEvents.length && !espnEvents.length)) {
+      if ((sport === "football" || sport === "basketball") ? (apiSportsEvents.length + espnEvents.length < 3) : (!apiSportsEvents.length && !espnEvents.length)) {
         // TheSportsDB free demo returns at most three events; use it as a supplement/fallback.
         try {
           const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);

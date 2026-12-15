@@ -1531,7 +1531,7 @@ export default function App() {
     } catch (error) {
       if (requestId !== bookmakerRequestIdRef.current) return;
       setBookmakerDetail(null);
-      setBookmakerDetailError(error instanceof Error && error.name==="AbortError" ? "Aucune cote disponible pour cet événement." : error instanceof Error ? error.message : "Aucune cote disponible pour cet événement.");
+      setBookmakerDetailError("Aucune cote disponible pour cet événement.");
     } finally {
       window.clearTimeout(timeout);
       if (requestId === bookmakerRequestIdRef.current) {

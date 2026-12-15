@@ -118,6 +118,7 @@ function TeamBadge({ src, sport }: { src: string; sport: string }) {
     {src && !failed ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="team-crest-fallback">{sport === "football" ? "⚽" : sport === "basketball" ? "🏀" : "🏅"}</span>}
   </span>;
 }
+// Code-only bookmaker UI release; no D1 schema change is required.
 const bookmakerBadgeCache = new Map<string, string>();
 
 function bookmakerTeamKey(name: string): string {

@@ -3488,6 +3488,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
       const next: Record<string, boolean> = {};
+      let scheduleNotificationsCreated = 0;
       for (const event of events) {
         const teams = feedTeams(event);
         const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);
@@ -3495,7 +3496,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         const status = feedStatus(event);
         const eventDate = feedText(event.start_time ?? event.dateEvent ?? event.date, date).slice(0, 10);
         const stableEventKey = [normalizeOddsName(teams.home), normalizeOddsName(teams.away), eventDate].join("|");
-        if (previous[stableEventKey] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
+        if (scheduleNotificationsCreated < 3 && previous[stableEventKey] === undefined && Object.keys(previous).length > 0 && eventDate >= date && !/finished|ended|terminé|final/i.test(status)) {
+          scheduleNotificationsCreated += 1;
           await storeSportNotification(env, sport, "schedule:" + sport + ":" + stableEventKey, "fixture", "Nouvelle rencontre au programme", teams.home + " – " + teams.away + " · " + feedText(event.strLeague ?? event.competition, sport), "/?sport=" + encodeURIComponent(sport) + "&match=" + encodeURIComponent(id) + "#scores");
         }
         next[stableEventKey] = true;

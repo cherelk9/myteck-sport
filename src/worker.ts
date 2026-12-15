@@ -4123,12 +4123,11 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
 
       let normalizedHistory = toNeonTrainingFixtures(selectedSport, matches, source);
 
-      // Fill gaps for API-Sports disciplines without scanning D1. Count only
-      // completed, score-valid fixtures (not scheduled ESPN events). Keep this
-      // fallback bounded to the latest seven days and call it only when the
-      // public SportScore/ESPN feeds supplied fewer than 20 usable results.
-      if (normalizedHistory.length < 20 && env.API_SPORTS_KEY) {
-        const recentFrom = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+      // Supplement the free public SportScore/ESPN feeds with API-Sports when
+      // their 14-day window is still sparse. One bounded date-range request adds
+      // recent completed results without depending on D1 or replacing existing data.
+      if (normalizedHistory.length < 100 && env.API_SPORTS_KEY) {
+        const recentFrom = new Date(now.getTime() - 13 * 86400000).toISOString().slice(0, 10);
         try {
           const apiMatches = selectedSport === "football"
             ? await fetchApiSportsFootball(env, recentFrom, to)

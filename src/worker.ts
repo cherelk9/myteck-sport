@@ -3734,7 +3734,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
       if (ESPN_FEEDS[sport]) {
         const espnRange = horizonDays > 1 ? date + "-" + horizonEnd : date;
-        try { espnEvents = await fetchEspnMatches(sport, espnRange); }
+        try { espnEvents = await fetchEspnMatches(sport, espnRange, false, sport === "football"); }
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 

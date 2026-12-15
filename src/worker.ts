@@ -3511,8 +3511,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
   let scheduleNotificationsCreated = 0;
   for (const sport of selectedSports) {
     const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
-    // A transient upstream outage must not suppress a fresh on-demand retry for ten minutes.
-    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
+    // Bound an on-demand retry to the same five-minute cadence as the scheduler.
+    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 300 }).catch(() => undefined);
     if (forceRefresh) {
       if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
       else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);

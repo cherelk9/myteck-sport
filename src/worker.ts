@@ -1430,8 +1430,14 @@ export default {
             const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt",n.event_key AS "eventKey"
               FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
               ORDER BY n.created_at DESC LIMIT 100`;
-            const d1Tombstones = await env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>();
-            const hiddenKeys = new Set((d1Tombstones.results ?? []).map(row => row.event_key));
+            const [d1Tombstones, neonTombstones] = await Promise.all([
+              env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>(),
+              sql`SELECT event_key FROM notification_tombstones`
+            ]);
+            const hiddenKeys = new Set([
+              ...(d1Tombstones.results ?? []).map(row => row.event_key),
+              ...neonTombstones.map(row => String(row.event_key))
+            ]);
             return notifications.filter(row => !hiddenKeys.has(String(row.eventKey))).slice(0,50);
           }, d1Read, error => console.warn("Notifications read routed to D1", String(error)));
           return Response.json({ notifications: routed.value }, { headers: JSON_HEADERS });

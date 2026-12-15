@@ -24,6 +24,7 @@ interface Env {
   VAPID_SUBJECT?: string;
   API_SPORTS_KEY?: string;
   THE_ODDS_API_KEY?: string;
+  ODDSPAPI_API_KEY?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
@@ -93,6 +94,44 @@ function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
       provider: "API-Football",
       values: (Array.isArray(bet.values) ? bet.values as Array<Record<string, unknown>> : []).map(value => ({ label: String(value.value ?? ""), odd: Number(value.odd) })).filter(value => value.label && Number.isFinite(value.odd) && value.odd > 1)
     }));
+  });
+}
+
+const ODDS_PAPI_SPORT_IDS: Record<string, number> = { football:10, basketball:11, tennis:12, baseball:13, hockey:15, mma:20, esports:17, boxing:21, "table-tennis":25, cricket:27, volleyball:23, rugby:26, handball:22 };
+function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, away: string, startsAt: string): boolean {
+  const first=normalizeOddsName(fixture.participant1Name ?? fixture.participant1ShortName), second=normalizeOddsName(fixture.participant2Name ?? fixture.participant2ShortName);
+  const h=normalizeOddsName(home), a=normalizeOddsName(away);
+  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
+  if(!same(first,h)||!same(second,a)) return false;
+  const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
+  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+}
+function oddsPapiBookmakers(payload: Record<string, unknown>): Array<{name:string;bets:Array<{name:string;updatedAt:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> {
+  const all=payload.bookmakerOdds&&typeof payload.bookmakerOdds==="object"?payload.bookmakerOdds as Record<string,unknown>:{};
+  return Object.entries(all).flatMap(([slug,raw])=>{
+    if(!raw||typeof raw!=="object") return [];
+    const book=raw as Record<string,unknown>;
+    if(book.bookmakerIsActive===false||book.suspended===true) return [];
+    const markets=book.markets&&typeof book.markets==="object"?book.markets as Record<string,unknown>:{};
+    const bets=Object.entries(markets).flatMap(([marketId,rawMarket])=>{
+      if(!rawMarket||typeof rawMarket!=="object") return [];
+      const market=rawMarket as Record<string,unknown>;
+      if(market.marketActive===false) return [];
+      const outcomes=market.outcomes&&typeof market.outcomes==="object"?market.outcomes as Record<string,unknown>:{};
+      const values=Object.entries(outcomes).flatMap(([outcomeId,rawOutcome])=>{
+        if(!rawOutcome||typeof rawOutcome!=="object") return [];
+        const outcome=rawOutcome as Record<string,unknown>;
+        const players=outcome.players&&typeof outcome.players==="object"?outcome.players as Record<string,unknown>:{};
+        const player=(players["0"]??Object.values(players)[0]) as Record<string,unknown>|undefined;
+        if(!player||player.active===false) return [];
+        const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
+        const rawLabel=String(player.bookmakerOutcomeId??outcomeId).toLowerCase();
+        const label=rawLabel==="home"||outcomeId==="101"?"1":rawLabel==="draw"||outcomeId==="102"?"Nul":rawLabel==="away"||outcomeId==="103"?"2":rawLabel;
+        return [{label,odd,suspended:false}];
+      });
+      return values.length?[{name:"Marché "+marketId,updatedAt:new Date().toISOString(),values}]:[];
+    });
+    return bets.length?[{name:slug,bets}] : [];
   });
 }
 function oddsApiEventMatches(event: Record<string, unknown>, home: string, away: string, startsAt: string | null): boolean {
@@ -1716,7 +1755,7 @@ export default {
       const startsAt = url.searchParams.get("startsAt");
       if (fixtureId && !/^[0-9]{1,12}$/.test(fixtureId)) return Response.json({ error: "Identifiant de rencontre invalide." }, { status: 400, headers: JSON_HEADERS });
       if (!fixtureId && (!home.trim() || !away.trim() || !startsAt)) return Response.json({ error: "La rencontre doit être identifiée par ses deux équipes et son horaire." }, { status: 400, headers: JSON_HEADERS });
-      if (!env.API_SPORTS_KEY && !env.THE_ODDS_API_KEY) return Response.json({ available: false, message: "Aucun fournisseur de cotes n'est configuré pour cette rencontre." }, { status: 503, headers: JSON_HEADERS });
+      if (!env.API_SPORTS_KEY && !env.THE_ODDS_API_KEY && !env.ODDSPAPI_API_KEY) return Response.json({ available: false, message: "Aucun fournisseur de cotes n'est configuré pour cette rencontre." }, { status: 503, headers: JSON_HEADERS });
       const identity = fixtureId ? "fixture:" + fixtureId : [sport,normalizeOddsName(home),normalizeOddsName(away),startsAt].join(":");
       const cacheKey = "bookmaker-odds:v3:" + await stableOperationId(identity);
       try {
@@ -1725,6 +1764,46 @@ export default {
         let bookmakers: Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> = [];
         let fetchedAt = new Date().toISOString();
         let provider = "";
+
+        if (env.ODDSPAPI_API_KEY && home && away && startsAt && ODDS_PAPI_SPORT_IDS[sport]) {
+          const expectedTime=Date.parse(startsAt);
+          if(Number.isFinite(expectedTime)){
+            const from=new Date(expectedTime-12*60*60*1000).toISOString(), to=new Date(expectedTime+12*60*60*1000).toISOString();
+            const fixtureCacheKey="oddspapi:fixtures:v1:"+sport+":"+from.slice(0,10)+":"+to.slice(0,10);
+            let fixtureRaw=await env.CACHE.get(fixtureCacheKey);
+            if(!fixtureRaw){
+              const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");
+              fixtureUrl.searchParams.set("sportId",String(ODDS_PAPI_SPORT_IDS[sport]));
+              fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
+              fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
+              fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
+              const fixtureResponse=await fetchWithTimeout(fixtureUrl.toString(),{headers:{Accept:"application/json"}});
+              if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
+              const fixturePayload=await fixtureResponse.json() as unknown;
+              fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
+              await env.CACHE.put(fixtureCacheKey,fixtureRaw,{expirationTtl:1800}).catch(()=>undefined);
+            }
+            const fixtureRows=JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
+            const oddsFixture=fixtureRows.find(row=>oddsPapiTeamMatches(row,home,away,startsAt));
+            if(oddsFixture?.fixtureId){
+              const oddsCacheKey="oddspapi:odds:v1:"+String(oddsFixture.fixtureId);
+              let oddsRaw=await env.CACHE.get(oddsCacheKey);
+              if(!oddsRaw){
+                const oddsUrl=new URL("https://api.oddspapi.io/v4/odds");
+                oddsUrl.searchParams.set("fixtureId",String(oddsFixture.fixtureId));
+                oddsUrl.searchParams.set("language","en"); oddsUrl.searchParams.set("verbosity","3");
+                oddsUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
+                const oddsResponse=await fetchWithTimeout(oddsUrl.toString(),{headers:{Accept:"application/json"}});
+                if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
+                oddsRaw=JSON.stringify(await oddsResponse.json());
+                await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
+              }
+              const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
+              bookmakers=oddsPapiBookmakers(oddsPayload);
+              if(bookmakers.length){fetchedAt=String(oddsPayload.updatedAt??oddsFixture.updatedAt??new Date().toISOString());provider="OddsPapi";}
+            }
+          }
+        }
         if (fixtureId && env.API_SPORTS_KEY) {
           const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(fixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
           if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
@@ -1951,7 +2030,7 @@ export default {
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
             activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
-            bookmakerOdds: { provider: env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
+            bookmakerOdds: { provider: env.ODDSPAPI_API_KEY ? "OddsPapi + API-Football + The Odds API" : env.THE_ODDS_API_KEY ? "The Odds API + API-Football" : env.API_SPORTS_KEY ? "API-Football" : "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Cotes réelles mises en cache trois heures ; la disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
           };
           const json = JSON.stringify(statusBody);

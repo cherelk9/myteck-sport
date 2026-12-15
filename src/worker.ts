@@ -188,7 +188,8 @@ function oddsPapiBookmakers(payload: Record<string, unknown>, marketDefinitions:
         const player=(players["0"]??Object.values(players)[0]) as Record<string,unknown>|undefined;
         if(!player||player.active===false) return [];
         const odd=Number(player.price); if(!Number.isFinite(odd)||odd<=1) return [];
-        const directLabel=String(outcome.outcomeName??outcome.name??player.bookmakerOutcomeName??player.outcomeName??"").trim();\n        const label=directLabel||outcomeNames.get(outcomeId)||String(player.bookmakerOutcomeId??outcomeId);
+        const directLabel=String(outcome.outcomeName??outcome.name??player.bookmakerOutcomeName??player.outcomeName??"").trim();
+        const label=directLabel||outcomeNames.get(outcomeId)||String(player.bookmakerOutcomeId??outcomeId);
         return [{label,odd,suspended:false}];
       });
       return values.length?[{name:String(definition?.marketName??("Marché "+marketId)),updatedAt:String(payload.updatedAt??new Date().toISOString()),values}]:[];

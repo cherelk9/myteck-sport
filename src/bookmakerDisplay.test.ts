@@ -20,10 +20,15 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerSelectionLabel(away, home, away, market)).toBe("2 · FC Mahasarakham");
   });
 
-  it("preserves the bookmaker market name verbatim in English", () => {
+  it("preserves English provider labels and normalizes known French market translations", () => {
     expect(bookmakerMarketLabel("Over/Under 1st Half")).toBe("Over/Under 1st Half");
     expect(bookmakerMarketLabel("European Handicap")).toBe("European Handicap");
     expect(bookmakerMarketLabel("Correct Score")).toBe("Correct Score");
+    expect(bookmakerMarketLabel("Score correct temps réglementaire")).toBe("Correct Score (Full Time)");
+    expect(bookmakerMarketLabel("Handicap européen")).toBe("European Handicap");
+    expect(bookmakerMarketLabel("Résultat première mi-temps")).toBe("1st Half Result");
+    expect(bookmakerMarketLabel("Plus ou moins")).toBe("Over/Under");
+    expect(bookmakerMarketLabel("Temps réglementaire")).toBe("Full Time");
     expect(bookmakerMarketLabel("First Half Result")).toBe("First Half Result");
     expect(bookmakerSelectionLabel("Over 1.5", home, away, "Over/Under 1st Half")).toBe("Over 1.5");
     expect(bookmakerSelectionLabel("Under 2.5", home, away, "Total Goals")).toBe("Under 2.5");

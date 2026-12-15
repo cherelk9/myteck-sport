@@ -2895,6 +2895,7 @@ function scoreAlertTitle(sport: string): string {
   return labels[sport] ?? "🏆 SCORE !";
 }
 async function syncLiveEvents(env: Env) {
+  let notificationsCreated = 0;
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), ...Object.keys(API_SPORTS_GAMES)])) {
     try {
       let matches: FeedMatch[] = [];
@@ -2933,7 +2934,6 @@ async function syncLiveEvents(env: Env) {
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
-      let notificationsCreated = 0;
       const notify = async (...args: Parameters<typeof storeSportNotification>) => {
         if (notificationsCreated >= 4) return;
         notificationsCreated += 1;
@@ -3434,6 +3434,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     });
   };
 
+  let scheduleNotificationsCreated = 0;
   for (const sport of selectedSports) {
     const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + date;
     await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 600 }).catch(() => undefined);
@@ -3488,7 +3489,6 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, boolean>;
       const next: Record<string, boolean> = {};
-      let scheduleNotificationsCreated = 0;
       for (const event of events) {
         const teams = feedTeams(event);
         const id = String(event.idEvent ?? event.id ?? event.eventId ?? (teams.home + "-" + teams.away)).slice(0, 120);

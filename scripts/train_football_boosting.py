@@ -117,6 +117,7 @@ def make_features(rows):
 
 def elo_baseline(rows):
     ratings = defaultdict(lambda: 1500.0)
+    counts = defaultdict(int)
     output = []
     for row in rows:
         home, away = row["home_team"], row["away_team"]
@@ -125,7 +126,7 @@ def elo_baseline(rows):
         win = 1.0 / (1.0 + 10 ** (-diff / 400.0))
         # Exact published 1.1.2 football probability prior, not the rejected v1.4 candidate.
         draw = min(0.35, 0.32 * np.exp(-abs(diff) / 650.0))
-        p = np.array([win*(1-draw), draw, (1-win)*(1-draw)])
+        p = np.array([(1-win)*(1-draw), draw, win*(1-draw)])
         output.append(p / p.sum())
         actual = 1.0 if hs > aws else 0.5 if hs == aws else 0.0
         experience = min(counts[home], counts[away])

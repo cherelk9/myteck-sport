@@ -2520,7 +2520,8 @@ export default {
       // v4 discards the former global-upcoming cache, which only contained eight events across all sports.
       const forceOddsRefresh = url.searchParams.get("refresh") === "1";
       // v5 invalidates stale 30-minute unavailable responses from earlier releases.
-      const cacheKey = "bookmaker-odds:v5:" + await stableOperationId(identity);
+      const cacheKey = "bookmaker-odds:v6:" + await stableOperationId(identity);
+      const staleOddsKey = "bookmaker-odds:last-known:v1:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
       const oddsDeadline = Date.now() + 10000;
@@ -2636,29 +2637,35 @@ export default {
           }
         }
         if (!bookmakers.length && apiFootballFixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
-          const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(apiFootballFixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3500);
-          if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
-          const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
-          if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
-          const rows = Array.isArray(payload.response) ? payload.response : [];
-          bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
-            id: bookmaker.id as string|number|null,
-            name: feedText(bookmaker.name, "Bookmaker"),
-            bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
-              id: bet.id as string|number|null,
-              name: feedText(bet.name, "Marché"),
-              values: Array.isArray(bet.values) ? (bet.values as Array<Record<string, unknown>>).map(value => ({
-                label: feedText(value.value, "Sélection"), odd: Number(value.odd), suspended: Boolean(value.suspended)
-              })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
-            })) : []
-          })) : []);
-          provider = "API-Football";
-          providerDiagnostics.push({provider:"API-Football",status:bookmakers.length?"available":"empty"});
+          try {
+            const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(apiFootballFixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3500);
+            if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
+            const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
+            if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
+            const rows = Array.isArray(payload.response) ? payload.response : [];
+            bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
+              id: bookmaker.id as string|number|null,
+              name: feedText(bookmaker.name, "Bookmaker"),
+              bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
+                id: bet.id as string|number|null,
+                name: feedText(bet.name, "Marché"),
+                values: Array.isArray(bet.values) ? (bet.values as Array<Record<string, unknown>>).map(value => ({
+                  label: feedText(value.value, "Sélection"), odd: Number(value.odd), suspended: Boolean(value.suspended)
+                })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
+              })) : []
+            })) : []);
+            provider = "API-Football";
+            providerDiagnostics.push({provider:"API-Football",status:bookmakers.length?"available":"empty"});
+          } catch (apiFootballOddsError) {
+            providerDiagnostics.push({provider:"API-Football",status:"error",detail:String(apiFootballOddsError).slice(0,180)});
+            console.warn("API-Football odds unavailable; continuing to next bookmaker provider", String(apiFootballOddsError));
+          }
         }
         if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
+          try {
           const oddsSportKey = theOddsApiSportKey(sport, competition);
           const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
-          let cachedOdds = await env.CACHE.get(oddsKey);
+          let cachedOdds = forceOddsRefresh ? null : await env.CACHE.get(oddsKey);
           if (!cachedOdds) {
             // "upcoming" only returns the next eight events across all sports.
             // Query the actual league feed whenever the competition is known.
@@ -2684,6 +2691,10 @@ export default {
             provider = "The Odds API";
             providerDiagnostics.push({provider:"The Odds API",status:bookmakers.length?"available":"empty",detail:bookmakers.length?undefined:"Aucun événement correspondant ou aucun marché h2h."});
           } else providerDiagnostics.push({provider:"The Odds API",status:"empty",detail:"Aucun événement correspondant dans le flux de la compétition."});
+          } catch (theOddsApiError) {
+            providerDiagnostics.push({provider:"The Odds API",status:"error",detail:String(theOddsApiError).slice(0,180)});
+            console.warn("The Odds API unavailable; continuing to public fallback", String(theOddsApiError));
+          }
         }
 
         // Final no-account fallback: FixtureOdds public demo (limited 1xBet stat markets).
@@ -2743,15 +2754,44 @@ export default {
           try { historicalGoalRates = await loadHistoricalBookmakerGoalRates(env, home, away, competition, startsAt); }
           catch (historyError) { console.warn("Historical bookmaker goal model unavailable; retaining calibrated 1X2 fallback", String(historyError)); }
         }
-        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates).map(bet => ({ ...bet, values: bet.values })) }));
         const modelMethod = historicalGoalRates ? "historique réel des équipes (domicile/extérieur)" : modelProbabilities ? "Poisson ajusté au 1X2 M Sports (secours)" : "données insuffisantes";
-        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
+        let staleOddsUsed = false;
+        if (bookmakers.length) {
+          await cachePut(env, staleOddsKey, JSON.stringify({bookmakers,provider,fetchedAt}), {expirationTtl: 86400}).catch(() => undefined);
+        } else {
+          // A provider outage or a temporary empty response should not erase
+          // previously verified bookmaker prices for the same fixture.
+          const staleRaw = await env.CACHE.get(staleOddsKey).catch(() => null);
+          if (staleRaw) {
+            try {
+              const stale = JSON.parse(staleRaw) as {bookmakers?:typeof bookmakers;provider?:string;fetchedAt?:string};
+              if (Array.isArray(stale.bookmakers) && stale.bookmakers.length) {
+                bookmakers = stale.bookmakers;
+                provider = stale.provider || "Dernières cotes enregistrées";
+                fetchedAt = stale.fetchedAt || fetchedAt;
+                staleOddsUsed = true;
+              }
+            } catch { /* Ignore malformed stale cache. */ }
+          }
+        }
+        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates, { home, away }).map(bet => ({ ...bet, values: bet.values })) }));
+        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, stale: staleOddsUsed, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: staleOddsUsed ? "Dernières cotes réellement reçues du bookmaker, conservées temporairement pendant l’indisponibilité du fournisseur. Vérifie l’horodatage avant toute utilisation." : historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: staleOddsUsed ? "Dernières cotes enregistrées affichées ; actualisation fournisseur momentanément indisponible." : bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
         await cachePut(env, cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
         await cachePut(env, cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Bookmaker odds unavailable", sport, fixtureId || home + " - " + away, error);
-        return Response.json({ available: false, error: "Les cotes des bookmakers sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        const staleRaw = await env.CACHE.get(staleOddsKey).catch(() => null);
+        if (staleRaw) {
+          try {
+            const stale = JSON.parse(staleRaw) as {bookmakers?:Array<{name:string;bets:Array<{name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>;provider?:string;fetchedAt?:string};
+            if (Array.isArray(stale.bookmakers) && stale.bookmakers.length) {
+              const analyzed = stale.bookmakers.map(bookmaker => ({...bookmaker,bets:analyzeOddsMarkets(bookmaker.bets,modelProbabilities,null,{home,away})}));
+              return Response.json({available:true,stale:true,bookmakers:analyzed,provider:stale.provider||"Dernières cotes enregistrées",fetchedAt:stale.fetchedAt||null,message:"Dernières cotes réellement reçues affichées pendant l’indisponibilité des fournisseurs.",modelAnalysis:{model:"M Sports",method:"Dernières probabilités disponibles",notice:"Les cotes peuvent être anciennes ; consulte l’horodatage."},providers:providerDiagnostics},{headers:JSON_HEADERS});
+            }
+          } catch { /* Ignore malformed stale cache and return the provider error. */ }
+        }
+        return Response.json({ available: false, error: "Les fournisseurs de cotes sont momentanément indisponibles et aucune cote antérieure n’est enregistrée pour ce match." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 

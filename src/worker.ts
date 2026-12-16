@@ -1218,8 +1218,9 @@ export default {
             ]);
             const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
             footballBoostingHistory = history;
-            const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
-            const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
+            const teamHistoryIndex = buildTeamMatchFeatureIndex(history);
+            const homeFeatures = deriveTeamMatchFeaturesFromIndex(teamHistoryIndex, matchData.homeTeam, "home", matchData.startTime);
+            const awayFeatures = deriveTeamMatchFeaturesFromIndex(teamHistoryIndex, matchData.awayTeam, "away", matchData.startTime);
             homeHistoricalFormAvailable = homeFeatures !== null;
             awayHistoricalFormAvailable = awayFeatures !== null;
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
@@ -2869,8 +2870,9 @@ export default {
           home_score: Number(row.homeScore), away_score: Number(row.awayScore), starts_at: row.startsAt }));
         const homeHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(home) || teamIdentity(row.away_team) === teamIdentity(home));
         const awayHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(away) || teamIdentity(row.away_team) === teamIdentity(away));
-        const homeFeatures = deriveTeamMatchFeatures(historical, home, "home", before);
-        const awayFeatures = deriveTeamMatchFeatures(historical, away, "away", before);
+        const matchHistoryIndex = buildTeamMatchFeatureIndex(historical);
+        const homeFeatures = deriveTeamMatchFeaturesFromIndex(matchHistoryIndex, home, "home", before);
+        const awayFeatures = deriveTeamMatchFeaturesFromIndex(matchHistoryIndex, away, "away", before);
         const formFor = (team: string) => historical.filter(row => teamIdentity(row.home_team) === teamIdentity(team) || teamIdentity(row.away_team) === teamIdentity(team))
           .sort((a,b) => Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,5).reverse().map(row => {
             const isHome = teamIdentity(row.home_team) === teamIdentity(team);

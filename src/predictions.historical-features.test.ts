@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { buildPrediction } from "./predictions";
 
+const VALIDATION_TEST_CONTEXT = {
+  model_validation_ready: true,
+  model_validation_sample_count: 23112,
+  model_validation_accuracy_pct: 46.9886,
+  model_validation_baseline_accuracy_pct: 52.5138,
+  model_validation_balanced_accuracy_pct: 46.6683,
+  model_validation_baseline_balanced_accuracy_pct: 44.1765,
+  model_validation_brier_score: 0.610247
+};
+const NON_FOOTBALL_VALIDATION_CONTEXT = {
+  model_validation_ready: true,
+  model_validation_sample_count: 11855,
+  model_validation_accuracy_pct: 68.7,
+  model_validation_baseline_accuracy_pct: 61.94,
+  model_validation_brier_score: 0.4116
+};
+
 describe("M Football production inference", () => {
   const base = {
     status: "Scheduled",
@@ -12,7 +29,7 @@ describe("M Football production inference", () => {
     home_elo_matches: 80,
     away_elo_matches: 80,
     football_model_version: "m-football 2.0.0",
-    model_validation_ready: true,
+    ...VALIDATION_TEST_CONTEXT,
     // CatBoost artifact output order is [away, draw, home].
     football_boosting_probabilities: [0.2, 0.3, 0.5]
   };
@@ -48,7 +65,7 @@ describe("M Football production inference", () => {
       status: "Scheduled", home_team: "Home", away_team: "Away",
       home_elo_rating: 1540, away_elo_rating: 1460,
       home_elo_matches: 12, away_elo_matches: 12,
-      model_validation_ready: true
+      ...NON_FOOTBALL_VALIDATION_CONTEXT
     }, "basketball");
     expect(prediction).not.toBeNull();
     expect(prediction!.draw).toBeNull();

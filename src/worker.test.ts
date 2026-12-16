@@ -75,6 +75,14 @@ describe("MYTECK SPORT multisport catalog and TV directory", () => {
 
 import { buildPrediction } from "./predictions";
 
+const VALIDATED_MODEL_CONTEXT = {
+  model_validation_ready: true,
+  model_validation_sample_count: 500,
+  model_validation_accuracy_pct: 60,
+  model_validation_baseline_accuracy_pct: 50,
+  model_validation_brier_score: 0.5
+};
+
 describe("M SPORT automatic upcoming-match predictions", () => {
   it("creates an indicative probability split when both teams have at least three recent results", () => {
     const prediction = buildPrediction({
@@ -84,6 +92,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_form: "W-W-D-W-L",
       away_form: "L-D-L-W-L",
       football_model_version: "m-football 2.0.0",
+      ...VALIDATED_MODEL_CONTEXT,
       football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
     expect(prediction).not.toBeNull();
@@ -92,13 +101,13 @@ describe("M SPORT automatic upcoming-match predictions", () => {
   });
 
   it("does not invent a forecast when recent form is missing or too short", () => {
-    expect(buildPrediction({ status: "Scheduled", home_form: "WW", away_form: "WDL" }, "football")).toBeNull();
-    expect(buildPrediction({ status: "Scheduled" }, "basketball")).toBeNull();
+    expect(buildPrediction({ status: "Scheduled", model_validation_ready: true, home_form: "WW", away_form: "WDL" }, "football")).toBeNull();
+    expect(buildPrediction({ status: "Scheduled", model_validation_ready: true }, "basketball")).toBeNull();
   });
 
   it("does not forecast a match that has started or has a score", () => {
-    expect(buildPrediction({ status: "Live", home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
-    expect(buildPrediction({ status: "Scheduled", home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
+    expect(buildPrediction({ status: "Live", model_validation_ready: true, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
+    expect(buildPrediction({ status: "Scheduled", model_validation_ready: true, home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
   });
   it("publishes an upcoming football forecast only when the CatBoost model output is supplied", () => {
     const prediction = buildPrediction({
@@ -111,6 +120,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_elo_matches: 20,
       away_elo_matches: 15,
       football_model_version: "m-football 2.0.0",
+      ...VALIDATED_MODEL_CONTEXT,
       football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
     expect(prediction).not.toBeNull();
@@ -126,6 +136,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_form: "W-D-L-W-D",
       away_form: "W-D-L-W-D",
       football_model_version: "m-football 2.0.0",
+      ...VALIDATED_MODEL_CONTEXT,
       football_boosting_probabilities: [0.2, 0.3, 0.5]
     };
     const baseline = buildPrediction(base, "football");
@@ -145,7 +156,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
   });
 
   it("omits a draw market for sports where a draw is not a normal result", () => {
-    const prediction = buildPrediction({ status: "Scheduled", home_form: "WWLWW", away_form: "LLWLW" }, "basketball");
+    const prediction = buildPrediction({ status: "Scheduled", ...VALIDATED_MODEL_CONTEXT, home_form: "WWLWW", away_form: "LLWLW" }, "basketball");
     expect(prediction?.draw).toBeNull();
     expect((prediction?.home ?? 0) + (prediction?.away ?? 0)).toBe(100);
   });
@@ -380,6 +391,7 @@ describe("M Sports native CatBoost prediction path", () => {
       home_elo_rating: 1660, away_elo_rating: 1480,
       home_elo_matches: 18, away_elo_matches: 15,
       football_model_version: "m-football 2.0.0",
+      ...VALIDATED_MODEL_CONTEXT,
       football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
     expect(result?.engine).toBe("M Football · Ensemble CatBoost multi-modèles calibré");

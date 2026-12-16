@@ -71,6 +71,10 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   }
 };
 
+// Only expose disciplines with a registered, validated prediction engine in AI
+// prediction selectors. The full sports catalogue remains available for match tracking.
+export const SUPPORTED_PREDICTION_SPORTS: ReadonlySet<string> = new Set(Object.keys(SPORT_MODEL_REGISTRY));
+
 export function getSportModelProfile(sport: string): SportModelProfile | null {
   return SPORT_MODEL_REGISTRY[sport.toLowerCase()] ?? null;
 }

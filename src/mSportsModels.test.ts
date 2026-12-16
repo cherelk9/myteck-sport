@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
+import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, SUPPORTED_PREDICTION_SPORTS, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 
 describe("isolated sport model registry", () => {
   it("provides a distinct identity and calibration for every trained discipline", () => {
@@ -21,6 +21,13 @@ describe("isolated sport model registry", () => {
     for (const sport of ["basketball", "tennis", "baseball", "motorsport"]) {
       expect(getSportModelProfile(sport)?.drawBase).toBe(0);
     }
+  });
+
+  it("exposes only registered model sports to AI prediction selectors", () => {
+    expect([...SUPPORTED_PREDICTION_SPORTS].sort()).toEqual(Object.keys(SPORT_MODEL_REGISTRY).sort());
+    expect(SUPPORTED_PREDICTION_SPORTS.size).toBe(8);
+    expect(SUPPORTED_PREDICTION_SPORTS.has("football")).toBe(true);
+    expect(SUPPORTED_PREDICTION_SPORTS.has("ski")).toBe(false);
   });
 
   it("does not silently route unknown sports into a different sport model", () => {

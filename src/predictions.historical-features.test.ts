@@ -50,10 +50,10 @@ describe("M Sports historical-form prediction integration", () => {
     const publishedFallback = buildPrediction(withVenueRates, "football");
     const promotedCandidate = buildPrediction({
       ...withVenueRates,
-      football_model_version: "m-football 1.6.0"
+      football_model_version: "m-football 1.7.0"
     }, "football");
     expect(publishedFallback?.modelVersion).toBe("1.1.2");
-    expect(promotedCandidate?.modelVersion).toBe("1.6.0");
+    expect(promotedCandidate?.modelVersion).toBe("1.7.0");
   });
 
   it("keeps the legacy provider-form path when historical features are unavailable", () => {

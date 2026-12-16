@@ -940,11 +940,19 @@ export default {
         if (env.NEON_DATABASE_URL && matchData.startTime) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
-            const history = await sql`WITH team_history AS (
-                (SELECT sport, home_team, away_team, home_score, away_score, starts_at
-                 FROM m_sports_training_fixtures
-                 WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
-                   AND (regexp_replace(lower(home_team), '[[:space:]]+(football club|afc|fc|cf)
+            const [homeHistory, awayHistory] = await Promise.all([
+              sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+                FROM m_sports_training_fixtures
+                WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
+                  AND (lower(home_team) = lower(${matchData.homeTeam}) OR lower(away_team) = lower(${matchData.homeTeam}))
+                ORDER BY starts_at DESC LIMIT 150`,
+              sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+                FROM m_sports_training_fixtures
+                WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
+                  AND (lower(home_team) = lower(${matchData.awayTeam}) OR lower(away_team) = lower(${matchData.awayTeam}))
+                ORDER BY starts_at DESC LIMIT 150`
+            ]);
+            const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
             const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
             const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);

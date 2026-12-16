@@ -1133,21 +1133,34 @@ export default {
             if (env.NEON_DATABASE_URL) {
               try {
                 const sql = neon(env.NEON_DATABASE_URL);
-                modelStateRows = await sql`SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')` as typeof modelStateRows;
+                const modelVersionKey = "model_version_" + localSport;
+                const modelTrainedAtKey = "trained_at_" + localSport;
+                modelStateRows = await sql`SELECT state_key,state_value FROM m_sports_model_state
+                  WHERE state_key = 'validation_by_sport' OR state_key = 'trained_at'
+                    OR state_key = ${modelVersionKey} OR state_key = ${modelTrainedAtKey}` as typeof modelStateRows;
               } catch (error) {
                 if (!isTransientDatabaseFailure(error)) throw error;
                 console.warn("M Sports model state using D1 after Neon outage", String(error));
               }
             }
-            if (!modelStateRows.length) {
-              const legacyState = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at')").all<{state_key:string;state_value:string}>();
-              modelStateRows = legacyState.results ?? [];
+            if (!modelStateRows.length && !(await isD1DailyQuotaPaused(env))) {
+              try {
+                const legacyState = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at',?,?)")
+                  .bind("model_version_" + localSport, "trained_at_" + localSport)
+                  .all<{state_key:string;state_value:string}>();
+                modelStateRows = legacyState.results ?? [];
+              } catch (error) {
+                if (!isD1DailyReadLimitError(error)) throw error;
+                await pauseD1ForDailyReadQuota(env, error);
+                console.warn("M Sports model-state D1 fallback paused", String(error));
+              }
             }
             const state = Object.fromEntries(modelStateRows.map(row=>[row.state_key,row.state_value]));
             let validationBySport: Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}> = {};
             try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+            const modelVersionMatches = decodeNeonModelStateValue(state["model_version_" + localSport] || "") === modelProfile.id + " " + modelProfile.version;
             const rawValidation = validationBySport[localSport];
-            const validation = rawValidation && hasReliableValidationSample(rawValidation.sampleCount) ? rawValidation : null;
+            const validation = modelVersionMatches && rawValidation && hasReliableValidationSample(rawValidation.sampleCount) ? rawValidation : null;
             let trainingTotal = 0;
             if (env.NEON_DATABASE_URL) {
               try {
@@ -1163,7 +1176,7 @@ export default {
               const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
               trainingTotal = Number(legacyCount?.total ?? 0);
             }
-            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" indice de force · "+row.matches+" matchs").join("\n");
+            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(validation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (version active non validée ou minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(modelVersionMatches?(state["trained_at_"+localSport]||state.trained_at||"non communiqué"):"validation de la version active à compléter")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" indice de force · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }

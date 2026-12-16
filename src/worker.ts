@@ -722,6 +722,8 @@ async function pauseD1ForDailyReadQuota(env: Env, error: unknown): Promise<boole
 }
 
 async function isD1DailyQuotaPaused(env: Env): Promise<boolean> {
+  if (d1DailyQuotaPausedUntilMemory > Date.now()) return true;
+  if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
   const until = Number(await env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
   if (until > Date.now()) return true;
   if (until) await env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);

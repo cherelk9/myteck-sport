@@ -202,7 +202,10 @@ export async function trainAndPublishNeonSportModel(
     ? null : Number(previousMetrics.brierScore);
   const currentCandidateMetrics = trained.validationBySport[sport];
   const publishedBaseline = sport === "football" ? currentCandidateMetrics?.publishedBaseline : undefined;
-  const promotion = neonPromotionDecision({
+  // Football Elo ratings are retained only as a supporting strength feature for
+  // the CatBoost ensemble. Never let this legacy learner replace the published
+  // CatBoost model or overwrite its validation metrics.
+  const promotion = sport === "football" ? "promote" : neonPromotionDecision({
     hasExistingRatings,
     validationCount: trained.validationCount,
     accuracyPct: trained.accuracyPct,
@@ -252,8 +255,11 @@ export async function trainAndPublishNeonSportModel(
     return summary;
   }
   const provisional = promotion === "provisional";
-  const validationReady = promotion === "promote";
-  if (promotion === "promote") Object.assign(validationBySport, trained.validationBySport);
+  const validationReady = promotion === "promote" && sport !== "football";
+  if (sport === "football") {
+    // CatBoost owns football validation; this Elo replay only refreshes its
+    // historical-strength input feature and must preserve CatBoost metrics.
+  } else if (promotion === "promote") Object.assign(validationBySport, trained.validationBySport);
   else delete validationBySport[sport];
   const dataSources = (sourceRows as Array<{ source: string; total: number }>).map(row => row.source + " (" + row.total + ")").join(" · ") || sourceLabel;
   const metrics = trained.validationBySport[sport];

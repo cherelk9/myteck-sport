@@ -1025,7 +1025,7 @@ export default {
             homeRating = findRating(matchData.homeTeam);
             awayRating = findRating(matchData.awayTeam);
           } catch (neonError) {
-            console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
+            console.warn("Optional Neon historical-strength feature unavailable; using D1 and recent form", String(neonError));
           }
         }
         let footballBoostingHistory: HistoricalTeamMatch[] = [];
@@ -1117,10 +1117,10 @@ export default {
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});
         const answer = live
-          ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
+          ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les indices de force historiques restent disponibles comme variables complémentaires, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
             ? "### Analyse " + modelProfile.name + " · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "indice de force domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs), utilisé comme variable complémentaire." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
-            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des historique pré-match suffisant pour le modèle CatBoost ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
+            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque un historique pré-match suffisant pour le modèle CatBoost. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });

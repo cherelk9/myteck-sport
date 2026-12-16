@@ -29,10 +29,6 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const homeFeatureAdjustment=num(m,"home_performance_adjustment","homePerformanceAdjustment") ?? 0;
  const awayFeatureAdjustment=num(m,"away_performance_adjustment","awayPerformanceAdjustment") ?? 0;
  const modelHomeRating=elo?bayesianShrinkRating(hr!+adj+homeFeatureAdjustment,hm,profile.priorMatches):(hs-as)*250+adj+homeFeatureAdjustment,modelAwayRating=elo?bayesianShrinkRating(ar!+awayFeatureAdjustment,am,profile.priorMatches):awayFeatureAdjustment;
- const homeVenueGoalsFor=num(m,"home_venue_goals_for_10","homeVenueGoalsFor10");
- const homeVenueGoalsAgainst=num(m,"home_venue_goals_against_10","homeVenueGoalsAgainst10");
- const awayVenueGoalsFor=num(m,"away_venue_goals_for_10","awayVenueGoalsFor10");
- const awayVenueGoalsAgainst=num(m,"away_venue_goals_against_10","awayVenueGoalsAgainst10");
  const rawOutcomes=footballBoostingReady
   ? [suppliedBoosting[2],suppliedBoosting[1],suppliedBoosting[0]]
   : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);

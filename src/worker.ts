@@ -19,6 +19,7 @@ import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY
 import { fetchSportsDataHqTrainingHistory } from "./sportsDataHq";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -141,7 +142,7 @@ const ODDS_PAPI_SPORT_IDS: Record<string, number> = { football:10, basketball:11
 function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, away: string, startsAt: string): boolean {
   const first=normalizeOddsName(fixture.participant1Name ?? fixture.participant1ShortName), second=normalizeOddsName(fixture.participant2Name ?? fixture.participant2ShortName);
   const h=normalizeOddsName(home), a=normalizeOddsName(away);
-  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
+  const same=(x:string,y:string)=>oddsTeamNamesMatch(x,y);
   if(!same(first,h)||!same(second,a)) return false;
   const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
@@ -151,7 +152,7 @@ function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away
   const teams=row.teams&&typeof row.teams==="object"?row.teams as Record<string,unknown>:{};
   const homeRow=teams.home&&typeof teams.home==="object"?teams.home as Record<string,unknown>:{};
   const awayRow=teams.away&&typeof teams.away==="object"?teams.away as Record<string,unknown>:{};
-  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
+  const same=(x:string,y:string)=>oddsTeamNamesMatch(x,y);
   const actualHome=normalizeOddsName(String(homeRow.name??""));
   const actualAway=normalizeOddsName(String(awayRow.name??""));
   if(!same(actualHome,normalizeOddsName(home))||!same(actualAway,normalizeOddsName(away))) return false;
@@ -301,7 +302,7 @@ function oddsApiEventMatches(event: Record<string, unknown>, home: string, away:
   const eventAway = normalizeOddsName(event.away_team);
   const expectedHome = normalizeOddsName(home);
   const expectedAway = normalizeOddsName(away);
-  const sameTeam = (left: string, right: string) => left.length > 2 && right.length > 2 && (left === right || left.includes(right) || right.includes(left));
+  const sameTeam = (left: string, right: string) => oddsTeamNamesMatch(left,right);
   if (!sameTeam(eventHome, expectedHome) || !sameTeam(eventAway, expectedAway)) return false;
   if (startsAt) {
     const eventTime = Date.parse(String(event.commence_time ?? ""));
@@ -2710,10 +2711,7 @@ export default {
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
             const expected = Date.parse(startsAt);
-            const sameTeam = (left: unknown, right: string) => {
-              const a = normalizeOddsName(left), b = normalizeOddsName(right);
-              return a.length > 2 && b.length > 2 && (a === b || a.includes(b) || b.includes(a));
-            };
+            const sameTeam = (left: unknown, right: string) => oddsTeamNamesMatch(left,right);
             const fixture = fixtures.find(row => {
               if (!sameTeam(row.home, home) || !sameTeam(row.away, away)) return false;
               const actual = Date.parse(String(row.startsAt ?? ""));

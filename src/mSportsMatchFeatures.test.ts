@@ -28,6 +28,9 @@ describe("M Sports historical match features", () => {
     expect(result?.goalsFor5).toBe(2.5);
     expect(result?.goalsAgainst5).toBe(0.5);
     expect(result?.latestMatchAt).toBe("2026-12-12T18:00:00.000Z");
+    expect(result?.venueGoalsFor10).toBe(3);
+    expect(result?.venueGoalsAgainst10).toBe(0);
+    expect(result?.venueMatchesUsed).toBe(1);
   });
 
   it("normalizes team identity consistently across harmless provider suffixes", () => {

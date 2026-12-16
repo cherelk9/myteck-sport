@@ -19,6 +19,10 @@ const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
+type FootballPrediction = { home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
+function footballPredictionKey(home:string,away:string,kickoff:string):string {
+  return ["football",teamIdentity(home),teamIdentity(away),String(kickoff).slice(0,16)].join("|");
+}
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
 type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis" | "prediction"; createdAt: number; read: boolean };
@@ -497,6 +501,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [modelRatings, setModelRatings] = useState<Record<string,{rating:number;matches:number}>>({});
+  const [footballPredictions, setFootballPredictions] = useState<Record<string,FootballPrediction>>({});
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [selectedSport, setSelectedSport] = useState("football");
   const [aiAnswer, setAiAnswer] = useState("");
@@ -1480,6 +1485,48 @@ export default function App() {
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase()) || teamMatch) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }).sort((a,b)=>matchStartTimestamp(b.match)-matchStartTimestamp(a.match)), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
 
+  useEffect(() => {
+    if (!online) return;
+    const targets = new Map<string,{id:string;home:string;away:string;kickoff:string}>();
+    const add = (home:string,away:string,kickoff:string) => {
+      if (!home || !away || !kickoff || !Number.isFinite(Date.parse(kickoff)) || Date.parse(kickoff) < Date.now() - 60_000) return;
+      const id = footballPredictionKey(home,away,kickoff);
+      targets.set(id,{id,home,away,kickoff});
+    };
+    for (const item of upcomingMatches) {
+      if (item.sport !== "football") continue;
+      const teams = matchTeams(item.match);
+      add(teams.home,teams.away,upcomingKickoff(item.match));
+    }
+    for (const item of filteredShown) {
+      const sport = sportKeys[item.sportLabel as Exclude<Sport,"Tous">] || "football";
+      if (sport !== "football" || isLiveMatch(item.match) || isFinishedMatch(item.match)) continue;
+      const teams = matchTeams(item.match);
+      add(teams.home,teams.away,upcomingKickoff(item.match));
+    }
+    const matches = [...targets.values()].slice(0,50);
+    if (!matches.length) return;
+    const controller = new AbortController();
+    setFootballPredictions(previous => {
+      const next = { ...previous };
+      for (const match of matches) delete next[match.id];
+      return next;
+    });
+    void fetch("/api/intelligence/football-predictions",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({matches}),signal:controller.signal,cache:"no-store"
+    }).then(async response => {
+      const payload = await response.json() as {predictions?:Array<{id:string;prediction:FootballPrediction}>;error?:string};
+      if (!response.ok) throw new Error(payload.error || "Pronostics CatBoost indisponibles.");
+      const next:Record<string,FootballPrediction> = {};
+      for (const row of payload.predictions ?? []) if (row?.id && row.prediction) next[row.id] = row.prediction;
+      if (!controller.signal.aborted) setFootballPredictions(previous=>({...previous,...next}));
+    }).catch(error => {
+      if (!controller.signal.aborted) console.warn("Football CatBoost predictions unavailable",error);
+    });
+    return () => controller.abort();
+  }, [online,upcomingMatches,filteredShown]);
+
   const filteredMarketMatches = useMemo(() => {
     const normalizedQuery = normalizeClubSearch(marketTeamQuery.trim());
     if (!normalizedQuery) return marketMatches;
@@ -2291,7 +2338,7 @@ export default function App() {
         {upcomingError&&<div className="empty-state">{upcomingError}</div>}
         <div className="upcoming-grid">{upcomingMatches.filter(item=>(upcomingSport==="all"||item.sport===upcomingSport)&&(upcomingDay==="all"||text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"").slice(0,10)===upcomingDay)).map((item,index)=>{
           const teams=matchTeams(item.match);const kickoff=upcomingKickoff(item.match);const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");
-          const homeModel=modelRatings[item.sport+"|"+teamIdentity(teams.home)];const awayModel=modelRatings[item.sport+"|"+teamIdentity(teams.away)];const nativePrediction=buildPrediction({...item.match,home_elo_rating:homeModel?.rating,away_elo_rating:awayModel?.rating,home_elo_matches:homeModel?.matches,away_elo_matches:awayModel?.matches},item.sport);
+          const homeModel=modelRatings[item.sport+"|"+teamIdentity(teams.home)];const awayModel=modelRatings[item.sport+"|"+teamIdentity(teams.away)];const nativePrediction=item.sport==="football"?(footballPredictions[footballPredictionKey(teams.home,teams.away,kickoff)]??null):buildPrediction({...item.match,home_elo_rating:homeModel?.rating,away_elo_rating:awayModel?.rating,home_elo_matches:homeModel?.matches,away_elo_matches:awayModel?.matches},item.sport);
           return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><button className="upcoming-prediction-toggle" onClick={()=>{setHistorySport(item.sport);setCompareTeamA(teams.home);setCompareTeamB(teams.away);setActivePage("stats");window.history.pushState({}, "", "/?page=stats&sport="+encodeURIComponent(item.sport)+"&teamA="+encodeURIComponent(teams.home)+"&teamB="+encodeURIComponent(teams.away));window.scrollTo({top:0,behavior:"smooth"});}}>Comparer les statistiques ↗</button><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions M Sports ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{nativePrediction?<><b>{nativePrediction.label}</b><span>{nativePrediction.home}% domicile{nativePrediction.draw===null?"":" · "+nativePrediction.draw+"% nul"} · {nativePrediction.away}% extérieur</span><small>{nativePrediction.engine} · Confiance des données : {nativePrediction.confidence}</small><small>{nativePrediction.explanation}</small></>:<p>Le modèle M Sports ne dispose pas encore d’un historique suffisant pour les deux équipes. Aucun pourcentage n’est inventé.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
         })}</div>
         <div className="upcoming-disclaimer">La disponibilité des rencontres varie selon les compétitions. Les prévisions sont indicatives et ne constituent pas des cotes de bookmaker.</div>
@@ -2735,7 +2782,9 @@ export default function App() {
               const predictionSport = sportKeys[sportLabel as Exclude<Sport, "Tous">] || "football";
               const modelHome = modelRatings[predictionSport + "|" + teamIdentity(teams.home)];
               const modelAway = modelRatings[predictionSport + "|" + teamIdentity(teams.away)];
-              const prediction = buildPrediction({ ...match, home_elo_rating: modelHome?.rating, away_elo_rating: modelAway?.rating, home_elo_matches: modelHome?.matches, away_elo_matches: modelAway?.matches }, predictionSport);
+              const prediction = predictionSport==="football"
+                ? (footballPredictions[footballPredictionKey(teams.home,teams.away,upcomingKickoff(match))]??null)
+                : buildPrediction({ ...match, home_elo_rating: modelHome?.rating, away_elo_rating: modelAway?.rating, home_elo_matches: modelHome?.matches, away_elo_matches: modelAway?.matches }, predictionSport);
               return prediction ? <div className="prediction-card" aria-label="Pronostic indicatif M SPORT">
                 <div className="prediction-heading"><span>✳ {prediction.engine} · PRONOSTIC</span><b>Fiabilité des données : {prediction.confidence}</b></div>
                 <div className="prediction-probabilities">

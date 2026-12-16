@@ -3634,8 +3634,9 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
         VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
         ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
     },
-    d1Mirror: async () => { await mutation.run(); },
+    d1Mirror: async () => { if (!(await isD1DailyQuotaPaused(env))) await mutation.run(); },
     onMirrorFailure: async error => {
+      if (await pauseD1ForDailyReadQuota(env, error)) return;
       if (!isTransientDatabaseFailure(error)) throw error;
       console.warn("D1 daily analysis mirror deferred; queued for replay", String(error));
       await journalFallback();
@@ -3751,8 +3752,9 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
           ON CONFLICT (event_key) DO NOTHING RETURNING id`;
         return rows.length > 0;
       },
-      d1Mirror: async () => { await mutation.run(); },
+      d1Mirror: async () => { if (!(await isD1DailyQuotaPaused(env))) await mutation.run(); },
       onMirrorFailure: async error => {
+        if (await pauseD1ForDailyReadQuota(env, error)) return;
         if (!isTransientDatabaseFailure(error)) throw error;
         console.warn("D1 notification mirror deferred; journaled for replay", String(error));
         await journalFallback();

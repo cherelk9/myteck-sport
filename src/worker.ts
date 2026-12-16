@@ -2636,6 +2636,13 @@ export default {
           WHERE sport = ${sport} AND (lower(team_name) = lower(${home}) OR lower(team_name) = lower(${away}))` as unknown as Array<{team:string;rating:number;matches:number}>;
         const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(home));
         const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(away));
+        const activeFootballModelVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+        const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
+        const boostingProbabilities = sport === "football"
+          ? footballBoostingProbabilities(footballArtifact,historical,home,away,before,
+              homeRating ? Number(homeRating.rating) : undefined,awayRating ? Number(awayRating.rating) : undefined,
+              homeRating ? Number(homeRating.matches) : undefined,awayRating ? Number(awayRating.matches) : undefined)
+          : null;
         const prediction = homeFeatures && awayFeatures ? buildPrediction({
           home_team: home, away_team: away, status: "scheduled", start_time: before,
           home_form: formFor(home), away_form: formFor(away),
@@ -2643,6 +2650,7 @@ export default {
           away_elo_rating: awayRating ? Number(awayRating.rating) : undefined,
           home_elo_matches: homeRating ? Number(homeRating.matches) : undefined,
           away_elo_matches: awayRating ? Number(awayRating.matches) : undefined,
+          football_model_version: activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities,
           home_performance_adjustment: teamFeatureRatingAdjustment(homeFeatures),
           away_performance_adjustment: teamFeatureRatingAdjustment(awayFeatures)
         }, sport) : null;
@@ -2655,7 +2663,8 @@ export default {
         const warnings = [];
         if (minCount < 3) warnings.push("Moins de trois résultats historiques pour au moins une équipe.");
         if (freshnessDays !== null && freshnessDays > 365) warnings.push("Les dernières données disponibles sont anciennes.");
-        if (!homeRating || !awayRating) warnings.push("Notes Elo complètes indisponibles : la forme récente sert de solution de repli.");
+        if (sport !== "football" && (!homeRating || !awayRating)) warnings.push("Notes de force historiques indisponibles : la forme récente sert de solution de repli.");
+        if (sport === "football" && !prediction) warnings.push("Le modèle CatBoost football n'a pas produit de sortie validée pour cette rencontre ; aucun pronostic Elo de substitution n'est affiché.");
         if (competition && !useCompetitionHistory) warnings.push("Historique spécifique à cette compétition trop limité ; les résultats de l’équipe toutes compétitions confondues sont utilisés.");
         return Response.json({
           sport, model: profile.name, modelVersion: profile.version, home, away, competition, startsAt: before,

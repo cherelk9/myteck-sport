@@ -987,9 +987,11 @@ export default {
           featureCount: footballArtifact?.featureNames?.length ?? 0,
           ensembleMembers: footballArtifact?.models?.length ?? 0
         };
-        const body = JSON.stringify({status:"ok",models,footballInference,generatedAt:new Date().toISOString()});
-        await cachePut(env, modelHealthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
-        return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=300"} });
+        const modelHealthStatus = footballInferenceReady ? "ok" : "degraded";
+        const modelHealthCacheSeconds = footballInferenceReady ? 300 : 30;
+        const body = JSON.stringify({status:modelHealthStatus,models,footballInference,generatedAt:new Date().toISOString()});
+        await cachePut(env, modelHealthCacheKey, body, { expirationTtl: modelHealthCacheSeconds }).catch(() => undefined);
+        return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age="+modelHealthCacheSeconds} });
       } catch (error) {
         console.error("Public model health unavailable", error);
         return Response.json({status:"degraded",error:"Model health temporarily unavailable"}, {status:503,headers:JSON_HEADERS});

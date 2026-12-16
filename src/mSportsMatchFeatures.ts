@@ -21,6 +21,9 @@ export type TeamMatchFeatures = {
   goalsAgainst15: number;
   homeWinRate: number | null;
   awayWinRate: number | null;
+  venueGoalsFor10: number;
+  venueGoalsAgainst10: number;
+  venueMatchesUsed: number;
   matchesUsed: number;
   latestMatchAt: string | null;
   /** Bounded, sport-normalized scoring differential; zero for sports where raw margins are not comparable. */
@@ -84,6 +87,9 @@ export function deriveTeamMatchFeatures(
     goalsAgainst15: average(last15, "conceded"),
     homeWinRate: venue === "home" && venueRows.length ? average(venueRows, "won") : null,
     awayWinRate: venue === "away" && venueRows.length ? average(venueRows, "won") : null,
+    venueGoalsFor10: average(venueRows, "scored"),
+    venueGoalsAgainst10: average(venueRows, "conceded"),
+    venueMatchesUsed: venueRows.length,
     matchesUsed: rows.length,
     latestMatchAt: new Date(rows[0].at).toISOString(),
     normalizedScoreBalance: last5.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last5.length * 0.5 +

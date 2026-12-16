@@ -160,7 +160,7 @@ function softmax(scores: number[]): number[] {
   return exps.map(value => value / total);
 }
 function predictOne(model: CatBoostJsonModel, features: number[]): number[] | null {
-  if (!Array.isArray(model.oblivious_trees)) return null;
+  if (!Array.isArray(model.oblivious_trees) || model.oblivious_trees.length === 0) return null;
   const scores = [0, 0, 0];
   for (const tree of model.oblivious_trees) {
     if (!Array.isArray(tree.splits) || !Array.isArray(tree.leaf_values)) return null;
@@ -199,7 +199,7 @@ export function predictFootballBoosting(
   features: number[] | null,
   eloProbabilities: number[]
 ): number[] | null {
-  if (!artifact || !features || artifact.schemaVersion !== 1 ||
+  if (!artifact || !Array.isArray(features) || !Array.isArray(artifact.featureNames) || !Array.isArray(artifact.models) || !Array.isArray(eloProbabilities) || artifact.schemaVersion !== 1 ||
     artifact.modelFamily !== "catboost-oblivious-ensemble" ||
     features.length !== FOOTBALL_BOOSTING_FEATURES.length ||
     artifact.featureNames.length !== FOOTBALL_BOOSTING_FEATURES.length ||

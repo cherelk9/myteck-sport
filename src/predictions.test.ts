@@ -54,6 +54,21 @@ describe("prediction confidence from version-matched model validation", () => {
     }, "cricket")).toBeNull();
   });
 
+  it("describes basketball Elo history as available sample, not a minimum requirement", () => {
+    const prediction = buildPrediction({
+      sport: "basketball", status: "Scheduled", home_team: "Texas Longhorns", away_team: "Memphis Tigers",
+      start_time: "2026-12-17T02:00:00.000Z", home_elo_rating: 1640, away_elo_rating: 1570,
+      home_elo_matches: 64, away_elo_matches: 72, season_progress: 0.96, model_validation_ready: true,
+      model_validation_sample_count: 11855, model_validation_accuracy_pct: 68.7,
+      model_validation_baseline_accuracy_pct: 61.94, model_validation_balanced_accuracy_pct: 62.89,
+      model_validation_brier_score: 0.4116
+    }, "basketball");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.explanation).toContain("Indice Elo de force historique · 64 matchs d’historique disponibles");
+    expect(prediction?.explanation).not.toContain("64 matchs minimum par équipe");
+    expect(prediction?.explanation).toContain("Phase de saison : 96 %");
+    expect(prediction?.engine).toContain("Elo dédié");
+  });
   it("can show good confidence when accuracy and calibration both beat the baseline", () => {
     const prediction = buildPrediction({
       ...baseFootballMatch,

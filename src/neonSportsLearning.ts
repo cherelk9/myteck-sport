@@ -550,12 +550,24 @@ export async function loadNeonRatings(databaseUrl: string, sport: string, limit 
 }
 
 
+/** Python training artifacts JSON-encode scalar strings; normalize them when reading state. */
+export function decodeNeonModelStateValue(value: unknown): string {
+  const raw = String(value ?? "");
+  if (!raw) return raw;
+  try {
+    const decoded: unknown = JSON.parse(raw);
+    return typeof decoded === "string" ? decoded : raw;
+  } catch {
+    return raw;
+  }
+}
+
 /** Reads model metadata from Neon for health/status pages without D1 queries. */
 export async function loadNeonModelState(databaseUrl: string): Promise<Record<string, string>> {
   if (!databaseUrl) return {};
   const sql = neon(databaseUrl);
   const rows = await sql`SELECT state_key, state_value FROM m_sports_model_state`;
-  return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+  return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), decodeNeonModelStateValue(row.state_value)]));
 }
 
 

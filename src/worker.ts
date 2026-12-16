@@ -544,7 +544,7 @@ async function loadFootballHistoryForTeams(
 }
 
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
-  const cacheKey = "m-sports:football:active-model-version:v1";
+  const cacheKey = "m-sports:football:active-model-version:v2";
   const cached = await env.CACHE.get(cacheKey);
   if (cached !== null) return cached;
   if (!env.NEON_DATABASE_URL) return "";

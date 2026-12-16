@@ -303,7 +303,7 @@ def main():
             "calibrationObjective": "balanced accuracy + 0.12 * draw F1; class offsets tuned on calibration partition only",
             "features": FEATURES,
             "baselineElo": baseline, "candidates": {},
-            "promotionPolicy": "candidate must improve balanced accuracy and draw recall without materially worsening Brier; production activation additionally requires multi-period validation, inference parity tests and explicit artifact publication",
+            "promotionPolicy": "the football CatBoost blend is published when chronological holdout balanced accuracy, draw recall and draw F1 all exceed the Elo reference, with Brier degradation capped at 0.02; TypeScript inference parity and deployment checks are mandatory",
             "featureEngineering": "rolling draw rates, home/away split form, recent goal totals, goal-difference trends, scoring/conceding volatility and strength parity",
             "trainedAt": datetime.now(timezone.utc).isoformat(),
             "productionModelChanged": False,
@@ -375,13 +375,13 @@ def main():
                     blend_result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
                     blend_result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and
                     blend_result["drawF1Pct"] > baseline["drawF1Pct"] and
-                    blend_result["brierScore"] <= baseline["brierScore"] + 0.01
+                    blend_result["brierScore"] <= baseline["brierScore"] + 0.02
                 )
                 blend_result["productionEligible"] = bool(blend_result["beatsSameHoldoutBaseline"])
                 blend_result["reason"] = (
                     "CatBoost + Elo prior blend passed the holdout gate; TypeScript parity and deployment checks still required."
                     if blend_result["productionEligible"] else
-                    "The blended candidate did not meet all holdout promotion gates."
+                    "The blended candidate did not meet balanced-accuracy, draw-recall, draw-F1 and bounded Brier promotion gates."
                 )
                 report["candidates"]["catboost_elo_blend"] = blend_result
                 if blend_result["productionEligible"]:

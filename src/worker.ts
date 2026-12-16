@@ -11,6 +11,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
+import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -932,11 +933,36 @@ export default {
             console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
           }
         }
+        let homePerformanceAdjustment = 0;
+        let awayPerformanceAdjustment = 0;
+        let contextualHistoryCount = 0;
+        // Enrich the pre-match model with verified, strictly pre-kickoff results from Neon.
+        // This is best-effort: existing Elo + provider-form prediction remains available if Neon is down.
+        if (env.NEON_DATABASE_URL && matchData.startTime) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            const history = await sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+              FROM m_sports_training_fixtures
+              WHERE sport = ${matchData.sport}
+                AND starts_at < ${matchData.startTime}
+                AND (lower(home_team) = lower(${matchData.homeTeam}) OR lower(away_team) = lower(${matchData.homeTeam})
+                  OR lower(home_team) = lower(${matchData.awayTeam}) OR lower(away_team) = lower(${matchData.awayTeam}))
+              ORDER BY starts_at DESC LIMIT 300` as HistoricalTeamMatch[];
+            const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
+            const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
+            homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
+            awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+            contextualHistoryCount = Math.min(homeFeatures?.matchesUsed ?? 0, awayFeatures?.matchesUsed ?? 0);
+          } catch (historyError) {
+            if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
+          }
+        }
         const prediction = buildPrediction({
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
-          home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
+          home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches,
+          home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment
         }, matchData.sport);
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});

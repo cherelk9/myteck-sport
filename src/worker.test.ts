@@ -394,7 +394,7 @@ describe("M Sports rolling pre-match performance features", () => {
   }));
 
   it("derives 5, 10 and 15-match form and scoring rates only before kickoff", () => {
-    const features = deriveTeamMatchFeatures(history, "Man City", "home", "2026-02-01T00:00:00.000Z");
+    const features = deriveTeamMatchFeatures(history, "Manchester City FC", "home", "2026-02-01T00:00:00.000Z");
     expect(features).not.toBeNull();
     expect(features!.matchesUsed).toBe(18);
     expect(features!.recentForm5).toBeGreaterThan(0.5);

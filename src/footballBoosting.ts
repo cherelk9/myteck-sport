@@ -49,44 +49,67 @@ function std(rows: number[]): number {
   const avg = mean(rows, 0);
   return Math.sqrt(mean(rows.map(value => (value - avg) ** 2), 1));
 }
-function resultRows(fixtures: FootballBoostingFixture[], team: string, kickoff: number) {
-  const identity = teamIdentity(team);
-  const seen = new Set<string>();
-  return fixtures.flatMap(fixture => {
+export type FootballBoostingHistoryRow = {
+  at: number;
+  isHome: boolean;
+  points: number;
+  scored: number;
+  conceded: number;
+  draw: number;
+};
+export type FootballBoostingHistoryIndex = Map<string, FootballBoostingHistoryRow[]>;
+
+/**
+ * Index verified historical fixtures once per prediction batch. The old path
+ * rescanned and sorted the entire archive for every match, exhausting Worker CPU
+ * when the UI requested many football fixtures at once.
+ */
+export function buildFootballBoostingHistoryIndex(fixtures: FootballBoostingFixture[]): FootballBoostingHistoryIndex {
+  const index: FootballBoostingHistoryIndex = new Map();
+  const seenByTeam = new Map<string, Set<string>>();
+  const add = (identity: string, key: string, row: FootballBoostingHistoryRow) => {
+    if (!identity) return;
+    const seen = seenByTeam.get(identity) ?? new Set<string>();
+    if (seen.has(key)) return;
+    seen.add(key);
+    seenByTeam.set(identity, seen);
+    const rows = index.get(identity) ?? [];
+    rows.push(row);
+    index.set(identity, rows);
+  };
+  for (const fixture of fixtures) {
     const at = Date.parse(fixture.starts_at);
-    if (!Number.isFinite(at) || at >= kickoff || fixture.home_score < 0 || fixture.away_score < 0 ||
-      !Number.isInteger(fixture.home_score) || !Number.isInteger(fixture.away_score)) return [];
+    if (!Number.isFinite(at) || fixture.home_score < 0 || fixture.away_score < 0 ||
+      !Number.isInteger(fixture.home_score) || !Number.isInteger(fixture.away_score)) continue;
     const homeIdentity = teamIdentity(fixture.home_team);
     const awayIdentity = teamIdentity(fixture.away_team);
-    const isHome = homeIdentity === identity;
-    const isAway = awayIdentity === identity;
-    if (!isHome && !isAway) return [];
+    if (!homeIdentity || !awayIdentity || homeIdentity === awayIdentity) continue;
     const pair = [homeIdentity, awayIdentity].sort().join("|");
     const key = [fixture.sport ?? "football", pair, fixture.starts_at.slice(0, 10)].join("|");
-    if (seen.has(key)) return [];
-    seen.add(key);
-    const scored = isHome ? fixture.home_score : fixture.away_score;
-    const conceded = isHome ? fixture.away_score : fixture.home_score;
-    return [{ at, isHome, points: scored > conceded ? 1 : scored === conceded ? 0.5 : 0,
-      scored, conceded, draw: scored === conceded ? 1 : 0 }];
-  }).sort((a, b) => b.at - a.at);
+    const homePoints = fixture.home_score > fixture.away_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0;
+    const awayPoints = fixture.away_score > fixture.home_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0;
+    const draw = fixture.home_score === fixture.away_score ? 1 : 0;
+    add(homeIdentity, key, { at, isHome: true, points: homePoints, scored: fixture.home_score, conceded: fixture.away_score, draw });
+    add(awayIdentity, key, { at, isHome: false, points: awayPoints, scored: fixture.away_score, conceded: fixture.home_score, draw });
+  }
+  for (const rows of index.values()) rows.sort((a, b) => b.at - a.at);
+  return index;
 }
 
 /** Build exactly the 32 strictly pre-match features used by the Python training pipeline. */
-export function buildFootballBoostingFeatures(input: {
-  fixtures: FootballBoostingFixture[];
-  home: string;
-  away: string;
-  kickoff: string;
-  homeElo?: number;
-  awayElo?: number;
-  homeMatches?: number;
-  awayMatches?: number;
-}): number[] | null {
+export function buildFootballBoostingFeaturesFromIndex(
+  historyIndex: FootballBoostingHistoryIndex,
+  input: {
+    home: string; away: string; kickoff: string;
+    homeElo?: number; awayElo?: number; homeMatches?: number; awayMatches?: number;
+  }
+): number[] | null {
   const kickoff = Date.parse(input.kickoff);
-  if (!Number.isFinite(kickoff) || !input.home.trim() || !input.away.trim()) return null;
-  const home = resultRows(input.fixtures, input.home, kickoff);
-  const away = resultRows(input.fixtures, input.away, kickoff);
+  const homeIdentity = teamIdentity(input.home);
+  const awayIdentity = teamIdentity(input.away);
+  if (!Number.isFinite(kickoff) || !homeIdentity || !awayIdentity || homeIdentity === awayIdentity) return null;
+  const home = (historyIndex.get(homeIdentity) ?? []).filter(row => row.at < kickoff);
+  const away = (historyIndex.get(awayIdentity) ?? []).filter(row => row.at < kickoff);
   if (!home.length || !away.length) return null;
   const h5 = home.slice(0, 5), h10 = home.slice(0, 10);
   const a5 = away.slice(0, 5), a10 = away.slice(0, 10);
@@ -114,6 +137,20 @@ export function buildFootballBoostingFeatures(input: {
     Math.abs(hElo - aElo), gf(h5) + gf(a5), ga(h5) + ga(a5)
   ];
   return values.every(Number.isFinite) ? values : null;
+}
+
+export function buildFootballBoostingFeatures(input: {
+  fixtures: FootballBoostingFixture[];
+  home: string;
+  away: string;
+  kickoff: string;
+  homeElo?: number;
+  awayElo?: number;
+  homeMatches?: number;
+  awayMatches?: number;
+}): number[] | null {
+  const historyIndex = buildFootballBoostingHistoryIndex(input.fixtures);
+  return buildFootballBoostingFeaturesFromIndex(historyIndex, input);
 }
 
 function softmax(scores: number[]): number[] {

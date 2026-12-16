@@ -154,6 +154,27 @@ export function footballScorelineProbabilities(homeLambda: number, awayLambda: n
 }
 
 /** Blend venue-specific attack/defence rates with Elo strength for football 1X2. */
+/** Elo win/loss split with a Dixon-Coles draw signal from venue scoring rates. */
+export function footballConditionalEloProbabilities(
+  homeRating: number, awayRating: number,
+  homeGoalsFor: number, homeGoalsAgainst: number,
+  awayGoalsFor: number, awayGoalsAgainst: number
+): number[] {
+  const profile = getSportModelProfile("football");
+  if (!profile) return [];
+  const goalProbabilities = footballGoalRateProbabilities(
+    homeRating, awayRating, homeGoalsFor, homeGoalsAgainst, awayGoalsFor, awayGoalsAgainst
+  );
+  if (goalProbabilities.length !== 3) return [];
+  const difference = homeRating + profile.homeAdvantage - awayRating;
+  const home = expectedScore(difference);
+  const baseDraw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
+  // Use the score model only to condition draw likelihood. Elo retains the
+  // home/away win split, avoiding the home bias of a raw Poisson 1X2 classifier.
+  const draw = Math.max(0.15, Math.min(0.42, baseDraw + (goalProbabilities[1] - 0.27) * 0.65));
+  return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
+}
+
 export function footballGoalRateProbabilities(
   homeRating: number, awayRating: number,
   homeGoalsFor: number, homeGoalsAgainst: number,
@@ -297,7 +318,21 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(awayHistory, false) : 0;
     const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment + homeFeatureAdjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
     const adjustedAwayRating = bayesianShrinkRating(awayRating + awayFeatureAdjustment, counts.get(awayKey) ?? 0, profile.priorMatches);
-    const rawProbabilities = eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
+    const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
+      venue: boolean, field: "scored" | "conceded", baseline: number): number => {
+      const selected = rows.filter(row => row.home === venue).slice(-10);
+      const priorMatches = 5;
+      return (selected.reduce((sum, row) => sum + row[field], 0) + baseline * priorMatches) / (selected.length + priorMatches);
+    };
+    const rawProbabilities = fixture.sport === "football"
+      ? footballConditionalEloProbabilities(
+          adjustedHomeRating, adjustedAwayRating,
+          venueAverage(homeHistory, true, "scored", 1.45),
+          venueAverage(homeHistory, true, "conceded", 1.15),
+          venueAverage(awayHistory, false, "scored", 1.15),
+          venueAverage(awayHistory, false, "conceded", 1.45)
+        )
+      : eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
     const probs = calibrateProbabilities(rawProbabilities, profile.calibrationTemperature);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2

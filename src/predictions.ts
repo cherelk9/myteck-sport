@@ -1,6 +1,6 @@
 import {recentForm} from "./analysis";
 import {contextualRatingAdjustment,seasonProgress,weatherDrawAdjustment,type MatchContext} from "./mSportsContext";
-import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities,legacyFootballEloProbabilities} from "./mSportsLearning";
+import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities,footballConditionalEloProbabilities,legacyFootballEloProbabilities} from "./mSportsLearning";
 import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
 import { getSportModelProfile } from "./mSportsModels";
 export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
@@ -25,11 +25,18 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const homeFeatureAdjustment=num(m,"home_performance_adjustment","homePerformanceAdjustment") ?? 0;
  const awayFeatureAdjustment=num(m,"away_performance_adjustment","awayPerformanceAdjustment") ?? 0;
  const modelHomeRating=elo?bayesianShrinkRating(hr!+adj+homeFeatureAdjustment,hm,profile.priorMatches):(hs-as)*250+adj+homeFeatureAdjustment,modelAwayRating=elo?bayesianShrinkRating(ar!+awayFeatureAdjustment,am,profile.priorMatches):awayFeatureAdjustment;
+ const homeVenueGoalsFor=num(m,"home_venue_goals_for_10","homeVenueGoalsFor10");
+ const homeVenueGoalsAgainst=num(m,"home_venue_goals_against_10","homeVenueGoalsAgainst10");
+ const awayVenueGoalsFor=num(m,"away_venue_goals_for_10","awayVenueGoalsFor10");
+ const awayVenueGoalsAgainst=num(m,"away_venue_goals_against_10","awayVenueGoalsAgainst10");
+ const hasVenueGoalRates=sport==="football"&&[homeVenueGoalsFor,homeVenueGoalsAgainst,awayVenueGoalsFor,awayVenueGoalsAgainst].every(value=>value!==undefined);
  const activeFootballVersion=String(m.football_model_version??m.footballModelVersion??"");
  const footballModelPromoted=sport==="football"&&activeFootballVersion===`${profile.id} ${profile.version}`;
  const rawOutcomes=sport==="football"&&!footballModelPromoted
   ? legacyFootballEloProbabilities(modelHomeRating,modelAwayRating)
-  : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
+  : sport==="football"&&hasVenueGoalRates
+   ? footballConditionalEloProbabilities(modelHomeRating,modelAwayRating,homeVenueGoalsFor!,homeVenueGoalsAgainst!,awayVenueGoalsFor!,awayVenueGoalsAgainst!)
+   : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
  const baseOutcomes=calibrateProbabilities(rawOutcomes,profile.calibrationTemperature);
  let calibratedOutcomes=baseOutcomes;
  if(baseOutcomes.length===3){

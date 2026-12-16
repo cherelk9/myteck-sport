@@ -475,7 +475,7 @@ async function configuredAccountCount(env: Env): Promise<number> {
 
 let footballBoostingArtifactMemory: { artifact: FootballBoostingArtifact | null; expiresAt: number } | null = null;
 
-async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
+async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballBoostingArtifact | null> {
   const now = Date.now();
   if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
     return footballBoostingArtifactMemory.artifact;
@@ -522,6 +522,23 @@ async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingA
     return null;
   }
 }
+let footballBoostingArtifactPromise: Promise<FootballBoostingArtifact | null> | null = null;
+
+async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
+  const now = Date.now();
+  if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
+    return footballBoostingArtifactMemory.artifact;
+  }
+  if (footballBoostingArtifactPromise) return footballBoostingArtifactPromise;
+  const pending = loadFootballBoostingArtifactUncached(env);
+  footballBoostingArtifactPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (footballBoostingArtifactPromise === pending) footballBoostingArtifactPromise = null;
+  }
+}
+
 function footballBoostingProbabilities(
   artifact: FootballBoostingArtifact | null,
   history: HistoricalTeamMatch[],

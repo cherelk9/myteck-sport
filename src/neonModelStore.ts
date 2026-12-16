@@ -44,6 +44,8 @@ export async function mirrorModelSnapshotToNeon(
     state_value: snapshot.run.completedAt
   });
 
+  // Append-only archive: never delete or overwrite records already present in Neon.
+  // Conflicting keys are intentionally kept as-is; reconciliation must be explicit.
   const statements = [
     sql`INSERT INTO m_sports_team_ratings (sport, team_name, rating, matches, updated_at)
         SELECT x.sport, x.team_name, x.rating, x.matches, x.updated_at

@@ -565,6 +565,23 @@ const JSON_HEADERS = {
   "Cache-Control": "no-store"
 };
 
+const D1_DAILY_QUOTA_PAUSE_KEY = "m-sports:d1-daily-read-quota-paused-until";
+
+async function pauseD1ForDailyReadQuota(env: Env, error: unknown): Promise<boolean> {
+  if (!isD1DailyReadLimitError(error)) return false;
+  const resumeAt = nextUtcMidnightWithBuffer(new Date());
+  await env.CACHE.put(D1_DAILY_QUOTA_PAUSE_KEY, String(resumeAt), { expirationTtl: 2 * 86400 }).catch(() => undefined);
+  console.warn("D1 daily read quota exhausted; pausing D1-dependent work until UTC reset", new Date(resumeAt).toISOString());
+  return true;
+}
+
+async function isD1DailyQuotaPaused(env: Env): Promise<boolean> {
+  const until = Number(await env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+  if (until > Date.now()) return true;
+  if (until) await env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+  return false;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     ctx.waitUntil(ensureSportsScheduler(env).catch((error) => console.error("Sports scheduler bootstrap failed", error)));
@@ -1485,7 +1502,7 @@ export default {
       const forceRefresh = url.searchParams.get("refresh") === "1";
       const localDateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
       const localScheduleDate = localDateParts.find(part => part.type === "year")!.value + "-" + localDateParts.find(part => part.type === "month")!.value + "-" + localDateParts.find(part => part.type === "day")!.value;
-      if (sport === "football" || sport === "basketball") {
+      if ((sport === "football" || sport === "basketball") && !(await isD1DailyQuotaPaused(env))) {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
         const lockKey = attemptKey + ":lock";
         let attempted = await env.CACHE.get(attemptKey).catch(() => null);
@@ -1547,7 +1564,7 @@ export default {
           const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
           legacyFixtures = legacy.results ?? [];
         } catch (error) {
-          if (!fixtureRows.length) throw error;
+          if (!fixtureRows.length && !isD1DailyReadLimitError(error)) throw error;
           console.warn("D1 fixture catalogue unavailable; serving verified Neon rows", sport, String(error));
         }
         // Union by stable fixture ID, then merge cross-provider duplicates by teams and local match date.
@@ -1894,14 +1911,8 @@ export default {
             const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt",n.event_key AS "eventKey"
               FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
               ORDER BY n.created_at DESC LIMIT 100`;
-            const [d1Tombstones, neonTombstones] = await Promise.all([
-              env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>(),
-              sql`SELECT event_key FROM notification_tombstones`
-            ]);
-            const hiddenKeys = new Set([
-              ...(d1Tombstones.results ?? []).map(row => row.event_key),
-              ...neonTombstones.map(row => String(row.event_key))
-            ]);
+            const neonTombstones = await sql`SELECT event_key FROM notification_tombstones`;
+            const hiddenKeys = new Set(neonTombstones.map(row => String(row.event_key)));
             return notifications.filter(row => !hiddenKeys.has(String(row.eventKey))).slice(0,50);
           }, d1Read, error => console.warn("Notifications read routed to D1", String(error)));
           return Response.json({ notifications: routed.value }, { headers: JSON_HEADERS });
@@ -1950,8 +1961,7 @@ export default {
             return Response.json({ deleted: 1, id, pendingSync: true }, { headers: JSON_HEADERS });
           }
         }
-        const d1Rows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
-        const d1Ids = (d1Rows.results ?? []).map(row => row.id);
+        const d1Ids: string[] = [];
         const d1MutationsFor = (ids: string[]) => {
           const mutations: D1PreparedStatement[] = [];
           for (let offset = 0; offset < ids.length; offset += 100) {
@@ -3457,21 +3467,27 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return;
-  // D1 tombstones are written first so they remain available to filter Neon
-  // results even if Neon is temporarily unreachable.
-  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
-    const chunk = uniqueIds.slice(offset, offset + 50);
-    const placeholders = chunk.map(() => "?").join(",");
-    await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-      SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
-      .bind(reason, ...chunk).run();
-  }
+  let neonCommitted = false;
   if (includeNeon && env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     await sql`INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
       SELECT event_key,id,NOW(),${reason} FROM sport_notifications
       WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(uniqueIds)}::jsonb))
       ON CONFLICT (event_key) DO NOTHING`;
+    neonCommitted = true;
+  }
+  // Mirror tombstones to D1 only after Neon has committed. A free-tier read
+  // quota failure must not make the user's delete action appear unsuccessful.
+  try {
+    for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+      const chunk = uniqueIds.slice(offset, offset + 50);
+      const placeholders = chunk.map(() => "?").join(",");
+      await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+        SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
+        .bind(reason, ...chunk).run();
+    }
+  } catch (error) {
+    if (!neonCommitted || !(await pauseD1ForDailyReadQuota(env, error))) throw error;
   }
 }
 
@@ -3652,6 +3668,7 @@ async function syncLiveEvents(env: Env) {
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
     } catch (error) {
+      if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Sports event sync failed", sport, error);
     }
   }
@@ -4079,7 +4096,12 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
         }
         await sql.transaction(queries);
       }
-      for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+      try {
+        for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+      } catch (mirrorError) {
+        if (!(await pauseD1ForDailyReadQuota(env, mirrorError))) throw mirrorError;
+        console.warn("Neon provider fixture data is committed; D1 mirror deferred until quota reset", sport, provider);
+      }
     } catch (error) {
       if (!isTransientDatabaseFailure(error)) throw error;
       console.warn("Neon provider fixture write unavailable; persisting D1 fallback journal",sport,provider,String(error));
@@ -4229,6 +4251,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         }
       }
     } catch (error) {
+      if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
       await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
@@ -4847,13 +4870,17 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
     const now = Date.now();
-    const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const pausedUntil = Math.max(storedPause, cachedPause);
     if (pausedUntil > now) {
+      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
       const current = await this.ctx.storage.getAlarm();
       if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
       return pausedUntil;
     }
-    if (pausedUntil) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
     const current = await this.ctx.storage.getAlarm();
     const decision = ensureNearTermSchedulerAlarm(current, now);
     if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
@@ -4866,12 +4893,16 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
-    const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const pausedUntil = Math.max(storedPause, cachedPause);
     if (pausedUntil > now.getTime()) {
+      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
       await this.ctx.storage.setAlarm(pausedUntil);
       return;
     }
-    if (pausedUntil) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
     try {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
@@ -4985,18 +5016,23 @@ export class SportsScheduler extends DurableObject<Env> {
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
-      if (isD1DailyReadLimitError(error)) {
-        const resumeAt = nextUtcMidnightWithBuffer(new Date());
+      if (await pauseD1ForDailyReadQuota(this.env, error)) {
+        const resumeAt = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
         await this.ctx.storage.put("d1-daily-read-limit-paused-until", resumeAt);
         await this.ctx.storage.setAlarm(resumeAt);
-        console.warn("D1 daily read quota exhausted; pausing D1-dependent scheduler work until the UTC quota reset", new Date(resumeAt).toISOString());
       } else {
         console.error("Myteck Sport scheduler alarm failed", error);
       }
     } finally {
-      const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
-      if (pausedUntil > Date.now()) await this.ctx.storage.setAlarm(pausedUntil);
-      else await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);
+      const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+      const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+      const pausedUntil = Math.max(storedPause, cachedPause);
+      if (pausedUntil > Date.now()) {
+        await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+        await this.ctx.storage.setAlarm(pausedUntil);
+      } else {
+        await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);
+      }
     }
   }
 }

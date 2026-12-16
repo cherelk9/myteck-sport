@@ -74,10 +74,19 @@ export function fitGoalModel(input: GoalModelInput): GoalModelRates | null {
 function scoreProbability(home: number, away: number, rates: GoalModelRates): number {
   return poisson(rates.homeGoals)[home] * poisson(rates.awayGoals)[away];
 }
-function marketProbability(market: string, selection: string, rates: GoalModelRates): number | null {
+function marketProbability(market: string, selection: string, rates: GoalModelRates, homeTeam = "", awayTeam = ""): number | null {
   const m = market.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
   const s = selection.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
   const h = poisson(rates.homeGoals), a = poisson(rates.awayGoals);
+  // The 1X2 bookmaker market is the model's primary outcome distribution.
+  // Previously it was never evaluated here, so even a valid CatBoost forecast
+  // appeared as "Non évalué" on all three full-time result selections.
+  if (/1x2|full time result|match result|match winner|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(m)) {
+    const outcomes = outcomeProbabilities(rates.homeGoals, rates.awayGoals);
+    if (["1", "home", "home win", "home team", "w1"].includes(s) || (homeTeam && s === normalize(homeTeam))) return outcomes.home;
+    if (["x", "draw", "tie", "match nul", "egalite"].includes(s)) return outcomes.draw;
+    if (["2", "away", "away win", "away team", "w2"].includes(s) || (awayTeam && s === normalize(awayTeam))) return outcomes.away;
+  }
   if (/first half|1st half|2nd half|second half|mi temps|half time/.test(m)) return null;
   const isBtts = /both teams to score|btts|les deux equipes marquent/.test(m);
   if (isBtts && /^(yes|oui)$/.test(s)) return (1-h[0])*(1-a[0]);
@@ -98,7 +107,8 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
   return null;
 }
 export function analyzeOddsMarkets<T extends { name: string; values: Array<{label:string;odd:number}> }>(
-  markets: T[], input: GoalModelInput | null, historicalRates: GoalModelRates | null = null
+  markets: T[], input: GoalModelInput | null, historicalRates: GoalModelRates | null = null,
+  teams: { home: string; away: string } = { home: "", away: "" }
 ): Array<Omit<T, "values"> & { values: ModelOddsValue[]; modelStatus: string }> {
   const rates = historicalRates ?? (input ? fitGoalModel(input) : null);
   const modelMethod = historicalRates ? "M Sports · historique réel domicile/extérieur" : "M Sports · Poisson calibré sur le 1X2";
@@ -109,7 +119,7 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
       ...market,
       modelStatus: historicalRates ? "historical-team-goals" : rates ? "poisson-fit-1x2" : "insufficient-model-data",
       values: market.values.map(value => {
-        const probability = rates ? marketProbability(market.name,value.label,rates) : null;
+        const probability = rates ? marketProbability(market.name,value.label,rates,teams.home,teams.away) : null;
         const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
         const marketProbabilityPct = impliedTotal>0&&Number.isFinite(value.odd)&&value.odd>1 ? Number(((1/value.odd)/impliedTotal*100).toFixed(2)) : null;
         const modelProbabilityPct = supported ? Number((probability!*100).toFixed(2)) : null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, eloOutcomeProbabilities, legacyFootballEloProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
 import { neonPromotionDecision } from "./neonSportsLearning";
@@ -64,7 +64,7 @@ describe("M Sports form-only prediction calibration", () => {
     };
     const prediction = buildPrediction(match, "football");
     expect(prediction).not.toBeNull();
-    const expected = eloOutcomeProbabilities(250, 0, "football");
+    const expected = legacyFootballEloProbabilities(250, 0);
     expect(Math.abs(prediction!.home - expected[0] * 100)).toBeLessThanOrEqual(1);
     expect(Math.abs(prediction!.draw! - expected[1] * 100)).toBeLessThanOrEqual(1);
     expect(Math.abs(prediction!.away - expected[2] * 100)).toBeLessThanOrEqual(1);

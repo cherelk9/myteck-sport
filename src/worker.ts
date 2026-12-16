@@ -3935,19 +3935,39 @@ async function generateDailyAnalyses(env: Env) {
         await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:status,generatedAt:new Date().toISOString()});
         continue;
       }
-      const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
-      const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      let ratingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+      if (env.NEON_DATABASE_URL) {
+        try {
+          const neonRatings = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1500);
+          ratingRows = neonRatings.map(row => ({ team_name: row.team, rating: row.rating, matches: row.matches }));
+        } catch (error) {
+          console.warn("Daily analysis Neon ratings unavailable", sport, String(error));
+        }
+      }
+      if (!ratingRows.length && !(await isD1DailyQuotaPaused(env))) {
+        try {
+          const legacyRatings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+          ratingRows = legacyRatings.results ?? [];
+        } catch (error) {
+          if (await pauseD1ForDailyReadQuota(env, error)) console.warn("Daily analysis D1 ratings fallback paused", sport);
+          else throw error;
+        }
+      }
+      const ratingFor = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
       const dailyFootballVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
       const dailyFootballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
       const dailyFootballHistory = sport === "football"
         ? await loadFootballHistoryForTeams(env,upcoming.flatMap(match=>{const t=feedTeams(match);return [t.home,t.away];}),new Date().toISOString()) : [];
+      const dailyFootballHistoryIndex = sport === "football" ? buildFootballBoostingHistoryIndex(dailyFootballHistory) : undefined;
+      const dailyValidationContext = await loadSportPredictionValidation(env, sport);
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
         const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
         const boostingProbabilities = sport === "football"
           ? footballBoostingProbabilities(dailyFootballArtifact,dailyFootballHistory,teams.home,teams.away,kickoff,
-              home?.rating,away?.rating,home?.matches,away?.matches) : null;
+              home?.rating,away?.rating,home?.matches,away?.matches,dailyFootballHistoryIndex) : null;
         const prediction = buildPrediction({
+          ...dailyValidationContext,
           ...match, sport, home_team: teams.home, away_team: teams.away,
           home_elo_rating: home?.rating, away_elo_rating: away?.rating,
           home_elo_matches: home?.matches, away_elo_matches: away?.matches,

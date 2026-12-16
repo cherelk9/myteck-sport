@@ -538,8 +538,14 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
           (SELECT COUNT(*)::integer FROM m_sports_team_ratings) AS "teamCount",
           (SELECT COUNT(*)::integer FROM fixtures WHERE lower(status) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND home_score IS NOT NULL AND away_score IS NOT NULL) AS "fixtureCount",
           (SELECT COUNT(*)::integer FROM m_sports_training_fixtures) AS "trainingFixtureCount"`,
-    sql`WITH counts AS (
-        SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || starts_at::date::text)::integer AS "sampleCount",
+    sql`WITH sports(sport) AS (
+        VALUES ('football'), ('basketball'), ('tennis'), ('baseball'),
+          ('cricket'), ('hockey'), ('rugby'), ('motorsport')
+      ), counts AS (
+        SELECT sport,
+          COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || starts_at::date::text)::integer AS "sampleCount",
+          COUNT(DISTINCT CASE WHEN starts_at::timestamptz >= NOW() - INTERVAL '365 days'
+            THEN lower(home_team) || '|' || lower(away_team) || '|' || starts_at::date::text END)::integer AS "recentYearCount",
           MIN(starts_at) AS "firstMatchAt", MAX(starts_at) AS "lastMatchAt"
         FROM m_sports_training_fixtures GROUP BY sport
       ), team_rows AS (
@@ -548,10 +554,17 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
       ), team_counts AS (
         SELECT sport, COUNT(*)::integer AS teams FROM team_rows GROUP BY sport
       )
-      SELECT counts.sport, counts."sampleCount", COALESCE(team_counts.teams, 0) AS teams,
-        counts."firstMatchAt", counts."lastMatchAt"
-      FROM counts LEFT JOIN team_counts ON team_counts.sport = counts.sport
-      ORDER BY counts."sampleCount" DESC`
+      SELECT sports.sport, COALESCE(counts."sampleCount", 0)::integer AS "sampleCount",
+        COALESCE(counts."recentYearCount", 0)::integer AS "recentYearCount",
+        COALESCE(team_counts.teams, 0)::integer AS teams,
+        counts."firstMatchAt", counts."lastMatchAt",
+        CASE WHEN counts."lastMatchAt" IS NULL THEN NULL
+          ELSE GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - counts."lastMatchAt"::timestamptz)) / 86400))::integer
+        END AS "daysSinceLastMatch"
+      FROM sports
+      LEFT JOIN counts ON counts.sport = sports.sport
+      LEFT JOIN team_counts ON team_counts.sport = sports.sport
+      ORDER BY COALESCE(counts."sampleCount", 0) DESC, sports.sport`
   ]);
   const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
   const counts = countsRows[0] as Record<string, unknown> | undefined;

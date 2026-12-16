@@ -1812,11 +1812,32 @@ export default function App() {
     setBookmakerDetail(null);
     setBookmakerDetailError("");
     setBookmakerDetailLoading(true);
-    const timeout = window.setTimeout(()=>controller.abort(),15000);
+    const timeout = window.setTimeout(()=>controller.abort(),25000);
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
-      if (selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));
+      // Always request a fresh CatBoost prediction for a football match opened by the user,
+      // including fixtures that were not part of the precomputed picks batch.
+      if (selected.sport === "football") {
+        try {
+          const predictionResponse = await fetch("/api/intelligence/football-predictions", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ matches: [{ id: selected.providerFixtureId || selected.game, home: homeTeam, away: awayTeam, kickoff: selected.gameTimeUtc }] }),
+            cache: "no-store", signal: controller.signal
+          });
+          if (predictionResponse.ok) {
+            const predictionPayload = await predictionResponse.json() as { predictions?: Array<{ prediction?: { home?: number; draw?: number | null; away?: number } }> };
+            const prediction = predictionPayload.predictions?.[0]?.prediction;
+            if (prediction && Number.isFinite(prediction.home) && Number.isFinite(prediction.draw) && Number.isFinite(prediction.away) && prediction.draw !== null) {
+              params.set("modelProb", [prediction.home, prediction.draw, prediction.away].join(","));
+            }
+          }
+        } catch (predictionError) {
+          if (controller.signal.aborted) throw predictionError;
+          console.warn("On-demand CatBoost prediction unavailable for bookmaker analysis", predictionError);
+        }
+      }
+      if (!params.has("modelProb") && selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));
       if (selected.sport==="football" && selected.providerFixtureId && /^[0-9]{1,12}$/.test(selected.providerFixtureId) && /API[- ]?(SPORTS|FOOTBALL)/i.test(selected.fixtureProvider || "")) params.set("fixture", selected.providerFixtureId);
        if (forceRefresh) params.set("refresh","1");
       if (selected.fixtureProvider === "OddsPapi" && selected.providerFixtureId) {

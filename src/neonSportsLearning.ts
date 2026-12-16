@@ -640,7 +640,7 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
       LEFT JOIN team_counts ON team_counts.sport = sports.sport
       ORDER BY COALESCE(counts."sampleCount", 0) DESC, sports.sport`
   ]);
-  const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+  const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), decodeNeonModelStateValue(row.state_value)]));
   const counts = countsRows[0] as Record<string, unknown> | undefined;
   return {
     state,

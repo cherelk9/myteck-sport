@@ -2541,7 +2541,7 @@ export default {
                 WHERE (${sport}='all' OR f.sport_id=${sport}) AND f.starts_at > ${new Date().toISOString()}
                   AND f.home_score IS NULL AND f.away_score IS NULL
                   AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed')
-                ORDER BY f.starts_at LIMIT 300`,
+                ORDER BY f.starts_at LIMIT 12`,
               sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings
                 WHERE (${sport}='all' OR sport=${sport}) ORDER BY rating DESC LIMIT 500`,
               sql`SELECT state_key AS key,state_value AS value FROM m_sports_model_state
@@ -2568,7 +2568,7 @@ export default {
         const insightFootballArtifact=sport==="football"?await loadFootballBoostingArtifact(env):null;
         const insightFootballHistory=sport==="football"
           ? await loadFootballHistoryForTeams(env,future.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
-        const modelPredictions=future.flatMap(row=>{
+        const modelPredictions=future.slice(0,12).flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
           const boostingProbabilities=sport==="football"
             ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
@@ -4836,10 +4836,27 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
   return keys.every(key => Number(d1[key] ?? -1) === Number(neonRows[0][key] ?? -2));
 }
 
+function isD1DailyReadLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /D1_ERROR.*daily row read limit|exceeded D1's free tier daily row read limit|daily row read limit/i.test(message);
+}
+
+function nextUtcMidnightWithBuffer(now = new Date()): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) + 30_000;
+}
+
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
+    const now = Date.now();
+    const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    if (pausedUntil > now) {
+      const current = await this.ctx.storage.getAlarm();
+      if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
+      return pausedUntil;
+    }
+    if (pausedUntil) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
     const current = await this.ctx.storage.getAlarm();
-    const decision = ensureNearTermSchedulerAlarm(current, Date.now());
+    const decision = ensureNearTermSchedulerAlarm(current, now);
     if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
     return decision.alarmAt;
   }
@@ -4850,6 +4867,12 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
+    const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    if (pausedUntil > now.getTime()) {
+      await this.ctx.storage.setAlarm(pausedUntil);
+      return;
+    }
+    if (pausedUntil) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
     try {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
@@ -4963,10 +4986,18 @@ export class SportsScheduler extends DurableObject<Env> {
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
-      console.error("Myteck Sport scheduler alarm failed", error);
+      if (isD1DailyReadLimitError(error)) {
+        const resumeAt = nextUtcMidnightWithBuffer();
+        await this.ctx.storage.put("d1-daily-read-limit-paused-until", resumeAt);
+        await this.ctx.storage.setAlarm(resumeAt);
+        console.warn("D1 daily read quota exhausted; pausing D1-dependent scheduler work until the UTC quota reset", new Date(resumeAt).toISOString());
+      } else {
+        console.error("Myteck Sport scheduler alarm failed", error);
+      }
     } finally {
-      const next = Math.floor(Date.now() / 60000 + 1) * 60000;
-      await this.ctx.storage.setAlarm(next);
+      const pausedUntil = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+      if (pausedUntil > Date.now()) await this.ctx.storage.setAlarm(pausedUntil);
+      else await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);
     }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
+import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
 
 describe("CatBoost football inference", () => {
   it("evaluates oblivious-tree leaves and returns normalized away/draw/home probabilities", () => {
@@ -8,7 +8,7 @@ describe("CatBoost football inference", () => {
       schemaVersion: 1,
       modelFamily: "catboost-oblivious-ensemble",
       trainedAt: "2026-12-16T00:00:00.000Z",
-      featureNames: Array.from({ length: 32 }, (_, index) => "f" + index),
+      featureNames: [...FOOTBALL_BOOSTING_FEATURES],
       models: [{
         oblivious_trees: [{
           splits: [{ float_feature_index: 0, border: 0.5 }],
@@ -52,6 +52,19 @@ describe("CatBoost football inference", () => {
     };
     expect(predictFootballBoosting(artifact, [1], [0.3, 0.3, 0.4])).toBeNull();
     expect(predictFootballBoosting(null, null, [0.3, 0.3, 0.4])).toBeNull();
+  });
+
+  it("rejects same-length but misordered features, invalid blend metadata and unsupported splits", () => {
+    const valid: FootballBoostingArtifact = {
+      schemaVersion: 1, modelFamily: "catboost-oblivious-ensemble", trainedAt: "",
+      featureNames: [...FOOTBALL_BOOSTING_FEATURES],
+      models: [{ oblivious_trees: [{ splits: [{ float_feature_index: 0, border: 0.5 }], leaf_values: [0, 0, 0, 0, 0, 0] }] }],
+      classLogitBias: [0, 0, 0], blendWeight: 1
+    };
+    expect(predictFootballBoosting({ ...valid, featureNames: [...valid.featureNames].reverse() }, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
+    expect(predictFootballBoosting({ ...valid, blendWeight: Number.NaN }, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
+    const badSplit = { ...valid, models: [{ oblivious_trees: [{ splits: [{ float_feature_index: 99, border: 0.5 }], leaf_values: [0, 0, 0, 0, 0, 0] }] }] };
+    expect(predictFootballBoosting(badSplit, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
   });
 });
 

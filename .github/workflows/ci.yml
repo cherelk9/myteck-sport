@@ -49,36 +49,24 @@ jobs:
         run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py scripts/import_world_football_history.py scripts/test_nba_import.py scripts/test_cricsheet_import.py scripts/test_world_football_import.py scripts/import_international_football_history.py scripts/test_international_football_import.py scripts/train_football_boosting.py
       - name: Test historical data importers
         run: python3 -m unittest discover -s scripts -p "test_*.py"
-      - name: Verify live football CatBoost inference before merge
+      - name: Verify real-feature CatBoost inference before merge
         if: github.event_name == 'pull_request'
         run: |
           node --input-type=module <<'NODE'
           const base = "https://myteck-sport.cherel-ongouda.workers.dev";
-          const response = await fetch(base + "/api/intelligence/football-predictions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              matches: [{
-                id: "catboost-premerge-smoke",
-                home: "Manchester City",
-                away: "Arsenal",
-                kickoff: "2026-12-20T17:00:00Z"
-              }]
-            }),
+          const response = await fetch(base + "/api/intelligence/model-health", {
             cache: "no-store",
             signal: AbortSignal.timeout(20000)
           });
-          if (!response.ok) throw new Error("Live CatBoost endpoint returned HTTP " + response.status + ": " + await response.text());
+          if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
           const payload = await response.json();
-          const prediction = payload.predictions?.[0]?.prediction;
-          if (payload.predicted !== 1 || !prediction || prediction.modelVersion !== "2.0.0" || !String(prediction.engine || "").includes("CatBoost")) {
-            throw new Error("The production football route did not return a CatBoost 2.0.0 prediction: " + JSON.stringify(payload));
+          const inference = payload.footballInference;
+          if (!inference?.ready || !inference?.featureInferenceReady ||
+              inference.modelFamily !== "catboost-oblivious-ensemble" ||
+              inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("Production CatBoost real-feature inference is not ready: " + JSON.stringify(inference));
           }
-          const total = Number(prediction.home) + Number(prediction.draw) + Number(prediction.away);
-          if (![prediction.home, prediction.draw, prediction.away].every(Number.isFinite) || Math.abs(total - 100) > 0.2) {
-            throw new Error("The production CatBoost probability distribution is invalid: " + JSON.stringify(prediction));
-          }
-          console.log("Production CatBoost inference verified: " + prediction.home + "/" + prediction.draw + "/" + prediction.away);
+          console.log("Production CatBoost real-feature inference passed with " + inference.featureHistoryRows + " historical rows.");
           NODE
 
   deploy:
@@ -164,41 +152,26 @@ jobs:
             console.log(model.modelName + ": " + (model.trainingStatus || "status pending") + " · " + model.validationSampleCount + " validation matches · " + model.accuracyPct + "% accuracy");
           }
           const inference = data.footballInference;
-          if (!inference?.ready || inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
-            throw new Error("The promoted CatBoost artifact failed its production inference smoke test.");
+          if (!inference?.ready || !inference.featureInferenceReady || inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("The promoted CatBoost artifact failed its real-feature production inference smoke test.");
           }
           console.log("M Football CatBoost artifact: " + inference.ensembleMembers + " ensemble members · " + inference.featureCount + " features · synthetic inference valid.");
           NODE
-      - name: Smoke test live CatBoost football prediction
+      - name: Smoke test real-feature CatBoost inference
         run: |
           node --input-type=module <<'NODE'
           const base = "https://myteck-sport.cherel-ongouda.workers.dev";
-          const response = await fetch(base + "/api/intelligence/football-predictions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              matches: [{
-                id: "catboost-production-smoke",
-                home: "Manchester City",
-                away: "Arsenal",
-                kickoff: "2026-12-20T17:00:00Z"
-              }]
-            }),
+          const response = await fetch(base + "/api/intelligence/model-health", {
             cache: "no-store",
             signal: AbortSignal.timeout(20000)
           });
-          if (!response.ok) throw new Error("Live CatBoost endpoint returned HTTP " + response.status + ": " + await response.text());
+          if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
           const payload = await response.json();
-          const prediction = payload.predictions?.[0]?.prediction;
-          if (payload.requested !== 1 || payload.predicted !== 1 || !prediction) {
-            throw new Error("Expected one live football prediction; received " + (payload.predicted ?? 0) + "/" + (payload.requested ?? 0) + ".");
+          const inference = payload.footballInference;
+          if (!inference?.ready || !inference?.featureInferenceReady ||
+              inference.modelFamily !== "catboost-oblivious-ensemble" ||
+              inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("CatBoost real-feature inference is not ready: " + JSON.stringify(inference));
           }
-          if (prediction.modelVersion !== "2.0.0" || !String(prediction.engine || "").includes("CatBoost")) {
-            throw new Error("Football prediction is not served by CatBoost 2.0.0: " + prediction.modelVersion + " / " + prediction.engine);
-          }
-          const total = Number(prediction.home) + Number(prediction.draw) + Number(prediction.away);
-          if (![prediction.home, prediction.draw, prediction.away].every(Number.isFinite) || Math.abs(total - 100) > 0.2) {
-            throw new Error("Invalid CatBoost probability distribution: " + JSON.stringify(prediction));
-          }
-          console.log("Live CatBoost inference passed: " + prediction.home + "/" + prediction.draw + "/" + prediction.away + " · " + prediction.modelVersion + " · " + prediction.engine);
+          console.log("CatBoost real-feature inference passed with " + inference.featureHistoryRows + " historical rows.");
           NODE

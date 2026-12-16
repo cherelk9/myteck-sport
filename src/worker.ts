@@ -779,7 +779,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v3";
+      const modelHealthCacheKey = "api:model-health:v4";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -789,10 +789,10 @@ export default {
             state = await loadNeonModelState(env.NEON_DATABASE_URL);
           } catch (neonError) {
             console.warn("Public model health falling back to D1 metadata; Neon unavailable", neonError);
-            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
+            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
           }
         } else {
-          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
+          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
         }
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
@@ -2791,7 +2791,7 @@ export default {
       const allSports = requestedSport === "all";
       const selectedSport = requestedSport && !allSports ? requestedSport : "";
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
-      const statusCacheKey = "m-sports:status:v2:" + (requestedSport || "football");
+      const statusCacheKey = "m-sports:status:v3:" + (requestedSport || "football");
       const forceRefresh = url.searchParams.get("refresh") === "1";
       const cachedStatus = await env.CACHE.get(statusCacheKey);
       if (cachedStatus && !forceRefresh) return new Response(cachedStatus, { headers: JSON_HEADERS });
@@ -4797,7 +4797,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   console.log("Neon M Sports training", selectedSport, result.status, result.sampleCount, result.validationCount);
   await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
-  await env.CACHE.delete("m-sports:status:v2:" + selectedSport).catch(() => undefined);
+  await Promise.all([env.CACHE.delete("m-sports:status:v2:" + selectedSport), env.CACHE.delete("m-sports:status:v3:" + selectedSport)]).catch(() => undefined);
   if (selectedSport === "football") await env.CACHE.delete("m-sports:football:active-model-version:v1").catch(() => undefined);
 }
 

@@ -408,6 +408,10 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationAction, setNotificationAction] = useState(false);
   const [historySport, setHistorySport] = useState("football");
+  const [historyCompetitions, setHistoryCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
+  const [historyCompetition, setHistoryCompetition] = useState("all");
+  const [historyTeam, setHistoryTeam] = useState("all");
+  const [historyCompetitionsLoading, setHistoryCompetitionsLoading] = useState(false);
   const [compareTeamA, setCompareTeamA] = useState("");
   const [compareTeamB, setCompareTeamB] = useState("");
   const [historyMatches, setHistoryMatches] = useState<Array<{id:string;date:string;competition:string;home:string;away:string;homeScore:number;awayScore:number;status:string}>>([]);
@@ -812,6 +816,23 @@ export default function App() {
       } finally { if (!cancelled) setHistoryLoading(false); }
     };
     void load();
+    return () => { cancelled = true; };
+  }, [activePage, historySport, online]);
+
+  useEffect(() => {
+    if (activePage !== "stats") return;
+    let cancelled = false;
+    setHistoryCompetition("all");
+    setHistoryTeam("all");
+    setHistoryCompetitionsLoading(true);
+    fetch("/api/picks/competitions?sport=" + encodeURIComponent(historySport), { cache: "no-store" })
+      .then(async response => {
+        const payload = await response.json() as {competitions?:Array<{id:string;name:string;country:string|null;fixtureCount:number}>};
+        if (!response.ok) throw new Error("Répertoire des championnats indisponible");
+        if (!cancelled) setHistoryCompetitions(payload.competitions ?? []);
+      })
+      .catch(() => { if (!cancelled) setHistoryCompetitions([]); })
+      .finally(() => { if (!cancelled) setHistoryCompetitionsLoading(false); });
     return () => { cancelled = true; };
   }, [activePage, historySport, online]);
 
@@ -2871,16 +2892,33 @@ export default function App() {
       <section className={activePage === "stats" ? "section standings-section" : "section standings-section page-hidden"} id="classements">
         {activePage === "stats" && <section className="history-stats-panel">
           <div className="stats-page-heading"><div className="eyebrow">ANALYSE APPROFONDIE · 90 DERNIERS JOURS</div><h2>Performances et forme des équipes</h2><p>Indicateurs calculés à partir des résultats réellement reçus. La profondeur de l’historique dépend de la couverture de la source pour chaque discipline.</p></div>
-          <div className="daily-analysis-sports">{SPORT_CATALOG.map(sport=><button key={sport.slug} className={historySport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>setHistorySport(sport.slug)}><i>{sport.icon}</i>{sport.name}</button>)}</div>
+          <div className="daily-analysis-sports">{SPORT_CATALOG.map(sport=><button key={sport.slug} className={historySport===sport.slug?"daily-sport-chip active":"daily-sport-chip"} onClick={()=>{setHistorySport(sport.slug);setHistoryCompetition("all");setHistoryTeam("all");}}><i>{sport.icon}</i>{sport.name}</button>)}</div>
+          <div className="stats-filter-row">
+            <label>Championnat
+              <select value={historyCompetition} onChange={event=>{setHistoryCompetition(event.target.value);setHistoryTeam("all");}}>
+                <option value="all">Tous les championnats</option>
+                {[...new Set([...historyCompetitions.map(item=>item.name),...historyMatches.map(item=>item.competition).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,"fr")).map(name=><option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <label>Club
+              <select value={historyTeam} onChange={event=>setHistoryTeam(event.target.value)}>
+                <option value="all">Tous les clubs</option>
+                {[...new Set(historyMatches.filter(match=>historyCompetition==="all"||match.competition===historyCompetition).flatMap(match=>[match.home,match.away]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"fr")).map(name=><option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <small>{historyCompetitionsLoading?"Chargement des championnats…":historyCompetitions.length+" compétitions répertoriées"} · clubs présents dans l’historique chargé</small>
+          </div>
           {historyLoading&&<div className="empty-state">Récupération de l’historique et calcul des performances…</div>}
           {historyError&&<div className="empty-state">{historyError}</div>}
           {!historyLoading&&!historyError&&<>{(() => {
             type TeamStats={name:string;played:number;won:number;drawn:number;lost:number;scored:number;conceded:number;homePlayed:number;homeWon:number;homeDrawn:number;homeLost:number;awayPlayed:number;awayWon:number;awayDrawn:number;awayLost:number;cleanSheets:number;failedToScore:number;competitions:Record<string,{played:number;won:number;drawn:number;lost:number;scored:number;conceded:number}>;form:Array<{result:"W"|"D"|"L";date:string;competition:string;scored:number;conceded:number}>};
+            const selectedMatches=historyMatches.filter(match=>historyCompetition==="all"||match.competition===historyCompetition);
             const teams=new Map<string,TeamStats>();
             const ensure=(name:string):TeamStats=>{const identity=teamIdentity(name)||name.toLowerCase();let row=teams.get(identity);if(!row){row={name,played:0,won:0,drawn:0,lost:0,scored:0,conceded:0,homePlayed:0,homeWon:0,homeDrawn:0,homeLost:0,awayPlayed:0,awayWon:0,awayDrawn:0,awayLost:0,cleanSheets:0,failedToScore:0,competitions:{},form:[]};teams.set(identity,row);}return row;};
-            for(const match of historyMatches){const comp=match.competition||"Compétition non précisée";for(const side of [{name:match.home,scored:match.homeScore,conceded:match.awayScore,home:true},{name:match.away,scored:match.awayScore,conceded:match.homeScore,home:false}]){const row=ensure(side.name);row.played++;row.scored+=side.scored;row.conceded+=side.conceded;if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;if(side.conceded===0)row.cleanSheets++;if(side.scored===0)row.failedToScore++;const prefix=side.home?"home":"away";row[prefix+"Played" as "homePlayed"|"awayPlayed"]++;const result=side.scored>side.conceded?"W":side.scored===side.conceded?"D":"L";const winKey=(prefix+"Won") as "homeWon"|"awayWon",drawKey=(prefix+"Drawn") as "homeDrawn"|"awayDrawn",lossKey=(prefix+"Lost") as "homeLost"|"awayLost";if(result==="W")row[winKey]++;else if(result==="D")row[drawKey]++;else row[lossKey]++;const c=row.competitions[comp]??{played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};c.played++;c.scored+=side.scored;c.conceded+=side.conceded;if(result==="W")c.won++;else if(result==="D")c.drawn++;else c.lost++;row.competitions[comp]=c;row.form.push({result,date:match.date,competition:comp,scored:side.scored,conceded:side.conceded});}}
+            for(const match of selectedMatches){const comp=match.competition||"Compétition non précisée";for(const side of [{name:match.home,scored:match.homeScore,conceded:match.awayScore,home:true},{name:match.away,scored:match.awayScore,conceded:match.homeScore,home:false}]){const row=ensure(side.name);row.played++;row.scored+=side.scored;row.conceded+=side.conceded;if(side.scored>side.conceded)row.won++;else if(side.scored===side.conceded)row.drawn++;else row.lost++;if(side.conceded===0)row.cleanSheets++;if(side.scored===0)row.failedToScore++;const prefix=side.home?"home":"away";row[prefix+"Played" as "homePlayed"|"awayPlayed"]++;const result=side.scored>side.conceded?"W":side.scored===side.conceded?"D":"L";const winKey=(prefix+"Won") as "homeWon"|"awayWon",drawKey=(prefix+"Drawn") as "homeDrawn"|"awayDrawn",lossKey=(prefix+"Lost") as "homeLost"|"awayLost";if(result==="W")row[winKey]++;else if(result==="D")row[drawKey]++;else row[lossKey]++;const c=row.competitions[comp]??{played:0,won:0,drawn:0,lost:0,scored:0,conceded:0};c.played++;c.scored+=side.scored;c.conceded+=side.conceded;if(result==="W")c.won++;else if(result==="D")c.drawn++;else c.lost++;row.competitions[comp]=c;row.form.push({result,date:match.date,competition:comp,scored:side.scored,conceded:side.conceded});}}
             const list=[...teams.values()].sort((x,y)=>y.played-x.played||y.won-x.won);
-            const total=historyMatches.length,goals=historyMatches.reduce((sum,m)=>sum+m.homeScore+m.awayScore,0);
+            const displayList=historyTeam==="all"?list:list.filter(team=>teamIdentity(team.name)===teamIdentity(historyTeam));
+            const total=selectedMatches.length,goals=selectedMatches.reduce((sum,m)=>sum+m.homeScore+m.awayScore,0);
             const leader=[...teams.values()].sort((x,y)=>y.won-x.won)[0];
             const comparisonA=list.find(team=>teamIdentity(team.name)===teamIdentity(compareTeamA))||list[0];
             const comparisonB=list.find(team=>teamIdentity(team.name)===teamIdentity(compareTeamB)&&teamIdentity(team.name)!==teamIdentity(comparisonA?.name||""))||list.find(team=>teamIdentity(team.name)!==teamIdentity(comparisonA?.name||""));
@@ -2900,7 +2938,7 @@ export default function App() {
               </div>
               {comparisonA&&comparisonB?<div className="team-comparison-grid">{[comparisonA,comparisonB].map(team=><article key={team.name}><h3>{team.name}</h3><div className="team-comparison-record">{team.won} V · {team.drawn} N · {team.lost} D</div><div><span>Victoires</span><b>{team.played?Math.round(team.won/team.played*100):0}%</b></div><div><span>Nuls</span><b>{team.played?Math.round(team.drawn/team.played*100):0}%</b></div><div><span>Défaites</span><b>{team.played?Math.round(team.lost/team.played*100):0}%</b></div><div><span>Buts marqués / match</span><b>{team.played?(team.scored/team.played).toFixed(2):"—"}</b></div><div><span>Buts encaissés / match</span><b>{team.played?(team.conceded/team.played).toFixed(2):"—"}</b></div><div><span>Différence de buts</span><b>{team.scored-team.conceded>0?"+":""}{team.scored-team.conceded}</b></div><div><span>Domicile</span><b>{team.homeWon} V / {team.homePlayed} matchs</b></div><div><span>Extérieur</span><b>{team.awayWon} V / {team.awayPlayed} matchs</b></div></article>)}</div>:<p className="team-comparison-empty">Il faut au moins deux équipes avec des résultats vérifiés pour les comparer.</p>}
             </section>
-            <div className="team-performance-list">{list.slice(0,16).map(row=>{const form=[...row.form].sort((x,y)=>x.date.localeCompare(y.date));const last=form.slice(-5).reverse();const competitionRows=Object.entries(row.competitions).filter(([,stats])=>stats.played>0);const bestWinsComp=[...competitionRows].sort((x,y)=>y[1].won-x[1].won||y[1].played-x[1].played)[0];const bestAttackComp=[...competitionRows].sort((x,y)=>y[1].scored-x[1].scored||(y[1].scored/Math.max(1,y[1].played))-(x[1].scored/Math.max(1,x[1].played)))[0];const bestDefenseComp=[...competitionRows].sort((x,y)=>(x[1].conceded/Math.max(1,x[1].played))-(y[1].conceded/Math.max(1,y[1].played))||x[1].conceded-y[1].conceded)[0];const winPct=row.played?Math.round(row.won/row.played*100):0;const avgFor=row.played?row.scored/row.played:0;const avgAgainst=row.played?row.conceded/row.played:0;const points=[...form].slice(-10);const max=Math.max(1,...points.map(p=>p.scored),...points.map(p=>p.conceded));const line=(key:"scored"|"conceded")=>points.map((p,i)=>{const x=8+(i/Math.max(1,points.length-1))*184,y=54-(p[key]/max)*44;return (i?"L":"M")+x.toFixed(1)+" "+y.toFixed(1)}).join(" ");return <article className="team-performance-card" key={row.name}>
+            <div className="team-performance-list">{displayList.slice(0,16).map(row=>{const form=[...row.form].sort((x,y)=>x.date.localeCompare(y.date));const last=form.slice(-5).reverse();const competitionRows=Object.entries(row.competitions).filter(([,stats])=>stats.played>0);const bestWinsComp=[...competitionRows].sort((x,y)=>y[1].won-x[1].won||y[1].played-x[1].played)[0];const bestAttackComp=[...competitionRows].sort((x,y)=>y[1].scored-x[1].scored||(y[1].scored/Math.max(1,y[1].played))-(x[1].scored/Math.max(1,x[1].played)))[0];const bestDefenseComp=[...competitionRows].sort((x,y)=>(x[1].conceded/Math.max(1,x[1].played))-(y[1].conceded/Math.max(1,y[1].played))||x[1].conceded-y[1].conceded)[0];const winPct=row.played?Math.round(row.won/row.played*100):0;const avgFor=row.played?row.scored/row.played:0;const avgAgainst=row.played?row.conceded/row.played:0;const points=[...form].slice(-10);const max=Math.max(1,...points.map(p=>p.scored),...points.map(p=>p.conceded));const line=(key:"scored"|"conceded")=>points.map((p,i)=>{const x=8+(i/Math.max(1,points.length-1))*184,y=54-(p[key]/max)*44;return (i?"L":"M")+x.toFixed(1)+" "+y.toFixed(1)}).join(" ");return <article className="team-performance-card" key={row.name}>
               <div className="team-performance-head"><div><h3>{row.name}</h3><small>{row.played} matchs analysés · {row.won} V · {row.drawn} N · {row.lost} D</small></div><span className="team-win-rate">{winPct}%<small>victoires</small></span></div>
               <div className="team-form-row"><b>5 derniers matchs</b><div className="team-form-dots">{last.length?last.map((f,i)=><span key={f.date+f.competition+i} className={"form-dot "+(f.result==="W"?"win":f.result==="D"?"draw":"loss")} title={f.date+" · "+f.competition+" · "+f.scored+"-"+f.conceded}>{f.result}</span>):<small>Pas assez de données</small>}</div></div>
               <div className="team-stat-metrics"><div><small>Marqués</small><b>{row.scored}</b></div><div><small>Encaissés</small><b>{row.conceded}</b></div><div><small>Moy. marqués</small><b>{avgFor.toFixed(2)}</b></div><div><small>Moy. encaissés</small><b>{avgAgainst.toFixed(2)}</b></div><div><small>Différence</small><b>{row.scored-row.conceded>0?"+":""}{row.scored-row.conceded}</b></div><div><small>Clean sheets</small><b>{row.cleanSheets}</b></div><div><small>Sans marquer</small><b>{row.failedToScore}</b></div><div><small>Victoires %</small><b>{row.played?Math.round(row.won/row.played*100):0}%</b></div><div><small>Nuls %</small><b>{row.played?Math.round(row.drawn/row.played*100):0}%</b></div><div><small>Défaites %</small><b>{row.played?Math.round(row.lost/row.played*100):0}%</b></div><div><small>Part des buts*</small><b>{row.played?Math.round(row.scored/(row.scored+row.conceded||1)*100):0}%</b></div></div>
@@ -2910,8 +2948,8 @@ export default function App() {
               <div className="team-recent-results">{last.map((f,i)=><span key={f.date+f.competition+"r"+i}><small>{f.date}</small><b>{f.result}</b><em>{f.scored}–{f.conceded}</em></span>)}</div>
               <small className="stats-metric-footnote">* Indicateur descriptif basé sur les buts marqués et encaissés, pas sur les tirs. La conversion tirs/buts nécessite des statistiques de tirs fiables.</small>
             </article>})}</div>
-            {historyMatches.length>0&&<div className="history-results-list"><h3>Résultats détaillés</h3>{historyMatches.map(match=><article className="history-result-row" key={match.id+match.date}><small>{new Date(match.date+"T12:00:00").toLocaleDateString("fr-FR")} · {match.competition}</small><div><b>{match.home}</b><strong>{match.homeScore} – {match.awayScore}</strong><b>{match.away}</b></div></article>)}</div>}
-            {!historyMatches.length&&<div className="empty-state">Aucun résultat historique fiable transmis pour ce sport. La source gratuite peut avoir une couverture limitée.</div>}
+            {selectedMatches.length>0&&<div className="history-results-list"><h3>Résultats détaillés</h3>{selectedMatches.filter(match=>historyTeam==="all"||teamIdentity(match.home)===teamIdentity(historyTeam)||teamIdentity(match.away)===teamIdentity(historyTeam)).map(match=><article className="history-result-row" key={match.id+match.date}><small>{new Date(match.date+"T12:00:00").toLocaleDateString("fr-FR")} · {match.competition}</small><div><b>{match.home}</b><strong>{match.homeScore} – {match.awayScore}</strong><b>{match.away}</b></div></article>)}</div>}
+            {!selectedMatches.length&&<div className="empty-state">Aucun résultat historique fiable transmis pour ce championnat et ce sport. La source gratuite peut avoir une couverture limitée.</div>}
             <p className="stats-data-caveat">Les indicateurs sont calculés uniquement sur les rencontres reçues. Les compétitions, tirs, tirs cadrés et autres métriques avancées ne sont affichés que si la source les transmet ; aucune valeur manquante n’est inventée.</p>
             </>;
           })()}</>}

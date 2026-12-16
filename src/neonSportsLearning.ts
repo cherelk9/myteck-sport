@@ -550,12 +550,24 @@ export async function loadNeonRatings(databaseUrl: string, sport: string, limit 
 }
 
 
+/** Python training artifacts JSON-encode scalar strings; normalize them when reading state. */
+export function decodeNeonModelStateValue(value: unknown): string {
+  const raw = String(value ?? "");
+  if (!raw) return raw;
+  try {
+    const decoded: unknown = JSON.parse(raw);
+    return typeof decoded === "string" ? decoded : raw;
+  } catch {
+    return raw;
+  }
+}
+
 /** Reads model metadata from Neon for health/status pages without D1 queries. */
 export async function loadNeonModelState(databaseUrl: string): Promise<Record<string, string>> {
   if (!databaseUrl) return {};
   const sql = neon(databaseUrl);
-  const rows = await sql`SELECT state_key, state_value FROM m_sports_model_state`;
-  return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+  const rows = await sql`SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'`;
+  return Object.fromEntries(rows.map((row: Record<string, unknown>) => [String(row.state_key), decodeNeonModelStateValue(row.state_value)]));
 }
 
 
@@ -574,7 +586,7 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
   const sql = neon(databaseUrl);
   const filter = sport || "";
   const [stateRows, latestRows, recentRows, countsRows, coverageRows] = await Promise.all([
-    sql`SELECT state_key, state_value FROM m_sports_model_state`,
+    sql`SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'`,
     allSports ? Promise.resolve([]) : filter
       ? sql`SELECT id, started_at AS "startedAt", completed_at AS "completedAt", sample_count AS "sampleCount",
           train_count AS "trainCount", validation_count AS "validationCount", accuracy_pct AS "accuracyPct",
@@ -628,7 +640,7 @@ export async function getNeonTrainingOverview(databaseUrl: string, sport?: strin
       LEFT JOIN team_counts ON team_counts.sport = sports.sport
       ORDER BY COALESCE(counts."sampleCount", 0) DESC, sports.sport`
   ]);
-  const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), String(row.state_value)]));
+  const state = Object.fromEntries(stateRows.map((row: Record<string, unknown>) => [String(row.state_key), decodeNeonModelStateValue(row.state_value)]));
   const counts = countsRows[0] as Record<string, unknown> | undefined;
   return {
     state,

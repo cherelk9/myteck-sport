@@ -4,15 +4,15 @@ import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, i
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
-import { buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
+import { buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm } from "./schedulerAlarmPolicy";
+import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
-import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
+import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
-import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
+import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { fetchSportsDataHqTrainingHistory } from "./sportsDataHq";
@@ -473,30 +473,72 @@ async function configuredAccountCount(env: Env): Promise<number> {
   return count;
 }
 
-async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
-  const cacheKey = "m-sports:football:boosting-artifact:v1";
+let footballBoostingArtifactMemory: { artifact: FootballBoostingArtifact | null; expiresAt: number } | null = null;
+
+async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballBoostingArtifact | null> {
+  const now = Date.now();
+  if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
+    return footballBoostingArtifactMemory.artifact;
+  }
+  const cacheKey = "m-sports:football:boosting-artifact:v2";
   const cached = await env.CACHE.get(cacheKey);
   if (cached) {
-    try { return JSON.parse(cached) as FootballBoostingArtifact; } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
+    try {
+      const artifact = JSON.parse(cached) as FootballBoostingArtifact;
+      if (artifact.schemaVersion === 1 && artifact.modelFamily === "catboost-oblivious-ensemble" &&
+        Array.isArray(artifact.models) && Array.isArray(artifact.featureNames)) {
+        footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+        return artifact;
+      }
+      await env.CACHE.delete(cacheKey).catch(() => undefined);
+    } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
   }
-  if (!env.NEON_DATABASE_URL) return null;
+  if (!env.NEON_DATABASE_URL) {
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+    return null;
+  }
   try {
     const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
       WHERE state_key = 'football_boosting_artifact_v1' LIMIT 1`;
     const raw = String(rows[0]?.state_value ?? "");
-    if (!raw) return null;
+    if (!raw) {
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      return null;
+    }
     const artifact = JSON.parse(raw) as FootballBoostingArtifact;
     if (artifact.schemaVersion !== 1 || artifact.modelFamily !== "catboost-oblivious-ensemble" ||
-      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) return null;
-    await env.CACHE.put(cacheKey, raw, { expirationTtl: 900 }).catch(error =>
+      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) {
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      return null;
+    }
+    footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+    await env.CACHE.put(cacheKey, raw, { expirationTtl: 300 }).catch(error =>
       console.warn("Football model artifact could not be cached; using Neon copy", String(error))
     );
     return artifact;
   } catch (error) {
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
     console.warn("Promoted CatBoost football artifact unavailable", String(error));
     return null;
   }
 }
+let footballBoostingArtifactPromise: Promise<FootballBoostingArtifact | null> | null = null;
+
+async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
+  const now = Date.now();
+  if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
+    return footballBoostingArtifactMemory.artifact;
+  }
+  if (footballBoostingArtifactPromise) return footballBoostingArtifactPromise;
+  const pending = loadFootballBoostingArtifactUncached(env);
+  footballBoostingArtifactPromise = pending;
+  try {
+    return await pending;
+  } finally {
+    if (footballBoostingArtifactPromise === pending) footballBoostingArtifactPromise = null;
+  }
+}
+
 function footballBoostingProbabilities(
   artifact: FootballBoostingArtifact | null,
   history: HistoricalTeamMatch[],
@@ -506,13 +548,18 @@ function footballBoostingProbabilities(
   homeRating?: number,
   awayRating?: number,
   homeMatches?: number,
-  awayMatches?: number
+  awayMatches?: number,
+  historyIndex?: FootballBoostingHistoryIndex
 ): number[] | null {
   if (!artifact) return null;
-  const features = buildFootballBoostingFeatures({
-    fixtures: history, home, away, kickoff, homeElo: homeRating, awayElo: awayRating,
-    homeMatches, awayMatches
-  });
+  const features = historyIndex
+    ? buildFootballBoostingFeaturesFromIndex(historyIndex, {
+        home, away, kickoff, homeElo: homeRating, awayElo: awayRating, homeMatches, awayMatches
+      })
+    : buildFootballBoostingFeatures({
+        fixtures: history, home, away, kickoff, homeElo: homeRating, awayElo: awayRating,
+        homeMatches, awayMatches
+      });
   if (!features) return null;
   const eloHomeDrawAway = legacyFootballEloProbabilities(homeRating ?? 1500, awayRating ?? 1500);
   return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
@@ -524,9 +571,20 @@ async function loadFootballHistoryForTeams(
   before: string
 ): Promise<HistoricalTeamMatch[]> {
   if (!env.NEON_DATABASE_URL || !teams.length) return [];
-  const teamKeys = [...new Set(teams.map(name => name.toLowerCase()
-    .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
-    .replace(/[^a-z0-9]+/g, "")))].filter(Boolean);
+  const historyAliases: Record<string, string[]> = {
+    manchestercity: ["mancity"], manchesterunited: ["manutd", "manunited"],
+    barcelona: ["barca"], parissaintgermain: ["psg", "parissg"],
+    bayernmunich: ["bayern"], borussiadortmund: ["dortmund"],
+    bayerleverkusen: ["leverkusen"], juventus: ["juve"],
+    acmilan: ["milan"], intermilan: ["inter", "internazionale"],
+    tottenhamhotspur: ["tottenham"], newcastleunited: ["newcastle"],
+    sportingcp: ["sportinglisbon"], marseille: ["olympiquemarseille"],
+    lyon: ["olympiquelyonnais"]
+  };
+  const teamKeys = [...new Set(teams.flatMap(name => {
+    const canonical = teamIdentity(name).replace(/[^a-z0-9]+/g, "");
+    return [canonical, ...(historyAliases[canonical] ?? [])];
+  }))].filter(Boolean);
   if (!teamKeys.length) return [];
   const db = neon(env.NEON_DATABASE_URL);
   const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
@@ -538,15 +596,78 @@ async function loadFootballHistoryForTeams(
     ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
 }
 
+type PredictionValidationContext = {
+  model_validation_ready: boolean;
+  model_validation_sample_count?: number;
+  model_validation_accuracy_pct?: number;
+  model_validation_baseline_accuracy_pct?: number;
+  model_validation_balanced_accuracy_pct?: number;
+  model_validation_baseline_balanced_accuracy_pct?: number;
+  model_validation_brier_score?: number;
+};
+
+function predictionValidationContextFromState(state: Record<string, string>, sport: string): PredictionValidationContext {
+  const profile = getSportModelProfile(sport);
+  if (!profile) return { model_validation_ready: false };
+  let validationBySport: Record<string, Record<string, unknown>> = {};
+  try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+  const validation = validationBySport[sport] ?? {};
+  let footballCandidate: Record<string, unknown> = {};
+  if (sport === "football") {
+    try { footballCandidate = JSON.parse(state.candidate_boosting_football_catboost_elo_blend || "{}") as Record<string, unknown>; }
+    catch { footballCandidate = {}; }
+  }
+  const baselineElo = footballCandidate.baselineElo && typeof footballCandidate.baselineElo === "object"
+    ? footballCandidate.baselineElo as Record<string, unknown> : {};
+  const sampleCount = Number(validation.sampleCount ?? 0);
+  const versionMatches = decodeNeonModelStateValue(state["model_version_" + sport] ?? "") === profile.id + " " + profile.version;
+  const numberOrUndefined = (value: unknown): number | undefined => {
+    const parsed = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isFinite(parsed) ? parsed : undefined;
+  };
+  return {
+    model_validation_ready: versionMatches && hasReliableValidationSample(sampleCount),
+    model_validation_sample_count: sampleCount,
+    model_validation_accuracy_pct: numberOrUndefined(validation.accuracyPct),
+    model_validation_baseline_accuracy_pct: numberOrUndefined(validation.baselineAccuracyPct),
+    model_validation_balanced_accuracy_pct: numberOrUndefined(validation.balancedAccuracyPct),
+    model_validation_baseline_balanced_accuracy_pct: numberOrUndefined(validation.baselineBalancedAccuracyPct ?? baselineElo.balancedAccuracyPct),
+    model_validation_brier_score: numberOrUndefined(validation.brierScore)
+  };
+}
+
+async function loadSportPredictionValidation(env: Env, sport: string): Promise<PredictionValidationContext> {
+  const cacheKey = "m-sports:prediction-validation:v1:" + sport;
+  const cached = await env.CACHE.get(cacheKey).catch(() => null);
+  if (cached) {
+    try { return JSON.parse(cached) as PredictionValidationContext; } catch { /* refresh malformed cache */ }
+  }
+  try {
+    let state: Record<string, string> = {};
+    if (env.NEON_DATABASE_URL) {
+      state = await loadNeonModelState(env.NEON_DATABASE_URL);
+    } else if (!(await isD1DailyQuotaPaused(env))) {
+      const rows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>();
+      state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
+    }
+    const context = predictionValidationContextFromState(state, sport);
+    await env.CACHE.put(cacheKey, JSON.stringify(context), { expirationTtl: 300 }).catch(() => undefined);
+    return context;
+  } catch (error) {
+    console.warn("Prediction validation metadata unavailable", sport, String(error));
+    return { model_validation_ready: false };
+  }
+}
+
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
-  const cacheKey = "m-sports:football:active-model-version:v1";
+  const cacheKey = "m-sports:football:active-model-version:v2";
   const cached = await env.CACHE.get(cacheKey);
   if (cached !== null) return cached;
   if (!env.NEON_DATABASE_URL) return "";
   try {
     const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
       WHERE state_key = 'model_version_football' LIMIT 1`;
-    const version = String(rows[0]?.state_value ?? "");
+    const version = decodeNeonModelStateValue(rows[0]?.state_value ?? "");
     await env.CACHE.put(cacheKey, version, { expirationTtl: 300 }).catch(() => undefined);
     return version;
   } catch (error) {
@@ -559,6 +680,23 @@ const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
 };
+
+const D1_DAILY_QUOTA_PAUSE_KEY = "m-sports:d1-daily-read-quota-paused-until";
+
+async function pauseD1ForDailyReadQuota(env: Env, error: unknown): Promise<boolean> {
+  if (!isD1DailyReadLimitError(error)) return false;
+  const resumeAt = nextUtcMidnightWithBuffer(new Date());
+  await env.CACHE.put(D1_DAILY_QUOTA_PAUSE_KEY, String(resumeAt), { expirationTtl: 2 * 86400 }).catch(() => undefined);
+  console.warn("D1 daily read quota exhausted; pausing D1-dependent work until UTC reset", new Date(resumeAt).toISOString());
+  return true;
+}
+
+async function isD1DailyQuotaPaused(env: Env): Promise<boolean> {
+  const until = Number(await env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+  if (until > Date.now()) return true;
+  if (until) await env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+  return false;
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -757,7 +895,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v3";
+      const modelHealthCacheKey = "api:model-health:v4";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -767,10 +905,11 @@ export default {
             state = await loadNeonModelState(env.NEON_DATABASE_URL);
           } catch (neonError) {
             console.warn("Public model health falling back to D1 metadata; Neon unavailable", neonError);
-            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
+            if (await isD1DailyQuotaPaused(env)) throw neonError;
+            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
           }
         } else {
-          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, row.state_value]));
+          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
         }
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
@@ -828,7 +967,9 @@ export default {
           }
         }
         let legacySports: Array<{id:string;name:string;slug:string}> = [];
-        try {
+        if (await isD1DailyQuotaPaused(env)) {
+          console.warn("D1 sports catalogue read paused until quota reset");
+        } else try {
           const legacy = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all<{id:string;name:string;slug:string}>();
           legacySports = legacy.results ?? [];
         } catch (error) {
@@ -913,7 +1054,9 @@ export default {
               ? footballBoostingProbabilities(footballArtifact, footballHistory, home.team_name, away.team_name,
                   new Date(Date.now() + 86400000).toISOString(), home.rating, away.rating, home.matches, away.matches)
               : null;
+            const validationContext = await loadSportPredictionValidation(env, localSport);
             const prediction = buildPrediction({
+              ...validationContext,
               status:"Scheduled",home_team:home.team_name,away_team:away.team_name,
               home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches,
               football_model_version:activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities
@@ -1075,8 +1218,9 @@ export default {
             ]);
             const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
             footballBoostingHistory = history;
-            const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
-            const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
+            const teamHistoryIndex = buildTeamMatchFeatureIndex(history);
+            const homeFeatures = deriveTeamMatchFeaturesFromIndex(teamHistoryIndex, matchData.homeTeam, "home", matchData.startTime);
+            const awayFeatures = deriveTeamMatchFeaturesFromIndex(teamHistoryIndex, matchData.awayTeam, "away", matchData.startTime);
             homeHistoricalFormAvailable = homeFeatures !== null;
             awayHistoricalFormAvailable = awayFeatures !== null;
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
@@ -1155,13 +1299,13 @@ export default {
       const stat = url.searchParams.get("stat") === "assists" ? "assists" : "goals";
       const requestedLimit = Number(url.searchParams.get("limit") || 20);
       const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.floor(requestedLimit))) : 20;
-      const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
+      const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
+      const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
+      const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
+      const detailCacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
+      const staleDetailCacheKey = detailCacheKey + ":last-success";
       try {
-        const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
-        const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
-        const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
-        const cacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
-        const cached = await env.CACHE.get(cacheKey);
+        const cached = await env.CACHE.get(detailCacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
 
         if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && sport === "football") {
@@ -1209,7 +1353,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais le fournisseur n'a pas encore publié de statistiques ni d'événements pour cet instant.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1269,7 +1413,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais cette API ne fournit pas encore de statistiques détaillées disponibles pour cette discipline ou cet événement.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          await env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1308,7 +1452,7 @@ export default {
               ];
               if (statistics.length || events.length) {
                 const body = JSON.stringify({ eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
-                await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+                await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
                 return new Response(body, { headers: JSON_HEADERS });
               }
             }
@@ -1333,9 +1477,12 @@ export default {
         delete upstreamBody.sources;
         delete upstreamBody.attribution;
         const body = JSON.stringify(upstreamBody);
-        await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+        await env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
+      } catch (error) {
+        console.warn("Sports detail provider unavailable", detail.endpoint, sport, String(error));
+        const stale = await env.CACHE.get(staleDetailCacheKey).catch(() => null);
+        if (stale) return new Response(stale, { headers: { ...JSON_HEADERS, "X-M-Sports-Data": "stale-fallback" } });
         return Response.json({ error: "Les données détaillées sont momentanément indisponibles pour cette rencontre." }, { status: 502, headers: JSON_HEADERS });
       }
     }
@@ -1450,12 +1597,19 @@ export default {
           }
         }
         let legacyCompetitions: Array<{id:string;name:string;country:string|null;fixture_count:number}> = [];
-        try {
+        if (await isD1DailyQuotaPaused(env)) {
+          console.warn("D1 competition directory read paused until quota reset", sport);
+        } else try {
           const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
           legacyCompetitions = legacy.results ?? [];
         } catch (error) {
-          if (!competitionRows.length) throw error;
-          console.warn("D1 competition directory unavailable; serving verified Neon rows", sport, String(error));
+          if (await pauseD1ForDailyReadQuota(env, error)) {
+            console.warn("D1 competition mirror skipped until quota reset", sport);
+          } else if (!competitionRows.length) {
+            throw error;
+          } else {
+            console.warn("D1 competition directory unavailable; serving verified Neon rows", sport, String(error));
+          }
         }
         // Keep D1-only competitions visible until row-level reconciliation is complete.
         const mergedCompetitions = new Map(legacyCompetitions.map(row => [row.id, row]));
@@ -1480,7 +1634,7 @@ export default {
       const forceRefresh = url.searchParams.get("refresh") === "1";
       const localDateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
       const localScheduleDate = localDateParts.find(part => part.type === "year")!.value + "-" + localDateParts.find(part => part.type === "month")!.value + "-" + localDateParts.find(part => part.type === "day")!.value;
-      if (sport === "football" || sport === "basketball") {
+      if ((sport === "football" || sport === "basketball") && !(await isD1DailyQuotaPaused(env))) {
         const attemptKey = "m-sports:fixtures:sync-attempt:" + sport + ":" + localScheduleDate;
         const lockKey = attemptKey + ":lock";
         let attempted = await env.CACHE.get(attemptKey).catch(() => null);
@@ -1509,7 +1663,7 @@ export default {
       const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
-        if (env.NEON_DATABASE_URL) {
+        if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {
           try {
             const replay = await replayPendingSportsJournal(env.NEON_DATABASE_URL, env.DB as unknown as D1FailoverDatabase, 100);
             if (replay.applied || replay.conflicts) console.log("M Sports fallback journal replay", replay);
@@ -1542,7 +1696,7 @@ export default {
           const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
           legacyFixtures = legacy.results ?? [];
         } catch (error) {
-          if (!fixtureRows.length) throw error;
+          if (!fixtureRows.length && !isD1DailyReadLimitError(error)) throw error;
           console.warn("D1 fixture catalogue unavailable; serving verified Neon rows", sport, String(error));
         }
         // Union by stable fixture ID, then merge cross-provider duplicates by teams and local match date.
@@ -1606,11 +1760,20 @@ export default {
         let footballGoalHistory: HistoricalTeamMatch[] = [];
         if (sport === "football" && env.NEON_DATABASE_URL && candidates.length) {
           try {
-            const normalizeTeamKey = (name: string) => name.toLowerCase()
-              .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
-              .replace(/[^a-z0-9]+/g, "");
-            const teamKeys = [...new Set(candidates.flatMap(f => [f.home_team, f.away_team])
-              .map(normalizeTeamKey).filter(name => name.length >= 3))].slice(0, 700);
+            const historyAliases: Record<string, string[]> = {
+              manchestercity: ["mancity"], manchesterunited: ["manutd", "manunited"],
+              barcelona: ["barca"], parissaintgermain: ["psg", "parissg"],
+              bayernmunich: ["bayern"], borussiadortmund: ["dortmund"],
+              bayerleverkusen: ["leverkusen"], juventus: ["juve"],
+              acmilan: ["milan"], intermilan: ["inter", "internazionale"],
+              tottenhamhotspur: ["tottenham"], newcastleunited: ["newcastle"],
+              sportingcp: ["sportinglisbon"], marseille: ["olympiquemarseille"],
+              lyon: ["olympiquelyonnais"]
+            };
+            const teamKeys = [...new Set(candidates.flatMap(f => [f.home_team, f.away_team]).flatMap(name => {
+              const canonical = teamIdentity(name).replace(/[^a-z0-9]+/g, "");
+              return [canonical, ...(historyAliases[canonical] ?? [])];
+            }).filter(name => name.length >= 3))].slice(0, 700);
             if (teamKeys.length) {
               const db = neon(env.NEON_DATABASE_URL);
               const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
@@ -1625,22 +1788,27 @@ export default {
             if (!isTransientDatabaseFailure(historyError)) console.warn("Football venue-goal history unavailable for upcoming predictions", String(historyError));
           }
         }
+        const footballHistoryIndex = buildFootballBoostingHistoryIndex(footballGoalHistory);
+        const teamFeatureIndex = buildTeamMatchFeatureIndex(footballGoalHistory);
         const venueFeature = (name: string, venue: "home" | "away", kickoff: string) =>
-          footballGoalHistory.length ? deriveTeamMatchFeatures(footballGoalHistory, name, venue, kickoff) : null;
+          footballGoalHistory.length ? deriveTeamMatchFeaturesFromIndex(teamFeatureIndex, name, venue, kickoff) : null;
+        const validationContext = await loadSportPredictionValidation(env, sport);
         const shrinkVenueRate = (average: number, count: number, prior: number) =>
           (average * count + prior * 5) / (count + 5);
         const activeFootballModelVersion = sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
         const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
-        const picks=candidates.flatMap(f=>{
+        const predictionCandidates = sport === "football" ? candidates.slice(0, 20) : candidates;
+        const picks=predictionCandidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
           const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
           const boostingProbabilities = sport === "football"
             ? footballBoostingProbabilities(footballArtifact, footballGoalHistory, f.home_team, f.away_team, f.start_time,
-                h?.rating, a?.rating, h?.matches, a?.matches)
+                h?.rating, a?.rating, h?.matches, a?.matches, footballHistoryIndex)
             : null;
           const prediction=buildPrediction({
+            ...validationContext,
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:activeFootballModelVersion,
             football_boosting_probabilities:boostingProbabilities,
@@ -1863,7 +2031,7 @@ export default {
               ? await sql`SELECT analysis_date AS date,sport,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} AND sport=${sport}`
               : await sql`SELECT analysis_date AS date,sport,provider,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} ORDER BY sport`;
             return rows as unknown as Array<Record<string,unknown>>;
-          }, d1Read, error => console.warn("Daily analyses read routed to D1", String(error)));
+          }, async () => { if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active."); return d1Read(); }, error => console.warn("Daily analyses read routed to D1", String(error)));
           analyses = routed.value;
         } else {
           analyses = await d1Read();
@@ -1889,16 +2057,10 @@ export default {
             const notifications = await sql`SELECT n.id,n.sport,n.kind,n.title,n.message,n.target_url AS href,n.created_at AS "createdAt",n.event_key AS "eventKey"
               FROM sport_notifications n WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.event_key=n.event_key)
               ORDER BY n.created_at DESC LIMIT 100`;
-            const [d1Tombstones, neonTombstones] = await Promise.all([
-              env.DB.prepare("SELECT event_key FROM notification_tombstones").all<{event_key:string}>(),
-              sql`SELECT event_key FROM notification_tombstones`
-            ]);
-            const hiddenKeys = new Set([
-              ...(d1Tombstones.results ?? []).map(row => row.event_key),
-              ...neonTombstones.map(row => String(row.event_key))
-            ]);
+            const neonTombstones = await sql`SELECT event_key FROM notification_tombstones`;
+            const hiddenKeys = new Set(neonTombstones.map(row => String(row.event_key)));
             return notifications.filter(row => !hiddenKeys.has(String(row.eventKey))).slice(0,50);
-          }, d1Read, error => console.warn("Notifications read routed to D1", String(error)));
+          }, async () => { if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active."); return d1Read(); }, error => console.warn("Notifications read routed to D1", String(error)));
           return Response.json({ notifications: routed.value }, { headers: JSON_HEADERS });
         }
         return Response.json({ notifications: await d1Read() }, { headers: JSON_HEADERS });
@@ -1945,8 +2107,7 @@ export default {
             return Response.json({ deleted: 1, id, pendingSync: true }, { headers: JSON_HEADERS });
           }
         }
-        const d1Rows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
-        const d1Ids = (d1Rows.results ?? []).map(row => row.id);
+        const d1Ids: string[] = [];
         const d1MutationsFor = (ids: string[]) => {
           const mutations: D1PreparedStatement[] = [];
           for (let offset = 0; offset < ids.length; offset += 100) {
@@ -2026,21 +2187,40 @@ export default {
                 ORDER BY starts_at DESC LIMIT 1500` as unknown as FeedMatch[];
             }
           } catch (error) {
-            if (!isTransientDatabaseFailure(error)) throw error;
-            console.warn("Neon historical stats unavailable; reading D1 fallback", sport, String(error));
+            console.warn("Neon historical stats unavailable; trying D1 fallback", sport, String(error));
+            if (await isD1DailyQuotaPaused(env)) {
+              console.warn("D1 historical stats fallback paused; continuing with external sources", sport);
+            } else try {
+              const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+              storedRows = stored.results ?? [];
+              if (sport === "football") {
+                const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+                archivedFootballMatches = archive.results ?? [];
+              }
+            } catch (d1Error) {
+              if (await pauseD1ForDailyReadQuota(env, d1Error)) {
+                console.warn("D1 historical stats fallback skipped; continuing with external sources", sport);
+              } else {
+                throw d1Error;
+              }
+            }
+          }
+        } else {
+          if (await isD1DailyQuotaPaused(env)) {
+            console.warn("D1 historical stats read paused until quota reset", sport);
+          } else try {
             const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
             storedRows = stored.results ?? [];
             if (sport === "football") {
               const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
               archivedFootballMatches = archive.results ?? [];
             }
-          }
-        } else {
-          const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-          storedRows = stored.results ?? [];
-          if (sport === "football") {
-            const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-            archivedFootballMatches = archive.results ?? [];
+          } catch (d1Error) {
+            if (await pauseD1ForDailyReadQuota(env, d1Error)) {
+              console.warn("D1 historical stats read skipped until quota reset", sport);
+            } else {
+              throw d1Error;
+            }
           }
         }
         if (archivedFootballMatches.length && !storedRows.length) provider = "OpenFootball CC0 · archives historiques locales";
@@ -2541,7 +2721,7 @@ export default {
                 WHERE (${sport}='all' OR f.sport_id=${sport}) AND f.starts_at > ${new Date().toISOString()}
                   AND f.home_score IS NULL AND f.away_score IS NULL
                   AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed')
-                ORDER BY f.starts_at LIMIT 300`,
+                ORDER BY f.starts_at LIMIT 12`,
               sql`SELECT sport,team_name AS team,rating,matches FROM m_sports_team_ratings
                 WHERE (${sport}='all' OR sport=${sport}) ORDER BY rating DESC LIMIT 500`,
               sql`SELECT state_key AS key,state_value AS value FROM m_sports_model_state
@@ -2567,13 +2747,19 @@ export default {
         const insightFootballVersion=sport==="football"?await loadActiveFootballModelVersion(env):undefined;
         const insightFootballArtifact=sport==="football"?await loadFootballBoostingArtifact(env):null;
         const insightFootballHistory=sport==="football"
-          ? await loadFootballHistoryForTeams(env,future.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
-        const modelPredictions=future.flatMap(row=>{
+          ? await loadFootballHistoryForTeams(env,future.slice(0,12).flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
+        const insightFootballHistoryIndex=sport==="football" ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
+        const state=Object.fromEntries(modelStateRows.map(row=>[row.key,decodeNeonModelStateValue(row.value)]));
+        let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
+        const insightSports = [...new Set(future.slice(0,12).map(row=>row.sport))];
+        const insightValidationBySport = new Map(insightSports.map(key => [key, predictionValidationContextFromState(state, key)] as const));
+        const modelPredictions=future.slice(0,12).flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
           const boostingProbabilities=sport==="football"
             ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
-                h?.rating,a?.rating,h?.matches,a?.matches) : null;
+                h?.rating,a?.rating,h?.matches,a?.matches,insightFootballHistoryIndex) : null;
           const prediction=buildPrediction({
+            ...(insightValidationBySport.get(row.sport) ?? { model_validation_ready: false }),
             home_team:row.home,away_team:row.away,
             home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:insightFootballVersion,football_boosting_probabilities:boostingProbabilities
@@ -2581,8 +2767,6 @@ export default {
           if(!prediction)return[];
           return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];
         }).slice(0,12);
-        const state=Object.fromEntries(modelStateRows.map(row=>[row.key,row.value]));
-        let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const rawSelectedValidation=sport==="all"?null:validationBySport[sport]||null;
         const validationSampleCount=rawSelectedValidation?.sampleCount??0;
         const validationMinimumSampleCount=VALIDATION_MINIMUM_SAMPLE_COUNT;
@@ -2606,7 +2790,7 @@ export default {
     if (url.pathname === "/api/intelligence/football-predictions" && request.method === "POST") {
       try {
         const body = await request.json() as { matches?: Array<{ id?: string; home?: string; away?: string; kickoff?: string }> };
-        const requested = Array.isArray(body.matches) ? body.matches.slice(0, 50) : [];
+        const requested = Array.isArray(body.matches) ? body.matches.slice(0, 10) : [];
         const matches = requested.flatMap((match, index) => {
           const home = String(match.home ?? "").trim().slice(0, 120);
           const away = String(match.away ?? "").trim().slice(0, 120);
@@ -2620,19 +2804,23 @@ export default {
         const activeVersion = await loadActiveFootballModelVersion(env);
         const artifact = await loadFootballBoostingArtifact(env);
         const history = await loadFootballHistoryForTeams(env, matches.flatMap(match => [match.home, match.away]), new Date().toISOString());
+        const historyIndex = buildFootballBoostingHistoryIndex(history);
         let ratings: Array<{ team: string; rating: number; matches: number }> = [];
         if (env.NEON_DATABASE_URL) {
           try { ratings = await loadNeonRatings(env.NEON_DATABASE_URL, "football", 2000); }
           catch (error) { console.warn("Football batch prediction strength features unavailable", String(error)); }
         }
+        const validationContext = await loadSportPredictionValidation(env, "football");
         const predictions = matches.map(match => {
           const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.home));
           const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.away));
           const probabilities = footballBoostingProbabilities(
             artifact, history, match.home, match.away, match.kickoff,
-            homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches
+            homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches,
+            historyIndex
           );
           const prediction = buildPrediction({
+            ...validationContext,
             sport: "football", status: "scheduled", home_team: match.home, away_team: match.away,
             start_time: match.kickoff, football_model_version: activeVersion,
             football_boosting_probabilities: probabilities
@@ -2682,8 +2870,9 @@ export default {
           home_score: Number(row.homeScore), away_score: Number(row.awayScore), starts_at: row.startsAt }));
         const homeHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(home) || teamIdentity(row.away_team) === teamIdentity(home));
         const awayHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(away) || teamIdentity(row.away_team) === teamIdentity(away));
-        const homeFeatures = deriveTeamMatchFeatures(historical, home, "home", before);
-        const awayFeatures = deriveTeamMatchFeatures(historical, away, "away", before);
+        const matchHistoryIndex = buildTeamMatchFeatureIndex(historical);
+        const homeFeatures = deriveTeamMatchFeaturesFromIndex(matchHistoryIndex, home, "home", before);
+        const awayFeatures = deriveTeamMatchFeaturesFromIndex(matchHistoryIndex, away, "away", before);
         const formFor = (team: string) => historical.filter(row => teamIdentity(row.home_team) === teamIdentity(team) || teamIdentity(row.away_team) === teamIdentity(team))
           .sort((a,b) => Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,5).reverse().map(row => {
             const isHome = teamIdentity(row.home_team) === teamIdentity(team);
@@ -2701,7 +2890,9 @@ export default {
               homeRating ? Number(homeRating.rating) : undefined,awayRating ? Number(awayRating.rating) : undefined,
               homeRating ? Number(homeRating.matches) : undefined,awayRating ? Number(awayRating.matches) : undefined)
           : null;
+        const validationContext = await loadSportPredictionValidation(env, sport);
         const prediction = homeFeatures && awayFeatures ? buildPrediction({
+          ...validationContext,
           home_team: home, away_team: away, status: "scheduled", start_time: before,
           home_form: formFor(home), away_form: formFor(away),
           home_elo_rating: homeRating ? Number(homeRating.rating) : undefined,
@@ -2748,9 +2939,10 @@ export default {
         return Response.json({ error: "Aucun modèle spécialisé pour ce sport." }, { status: 400, headers: JSON_HEADERS });
       }
       const allSports = requestedSport === "all";
-      const selectedSport = requestedSport && !allSports ? requestedSport : "";
+      // The default status page is M Football, not an unfiltered/legacy model.
+      const selectedSport = allSports ? "" : (requestedSport || "football");
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
-      const statusCacheKey = "m-sports:status:v2:" + (requestedSport || "football");
+      const statusCacheKey = "m-sports:status:v3:" + (requestedSport || "football");
       const forceRefresh = url.searchParams.get("refresh") === "1";
       const cachedStatus = await env.CACHE.get(statusCacheKey);
       if (cachedStatus && !forceRefresh) return new Response(cachedStatus, { headers: JSON_HEADERS });
@@ -2784,15 +2976,41 @@ export default {
               return parsed;
             } catch { return {}; }
           })();
-          const versionMatches = !selectedSport || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
-          const latestRun = overview.latestRun;
-          const recentRuns = overview.recentRuns;
-          const sampleCount = allSports || !versionMatches ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
-          const trainCount = allSports || !versionMatches ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
-          const validationCount = allSports || !versionMatches ? 0 : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
-          const accuracyValue = allSports || !versionMatches ? null : keyFor("accuracy_pct");
-          const brierValue = allSports || !versionMatches ? null : keyFor("brier_score");
-          const trainedAt = allSports || !versionMatches ? null : keyFor("trained_at") || latestRun?.completedAt || null;
+          const versionMatches = allSports || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
+          const selectedValidation = !allSports && selectedSport
+            ? validationBySport[selectedSport] as { sampleCount?: number; accuracyPct?: number; baselineAccuracyPct?: number; balancedAccuracyPct?: number; brierScore?: number } | undefined
+            : undefined;
+          let footballCandidate: Record<string, unknown> | null = null;
+          if (selectedSport === "football") {
+            try {
+              const parsed = JSON.parse(state.candidate_boosting_football_catboost_elo_blend || "{}");
+              if (parsed && typeof parsed === "object") footballCandidate = parsed as Record<string, unknown>;
+            } catch { footballCandidate = null; }
+          }
+          const candidateTrainRows = Number(footballCandidate?.trainingRows ?? 0);
+          const candidateCalibrationRows = Number(footballCandidate?.calibrationRows ?? 0);
+          const candidateValidationRows = Number(footballCandidate?.validationRows ?? selectedValidation?.sampleCount ?? 0);
+          const candidateSampleRows = candidateTrainRows + candidateCalibrationRows + candidateValidationRows;
+          const baseLatestRun = overview.latestRun;
+          const latestRun = footballCandidate ? {
+            id: "catboost-" + String(footballCandidate.trainedAt || keyFor("trained_at") || "active"),
+            source: "CatBoost + prior Elo · archive Neon",
+            startedAt: footballCandidate.trainedAt || keyFor("trained_at") || null,
+            completedAt: footballCandidate.trainedAt || keyFor("trained_at") || null,
+            sampleCount: candidateSampleRows || candidateValidationRows,
+            trainCount: candidateTrainRows,
+            validationCount: candidateValidationRows,
+            accuracyPct: Number(footballCandidate.accuracyPct ?? selectedValidation?.accuracyPct ?? 0),
+            brierScore: Number(footballCandidate.brierScore ?? selectedValidation?.brierScore ?? 0),
+            status: footballCandidate.productionEligible === true ? "completed" : "not_promoted"
+          } : baseLatestRun;
+          const recentRuns = footballCandidate ? [latestRun] : overview.recentRuns;
+          const sampleCount = allSports || !versionMatches ? null : candidateSampleRows || Number(selectedValidation?.sampleCount || keyFor("sample_count") || latestRun?.sampleCount || 0);
+          const trainCount = allSports || !versionMatches ? null : candidateTrainRows || Number(keyFor("train_count") || latestRun?.trainCount || 0);
+          const validationCount = allSports || !versionMatches ? 0 : Number(selectedValidation?.sampleCount || candidateValidationRows || keyFor("validation_count") || latestRun?.validationCount || 0);
+          const accuracyValue = allSports || !versionMatches ? null : selectedValidation?.accuracyPct ?? keyFor("accuracy_pct");
+          const brierValue = allSports || !versionMatches ? null : selectedValidation?.brierScore ?? keyFor("brier_score");
+          const trainedAt = allSports || !versionMatches ? null : footballCandidate?.trainedAt || keyFor("trained_at") || latestRun?.completedAt || null;
           const statusBody = {
             sport: allSports ? "all" : selectedSport || "football",
             model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
@@ -2802,8 +3020,8 @@ export default {
             status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
             sampleCount, trainCount, validationCount,
             accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
-            baselineAccuracyPct: allSports || !versionMatches || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
-            balancedAccuracyPct: allSports || !versionMatches || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
+            baselineAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.baselineAccuracyPct ?? keyFor("baseline_accuracy_pct") ?? 0),
+            balancedAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.balancedAccuracyPct ?? keyFor("balanced_accuracy_pct") ?? 0),
             validationBySport,
             brierScore: brierValue ? Number(brierValue) : allSports ? null : latestRun?.brierScore ?? null,
             teamCount: overview.teamCount,
@@ -2816,7 +3034,7 @@ export default {
             latestRun, recentRuns, trainingDataBySport: overview.trainingDataBySport,
             contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
-            activeFactors: ["force historique pré-match (variable complémentaire)", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+            activeFactors: ["prior de force historique Elo pondéré, sans fallback", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
             bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
@@ -2830,6 +3048,7 @@ export default {
             console.warn("M Sports status using D1 after Neon read failure", String(error));
           }
         }
+        if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active; serving last successful model status if available.");
         const loadTrainingCoverage = async () => {
           const cacheKey = "m-sports:data-coverage:v2";
           const cached = await env.CACHE.get(cacheKey);
@@ -2843,7 +3062,7 @@ export default {
         };
         const runSelect = "SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ";
         const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, trainingDataBySport] = await Promise.all([
-          env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
+          env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{key:string;value:string;updatedAt:string}>(),
           selectedSport
             ? env.DB.prepare(runSelect + "WHERE source LIKE ? ORDER BY started_at DESC LIMIT 1").bind(selectedSport + " ·%").first()
             : allSports ? Promise.resolve(null) : env.DB.prepare(runSelect + "ORDER BY started_at DESC LIMIT 1").first(),
@@ -3274,10 +3493,36 @@ export default {
         // If every upstream feed is empty or unavailable, widen the local snapshot
         // to seven days so a temporary outage does not leave the whole screen blank.
         const rangeEnd = new Date(parsedDate.getTime() + 7 * 86400000).toISOString().slice(0, 10);
-        const stored = await env.DB.prepare(
-          "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
-        ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
-        liveMatches = (stored.results ?? []).map((row) => ({
+        let storedRows: FeedMatch[] = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            storedRows = await sql`SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider,
+              f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo,
+              a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition
+              FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id
+              LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id
+              WHERE f.sport_id = ${sport} AND f.starts_at >= ${date + "T00:00:00"}
+                AND f.starts_at < ${rangeEnd + "T00:00:00"} ORDER BY f.starts_at LIMIT 100` as unknown as FeedMatch[];
+          } catch (error) {
+            console.warn("Neon match snapshot unavailable", sport, String(error));
+          }
+        }
+        if (!storedRows.length && !(await isD1DailyQuotaPaused(env))) {
+          try {
+            const stored = await env.DB.prepare(
+              "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
+            ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
+            storedRows = stored.results ?? [];
+          } catch (error) {
+            if (await pauseD1ForDailyReadQuota(env, error)) {
+              console.warn("D1 match snapshot skipped; no durable snapshot available until quota reset", sport);
+            } else {
+              console.warn("D1 match snapshot unavailable", sport, String(error));
+            }
+          }
+        }
+        liveMatches = storedRows.map((row) => ({
           ...row,
           id: row.provider_fixture_id ?? row.id,
           start_time: row.starts_at,
@@ -3433,8 +3678,9 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
         VALUES (${record.id},${record.analysisDate},${record.sport},${record.provider},${record.matchCount},${record.analysisText},${record.generatedAt})
         ON CONFLICT (analysis_date,sport) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,match_count=EXCLUDED.match_count,analysis_text=EXCLUDED.analysis_text,generated_at=EXCLUDED.generated_at`;
     },
-    d1Mirror: async () => { await mutation.run(); },
+    d1Mirror: async () => { if (!(await isD1DailyQuotaPaused(env))) await mutation.run(); },
     onMirrorFailure: async error => {
+      if (await pauseD1ForDailyReadQuota(env, error)) return;
       if (!isTransientDatabaseFailure(error)) throw error;
       console.warn("D1 daily analysis mirror deferred; queued for replay", String(error));
       await journalFallback();
@@ -3449,33 +3695,39 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
   const uniqueIds = [...new Set(ids.filter(Boolean))];
   if (!uniqueIds.length) return;
-  // D1 tombstones are written first so they remain available to filter Neon
-  // results even if Neon is temporarily unreachable.
-  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
-    const chunk = uniqueIds.slice(offset, offset + 50);
-    const placeholders = chunk.map(() => "?").join(",");
-    await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-      SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
-      .bind(reason, ...chunk).run();
-  }
+  let neonCommitted = false;
   if (includeNeon && env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     await sql`INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
       SELECT event_key,id,NOW(),${reason} FROM sport_notifications
       WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(uniqueIds)}::jsonb))
       ON CONFLICT (event_key) DO NOTHING`;
+    neonCommitted = true;
+  }
+  // Mirror tombstones to D1 only after Neon has committed. A free-tier read
+  // quota failure must not make the delete action appear unsuccessful.
+  if (neonCommitted && await isD1DailyQuotaPaused(env)) return;
+  try {
+    for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+      const chunk = uniqueIds.slice(offset, offset + 50);
+      const placeholders = chunk.map(() => "?").join(",");
+      await env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+        SELECT event_key,id,CURRENT_TIMESTAMP,? FROM sport_notifications WHERE id IN (${placeholders})`)
+        .bind(reason, ...chunk).run();
+    }
+  } catch (error) {
+    if (!neonCommitted || !(await pauseD1ForDailyReadQuota(env, error))) throw error;
   }
 }
 
 async function isSportNotificationTombstoned(env: Env, eventKey: string): Promise<boolean> {
-  const d1 = await env.DB.prepare("SELECT 1 AS found FROM notification_tombstones WHERE event_key = ? LIMIT 1").bind(eventKey).first<{found:number}>();
-  if (d1) return true;
   if (env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     const rows = await sql`SELECT 1 AS found FROM notification_tombstones WHERE event_key = ${eventKey} LIMIT 1`;
     if (rows.length) return true;
+    return false;
   }
-  return false;
+  return Boolean(await env.DB.prepare("SELECT 1 AS found FROM notification_tombstones WHERE event_key = ? LIMIT 1").bind(eventKey).first<{found:number}>());
 }
 
 /** Expire only parseable timestamps; tombstone and delete are atomic per database. */
@@ -3544,8 +3796,9 @@ async function storeSportNotification(env: Env, sport: string, eventKey: string,
           ON CONFLICT (event_key) DO NOTHING RETURNING id`;
         return rows.length > 0;
       },
-      d1Mirror: async () => { await mutation.run(); },
+      d1Mirror: async () => { if (!(await isD1DailyQuotaPaused(env))) await mutation.run(); },
       onMirrorFailure: async error => {
+        if (await pauseD1ForDailyReadQuota(env, error)) return;
         if (!isTransientDatabaseFailure(error)) throw error;
         console.warn("D1 notification mirror deferred; journaled for replay", String(error));
         await journalFallback();
@@ -3644,6 +3897,7 @@ async function syncLiveEvents(env: Env) {
       }
       await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
     } catch (error) {
+      if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Sports event sync failed", sport, error);
     }
   }
@@ -3727,19 +3981,39 @@ async function generateDailyAnalyses(env: Env) {
         await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:status,generatedAt:new Date().toISOString()});
         continue;
       }
-      const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
-      const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      let ratingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+      if (env.NEON_DATABASE_URL) {
+        try {
+          const neonRatings = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 1500);
+          ratingRows = neonRatings.map(row => ({ team_name: row.team, rating: row.rating, matches: row.matches }));
+        } catch (error) {
+          console.warn("Daily analysis Neon ratings unavailable", sport, String(error));
+        }
+      }
+      if (!ratingRows.length && !(await isD1DailyQuotaPaused(env))) {
+        try {
+          const legacyRatings = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
+          ratingRows = legacyRatings.results ?? [];
+        } catch (error) {
+          if (await pauseD1ForDailyReadQuota(env, error)) console.warn("Daily analysis D1 ratings fallback paused", sport);
+          else throw error;
+        }
+      }
+      const ratingFor = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
       const dailyFootballVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
       const dailyFootballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
       const dailyFootballHistory = sport === "football"
         ? await loadFootballHistoryForTeams(env,upcoming.flatMap(match=>{const t=feedTeams(match);return [t.home,t.away];}),new Date().toISOString()) : [];
+      const dailyFootballHistoryIndex = sport === "football" ? buildFootballBoostingHistoryIndex(dailyFootballHistory) : undefined;
+      const dailyValidationContext = await loadSportPredictionValidation(env, sport);
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
         const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
         const boostingProbabilities = sport === "football"
           ? footballBoostingProbabilities(dailyFootballArtifact,dailyFootballHistory,teams.home,teams.away,kickoff,
-              home?.rating,away?.rating,home?.matches,away?.matches) : null;
+              home?.rating,away?.rating,home?.matches,away?.matches,dailyFootballHistoryIndex) : null;
         const prediction = buildPrediction({
+          ...dailyValidationContext,
           ...match, sport, home_team: teams.home, away_team: teams.away,
           home_elo_rating: home?.rating, away_elo_rating: away?.rating,
           home_elo_matches: home?.matches, away_elo_matches: away?.matches,
@@ -4071,7 +4345,14 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
         }
         await sql.transaction(queries);
       }
-      for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+      if (await isD1DailyQuotaPaused(env)) {
+        console.warn("D1 provider fixture mirror paused; Neon remains authoritative", sport, provider);
+      } else try {
+        for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
+      } catch (mirrorError) {
+        if (!(await pauseD1ForDailyReadQuota(env, mirrorError))) throw mirrorError;
+        console.warn("Neon provider fixture data is committed; D1 mirror deferred until quota reset", sport, provider);
+      }
     } catch (error) {
       if (!isTransientDatabaseFailure(error)) throw error;
       console.warn("Neon provider fixture write unavailable; persisting D1 fallback journal",sport,provider,String(error));
@@ -4221,6 +4502,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         }
       }
     } catch (error) {
+      if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
       await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
@@ -4718,7 +5000,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   console.log("Neon M Sports training", selectedSport, result.status, result.sampleCount, result.validationCount);
   await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
-  await env.CACHE.delete("m-sports:status:v2:" + selectedSport).catch(() => undefined);
+  await Promise.all([env.CACHE.delete("m-sports:status:v2:" + selectedSport), env.CACHE.delete("m-sports:status:v3:" + selectedSport)]).catch(() => undefined);
   if (selectedSport === "football") await env.CACHE.delete("m-sports:football:active-model-version:v1").catch(() => undefined);
 }
 
@@ -4838,8 +5120,20 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
 
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
+    const now = Date.now();
+    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const pausedUntil = Math.max(storedPause, cachedPause);
+    if (pausedUntil > now) {
+      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+      const current = await this.ctx.storage.getAlarm();
+      if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
+      return pausedUntil;
+    }
+    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
     const current = await this.ctx.storage.getAlarm();
-    const decision = ensureNearTermSchedulerAlarm(current, Date.now());
+    const decision = ensureNearTermSchedulerAlarm(current, now);
     if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
     return decision.alarmAt;
   }
@@ -4850,6 +5144,16 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
+    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const pausedUntil = Math.max(storedPause, cachedPause);
+    if (pausedUntil > now.getTime()) {
+      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+      await this.ctx.storage.setAlarm(pausedUntil);
+      return;
+    }
+    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
     try {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
@@ -4963,10 +5267,23 @@ export class SportsScheduler extends DurableObject<Env> {
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
-      console.error("Myteck Sport scheduler alarm failed", error);
+      if (await pauseD1ForDailyReadQuota(this.env, error)) {
+        const resumeAt = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+        await this.ctx.storage.put("d1-daily-read-limit-paused-until", resumeAt);
+        await this.ctx.storage.setAlarm(resumeAt);
+      } else {
+        console.error("Myteck Sport scheduler alarm failed", error);
+      }
     } finally {
-      const next = Math.floor(Date.now() / 60000 + 1) * 60000;
-      await this.ctx.storage.setAlarm(next);
+      const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+      const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+      const pausedUntil = Math.max(storedPause, cachedPause);
+      if (pausedUntil > Date.now()) {
+        await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+        await this.ctx.storage.setAlarm(pausedUntil);
+      } else {
+        await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);
+      }
     }
   }
 }

@@ -38,9 +38,49 @@ function average(rows: Result[], field: "won" | "scored" | "conceded"): number {
   return rows.length ? rows.reduce((sum, row) => sum + row[field], 0) / rows.length : 0;
 }
 
-/** Derive strictly pre-match, team-specific form and scoring features from verified completed fixtures. */
-export function deriveTeamMatchFeatures(
-  fixtures: HistoricalTeamMatch[],
+export type TeamMatchFeatureIndex = Map<string, Result[]>;
+
+/** Index verified results once so a multi-match page does not rescan the archive for every team. */
+export function buildTeamMatchFeatureIndex(fixtures: HistoricalTeamMatch[]): TeamMatchFeatureIndex {
+  const index: TeamMatchFeatureIndex = new Map();
+  const seenByTeam = new Map<string, Set<string>>();
+  const scoreScale: Record<string, number> = {
+    football: 2, hockey: 2, baseball: 3, basketball: 15, rugby: 12, cricket: 40
+  };
+  const add = (identity: string, key: string, row: Result) => {
+    if (!identity) return;
+    const seen = seenByTeam.get(identity) ?? new Set<string>();
+    if (seen.has(key)) return;
+    seen.add(key);
+    seenByTeam.set(identity, seen);
+    const rows = index.get(identity) ?? [];
+    rows.push(row);
+    index.set(identity, rows);
+  };
+  for (const fixture of fixtures) {
+    const at = Date.parse(fixture.starts_at);
+    if (!Number.isFinite(at) || !Number.isInteger(fixture.home_score) ||
+      !Number.isInteger(fixture.away_score) || fixture.home_score < 0 || fixture.away_score < 0) continue;
+    const homeIdentity = teamIdentity(fixture.home_team);
+    const awayIdentity = teamIdentity(fixture.away_team);
+    if (!homeIdentity || !awayIdentity || homeIdentity === awayIdentity) continue;
+    const homeKey = [fixture.sport, at, awayIdentity].join("|");
+    const awayKey = [fixture.sport, at, homeIdentity].join("|");
+    const scale = scoreScale[fixture.sport.toLowerCase()];
+    const homeDiff = scale ? Math.max(-1, Math.min(1, (fixture.home_score - fixture.away_score) / scale)) : 0;
+    const awayDiff = scale ? Math.max(-1, Math.min(1, (fixture.away_score - fixture.home_score) / scale)) : 0;
+    add(homeIdentity, homeKey, { at, won: fixture.home_score > fixture.away_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0,
+      scored: fixture.home_score, conceded: fixture.away_score, home: true, normalizedScoreDiff: homeDiff });
+    add(awayIdentity, awayKey, { at, won: fixture.away_score > fixture.home_score ? 1 : fixture.away_score === fixture.home_score ? 0.5 : 0,
+      scored: fixture.away_score, conceded: fixture.home_score, home: false, normalizedScoreDiff: awayDiff });
+  }
+  for (const rows of index.values()) rows.sort((a, b) => b.at - a.at);
+  return index;
+}
+
+/** Derive strictly pre-match, team-specific form and scoring features from an existing index. */
+export function deriveTeamMatchFeaturesFromIndex(
+  index: TeamMatchFeatureIndex,
   teamName: string,
   venue: "home" | "away",
   before: string
@@ -48,32 +88,7 @@ export function deriveTeamMatchFeatures(
   const identity = teamIdentity(teamName);
   const cutoff = Date.parse(before);
   if (!identity || !Number.isFinite(cutoff)) return null;
-  const seen = new Set<string>();
-  const rows: Result[] = [];
-  for (const fixture of fixtures) {
-    const at = Date.parse(fixture.starts_at);
-    if (!Number.isFinite(at) || at >= cutoff || !Number.isInteger(fixture.home_score) ||
-      !Number.isInteger(fixture.away_score) || fixture.home_score < 0 || fixture.away_score < 0) continue;
-    const isHome = teamIdentity(fixture.home_team) === identity;
-    const isAway = teamIdentity(fixture.away_team) === identity;
-    if (!isHome && !isAway) continue;
-    const other = isHome ? fixture.away_team : fixture.home_team;
-    const key = [fixture.sport, Math.min(at, cutoff), identity, teamIdentity(other)].join("|");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const scored = isHome ? fixture.home_score : fixture.away_score;
-    const conceded = isHome ? fixture.away_score : fixture.home_score;
-    // Raw score margins are not comparable across sports (e.g. basketball vs football).
-    // Normalize by discipline and ignore score margins where they are not meaningful.
-    const sport = fixture.sport.toLowerCase();
-    const scoreScale: Record<string, number> = {
-      football: 2, hockey: 2, baseball: 3, basketball: 15, rugby: 12, cricket: 40
-    };
-    const scale = scoreScale[sport];
-    const normalizedScoreDiff = scale ? Math.max(-1, Math.min(1, (scored - conceded) / scale)) : 0;
-    rows.push({ at, won: scored > conceded ? 1 : scored === conceded ? 0.5 : 0, scored, conceded, home: isHome, normalizedScoreDiff });
-  }
-  rows.sort((a, b) => b.at - a.at);
+  const rows = (index.get(identity) ?? []).filter(row => row.at < cutoff);
   if (!rows.length) return null;
   const last5 = rows.slice(0, 5), last10 = rows.slice(0, 10), last15 = rows.slice(0, 15);
   const venueRows = rows.filter(row => venue === "home" ? row.home : !row.home).slice(0, 10);
@@ -100,6 +115,16 @@ export function deriveTeamMatchFeatures(
       last10.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last10.length * 0.3 +
       last15.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last15.length * 0.2
   };
+}
+
+/** Convenience wrapper for single-team callers. */
+export function deriveTeamMatchFeatures(
+  fixtures: HistoricalTeamMatch[],
+  teamName: string,
+  venue: "home" | "away",
+  before: string
+): TeamMatchFeatures | null {
+  return deriveTeamMatchFeaturesFromIndex(buildTeamMatchFeatureIndex(fixtures), teamName, venue, before);
 }
 
 /** Convert observed form, scoring balance and venue performance into a bounded Elo-point adjustment. */

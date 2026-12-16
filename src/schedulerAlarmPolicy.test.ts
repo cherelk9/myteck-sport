@@ -15,3 +15,18 @@ describe("durable scheduler alarm recovery", () => {
     expect(ensureNearTermSchedulerAlarm(150000, 120001)).toEqual({ alarmAt: 150000, reset: false });
   });
 });
+
+ 
+describe("D1 daily read-quota circuit breaker", () => {
+  it("recognizes the explicit Cloudflare daily read limit without matching generic D1 errors", async () => {
+    const { isD1DailyReadLimitError } = await import("./schedulerAlarmPolicy");
+    expect(isD1DailyReadLimitError(new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit."))).toBe(true);
+    expect(isD1DailyReadLimitError(new Error("D1_ERROR: no such table: fixtures"))).toBe(false);
+  });
+
+  it("resumes shortly after the next UTC midnight", async () => {
+    const { nextUtcMidnightWithBuffer } = await import("./schedulerAlarmPolicy");
+    expect(nextUtcMidnightWithBuffer(new Date("2026-12-16T19:15:00.000Z"))).toBe(Date.parse("2026-12-17T00:00:30.000Z"));
+    expect(nextUtcMidnightWithBuffer(new Date("2026-12-31T23:59:59.000Z"))).toBe(Date.parse("2027-01-01T00:00:30.000Z"));
+  });
+});

@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { buildPrediction } from "./predictions";
+
+const baseFootballMatch = {
+  sport: "football",
+  status: "scheduled",
+  home_team: "Manchester City",
+  away_team: "Arsenal",
+  start_time: "2026-12-20T15:00:00.000Z",
+  home_elo_rating: 1600,
+  away_elo_rating: 1550,
+  home_elo_matches: 25,
+  away_elo_matches: 22,
+  football_model_version: "m-football 2.0.0",
+  football_boosting_probabilities: [0.27, 0.31, 0.42],
+  model_validation_ready: true,
+  model_validation_sample_count: 23112,
+  model_validation_accuracy_pct: 46.9886,
+  model_validation_baseline_accuracy_pct: 52.5138,
+  model_validation_balanced_accuracy_pct: 46.6683,
+  model_validation_baseline_balanced_accuracy_pct: 44.1765,
+  model_validation_brier_score: 0.610247
+};
+
+describe("prediction confidence from version-matched model validation", () => {
+  it("uses balanced accuracy improvement when overall football accuracy trades off for draw detection", () => {
+    const prediction = buildPrediction(baseFootballMatch, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.confidence).toBe("modérée");
+    expect(prediction?.explanation).toContain("précision équilibrée 46.6683 %");
+    expect(prediction?.explanation).toContain("confiance est donc plafonnée à modérée");
+  });
+
+  it("does not claim validation when the current model version is not validated", () => {
+    const prediction = buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.confidence).toBe("faible");
+    expect(prediction?.explanation).toContain("Confiance plafonnée");
+  });
+
+  it("can show good confidence when accuracy and calibration both beat the baseline", () => {
+    const prediction = buildPrediction({
+      ...baseFootballMatch,
+      model_validation_accuracy_pct: 56,
+      model_validation_baseline_accuracy_pct: 52,
+      model_validation_brier_score: 0.57
+    }, "football");
+    expect(prediction?.confidence).toBe("bonne");
+  });
+});

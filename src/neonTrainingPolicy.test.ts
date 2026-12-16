@@ -22,3 +22,20 @@ describe("Neon-only M Sports training policy", () => {
     });
   });
 });
+
+
+import { decodeNeonModelStateValue } from "./neonSportsLearning";
+
+describe("Neon model-state scalar decoding", () => {
+  it("decodes JSON-encoded strings written by the Python trainer", () => {
+    expect(decodeNeonModelStateValue('"m-football 2.0.0"')).toBe("m-football 2.0.0");
+    expect(decodeNeonModelStateValue('"completed"')).toBe("completed");
+    expect(decodeNeonModelStateValue('"2026-12-16T14:10:34.179064+00:00"')).toBe("2026-12-16T14:10:34.179064+00:00");
+  });
+
+  it("preserves ordinary strings and JSON objects used for structured metrics", () => {
+    expect(decodeNeonModelStateValue("m-basketball 1.2.0")).toBe("m-basketball 1.2.0");
+    expect(decodeNeonModelStateValue('{"football":{"sampleCount":23112}}')).toBe('{"football":{"sampleCount":23112}}');
+    expect(decodeNeonModelStateValue("")).toBe("");
+  });
+});

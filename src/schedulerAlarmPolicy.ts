@@ -8,3 +8,15 @@ export function ensureNearTermSchedulerAlarm(currentAlarm: number | null, now: n
   }
   return { alarmAt: currentAlarm, reset: false };
 }
+
+
+/** Detect Cloudflare's hard daily D1 read-quota response (not generic SQL errors). */
+export function isD1DailyReadLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /D1_ERROR.*daily row read limit|exceeded D1's free tier daily row read limit|daily row read limit/i.test(message);
+}
+
+/** Resume scheduler work shortly after the free-tier D1 quota resets at 00:00 UTC. */
+export function nextUtcMidnightWithBuffer(now: Date): number {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) + 30_000;
+}

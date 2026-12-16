@@ -1512,18 +1512,28 @@ export default function App() {
       for (const match of matches) delete next[match.id];
       return next;
     });
-    void fetch("/api/intelligence/football-predictions",{
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({matches}),signal:controller.signal,cache:"no-store"
-    }).then(async response => {
-      const payload = await response.json() as {predictions?:Array<{id:string;prediction:FootballPrediction}>;error?:string};
-      if (!response.ok) throw new Error(payload.error || "Pronostics CatBoost indisponibles.");
-      const next:Record<string,FootballPrediction> = {};
-      for (const row of payload.predictions ?? []) if (row?.id && row.prediction) next[row.id] = row.prediction;
-      if (!controller.signal.aborted) setFootballPredictions(previous=>({...previous,...next}));
-    }).catch(error => {
-      if (!controller.signal.aborted) console.warn("Football CatBoost predictions unavailable",error);
-    });
+    void (async () => {
+      // Keep each Worker request below the CatBoost CPU budget while still
+      // covering every visible/upcoming fixture in this 50-match window.
+      for (let offset = 0; offset < matches.length; offset += 10) {
+        if (controller.signal.aborted) return;
+        const chunk = matches.slice(offset, offset + 10);
+        try {
+          const response = await fetch("/api/intelligence/football-predictions",{
+            method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({matches:chunk}),signal:controller.signal,cache:"no-store"
+          });
+          const payload = await response.json() as {predictions?:Array<{id:string;prediction:FootballPrediction}>;error?:string};
+          if (!response.ok) throw new Error(payload.error || "Pronostics CatBoost indisponibles.");
+          const next:Record<string,FootballPrediction> = {};
+          for (const row of payload.predictions ?? []) if (row?.id && row.prediction) next[row.id] = row.prediction;
+          if (!controller.signal.aborted) setFootballPredictions(previous=>({...previous,...next}));
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          console.warn("Football CatBoost prediction batch unavailable", {offset, error});
+        }
+      }
+    })();
     return () => controller.abort();
   }, [online,upcomingMatches,filteredShown]);
 

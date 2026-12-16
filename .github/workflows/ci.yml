@@ -36,6 +36,9 @@ jobs:
         run: npm install --package-lock-only --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Install locked dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Python model-state serialization tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Type check
         run: npm run check
       - name: Tests
@@ -127,8 +130,8 @@ jobs:
             const model = data.models?.find(item => item.sport === sport);
             if (!model || model.modelName !== expectedName) throw new Error(`${sport} is not routed to ${expectedName}`);
             if (!model.algorithm) throw new Error(`${sport} model algorithm metadata is missing`);
-            if (model.validationReady && (model.validationSampleCount < 100 || model.accuracyPct == null)) throw new Error(`${sport} published validation metrics without a sufficient holdout`);
-            if (!model.validationReady && model.trainingStatus === "trained") throw new Error(`${sport} claims to be trained without current-version validation`);
-            console.log(`${model.modelName}: ${model.trainingStatus || "status pending"} · ${model.validationSampleCount} validation matches`);
+            if (!model.validationReady || model.validationSampleCount < 100 || model.accuracyPct == null) throw new Error(sport + " is missing current-version validation data");
+            if (sport === "football" && (model.version !== "2.0.0" || model.trainingStatus !== "completed")) throw new Error("M Football CatBoost artifact metadata is not current or completed");
+            console.log(model.modelName + ": " + (model.trainingStatus || "status pending") + " · " + model.validationSampleCount + " validation matches · " + model.accuracyPct + "% accuracy");
           }
           NODE

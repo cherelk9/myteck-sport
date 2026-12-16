@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Train real XGBoost, LightGBM and CatBoost football candidates from Neon history.
+"""Train and evaluate football boosting candidates from Neon history.
 
-This workflow is deliberately evaluation-only: it never changes the production
-model version or writes to D1. Features for each match use past matches only.
+The script publishes the calibrated CatBoost ensemble plus its auxiliary Elo
+prior only when the chronological holdout gate passes. It writes model metadata
+and the artifact to Neon, never to D1. Every feature uses past matches only.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import tempfile
 import warnings
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+
+from model_state_serialization import serialize_state_value
 
 import numpy as np
 import pandas as pd
@@ -200,13 +203,15 @@ def elo_baseline(rows):
     return np.asarray(output)
 
 def persist(conn, key, value):
+    # Keep scalar strings plain; JSON-encoding them adds literal quotes and
+    # breaks exact model-version/status comparisons in the Worker.
+    serialized = serialize_state_value(value)
     conn.execute(
         """INSERT INTO m_sports_model_state(state_key,state_value,updated_at)
            VALUES (%s,%s,%s)
            ON CONFLICT(state_key) DO UPDATE SET
              state_value=EXCLUDED.state_value, updated_at=EXCLUDED.updated_at""",
-        (key, json.dumps(value, separators=(",", ":"), allow_nan=False),
-         datetime.now(timezone.utc).isoformat()),
+        (key, serialized, datetime.now(timezone.utc).isoformat()),
     )
 
 def main():

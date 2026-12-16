@@ -49,44 +49,67 @@ function std(rows: number[]): number {
   const avg = mean(rows, 0);
   return Math.sqrt(mean(rows.map(value => (value - avg) ** 2), 1));
 }
-function resultRows(fixtures: FootballBoostingFixture[], team: string, kickoff: number) {
-  const identity = teamIdentity(team);
-  const seen = new Set<string>();
-  return fixtures.flatMap(fixture => {
+export type FootballBoostingHistoryRow = {
+  at: number;
+  isHome: boolean;
+  points: number;
+  scored: number;
+  conceded: number;
+  draw: number;
+};
+export type FootballBoostingHistoryIndex = Map<string, FootballBoostingHistoryRow[]>;
+
+/**
+ * Index verified historical fixtures once per prediction batch. The old path
+ * rescanned and sorted the entire archive for every match, exhausting Worker CPU
+ * when the UI requested many football fixtures at once.
+ */
+export function buildFootballBoostingHistoryIndex(fixtures: FootballBoostingFixture[]): FootballBoostingHistoryIndex {
+  const index: FootballBoostingHistoryIndex = new Map();
+  const seenByTeam = new Map<string, Set<string>>();
+  const add = (identity: string, key: string, row: FootballBoostingHistoryRow) => {
+    if (!identity) return;
+    const seen = seenByTeam.get(identity) ?? new Set<string>();
+    if (seen.has(key)) return;
+    seen.add(key);
+    seenByTeam.set(identity, seen);
+    const rows = index.get(identity) ?? [];
+    rows.push(row);
+    index.set(identity, rows);
+  };
+  for (const fixture of fixtures) {
     const at = Date.parse(fixture.starts_at);
-    if (!Number.isFinite(at) || at >= kickoff || fixture.home_score < 0 || fixture.away_score < 0 ||
-      !Number.isInteger(fixture.home_score) || !Number.isInteger(fixture.away_score)) return [];
+    if (!Number.isFinite(at) || fixture.home_score < 0 || fixture.away_score < 0 ||
+      !Number.isInteger(fixture.home_score) || !Number.isInteger(fixture.away_score)) continue;
     const homeIdentity = teamIdentity(fixture.home_team);
     const awayIdentity = teamIdentity(fixture.away_team);
-    const isHome = homeIdentity === identity;
-    const isAway = awayIdentity === identity;
-    if (!isHome && !isAway) return [];
+    if (!homeIdentity || !awayIdentity || homeIdentity === awayIdentity) continue;
     const pair = [homeIdentity, awayIdentity].sort().join("|");
     const key = [fixture.sport ?? "football", pair, fixture.starts_at.slice(0, 10)].join("|");
-    if (seen.has(key)) return [];
-    seen.add(key);
-    const scored = isHome ? fixture.home_score : fixture.away_score;
-    const conceded = isHome ? fixture.away_score : fixture.home_score;
-    return [{ at, isHome, points: scored > conceded ? 1 : scored === conceded ? 0.5 : 0,
-      scored, conceded, draw: scored === conceded ? 1 : 0 }];
-  }).sort((a, b) => b.at - a.at);
+    const homePoints = fixture.home_score > fixture.away_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0;
+    const awayPoints = fixture.away_score > fixture.home_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0;
+    const draw = fixture.home_score === fixture.away_score ? 1 : 0;
+    add(homeIdentity, key, { at, isHome: true, points: homePoints, scored: fixture.home_score, conceded: fixture.away_score, draw });
+    add(awayIdentity, key, { at, isHome: false, points: awayPoints, scored: fixture.away_score, conceded: fixture.home_score, draw });
+  }
+  for (const rows of index.values()) rows.sort((a, b) => b.at - a.at);
+  return index;
 }
 
 /** Build exactly the 32 strictly pre-match features used by the Python training pipeline. */
-export function buildFootballBoostingFeatures(input: {
-  fixtures: FootballBoostingFixture[];
-  home: string;
-  away: string;
-  kickoff: string;
-  homeElo?: number;
-  awayElo?: number;
-  homeMatches?: number;
-  awayMatches?: number;
-}): number[] | null {
+export function buildFootballBoostingFeaturesFromIndex(
+  historyIndex: FootballBoostingHistoryIndex,
+  input: {
+    home: string; away: string; kickoff: string;
+    homeElo?: number; awayElo?: number; homeMatches?: number; awayMatches?: number;
+  }
+): number[] | null {
   const kickoff = Date.parse(input.kickoff);
-  if (!Number.isFinite(kickoff) || !input.home.trim() || !input.away.trim()) return null;
-  const home = resultRows(input.fixtures, input.home, kickoff);
-  const away = resultRows(input.fixtures, input.away, kickoff);
+  const homeIdentity = teamIdentity(input.home);
+  const awayIdentity = teamIdentity(input.away);
+  if (!Number.isFinite(kickoff) || !homeIdentity || !awayIdentity || homeIdentity === awayIdentity) return null;
+  const home = (historyIndex.get(homeIdentity) ?? []).filter(row => row.at < kickoff);
+  const away = (historyIndex.get(awayIdentity) ?? []).filter(row => row.at < kickoff);
   if (!home.length || !away.length) return null;
   const h5 = home.slice(0, 5), h10 = home.slice(0, 10);
   const a5 = away.slice(0, 5), a10 = away.slice(0, 10);
@@ -116,6 +139,20 @@ export function buildFootballBoostingFeatures(input: {
   return values.every(Number.isFinite) ? values : null;
 }
 
+export function buildFootballBoostingFeatures(input: {
+  fixtures: FootballBoostingFixture[];
+  home: string;
+  away: string;
+  kickoff: string;
+  homeElo?: number;
+  awayElo?: number;
+  homeMatches?: number;
+  awayMatches?: number;
+}): number[] | null {
+  const historyIndex = buildFootballBoostingHistoryIndex(input.fixtures);
+  return buildFootballBoostingFeaturesFromIndex(historyIndex, input);
+}
+
 function softmax(scores: number[]): number[] {
   const max = Math.max(...scores);
   const exps = scores.map(value => Math.exp(value - max));
@@ -123,31 +160,37 @@ function softmax(scores: number[]): number[] {
   return exps.map(value => value / total);
 }
 function predictOne(model: CatBoostJsonModel, features: number[]): number[] | null {
-  if (!Array.isArray(model.oblivious_trees)) return null;
+  if (!Array.isArray(model.oblivious_trees) || model.oblivious_trees.length === 0) return null;
   const scores = [0, 0, 0];
   for (const tree of model.oblivious_trees) {
     if (!Array.isArray(tree.splits) || !Array.isArray(tree.leaf_values)) return null;
+    if (tree.splits.length > 16) return null;
     let leafIndex = 0;
-    tree.splits.forEach((split, depth) => {
-      const feature = features[split.float_feature_index];
-      if (!Number.isFinite(feature) || !Number.isFinite(split.border)) return;
+    for (let depth = 0; depth < tree.splits.length; depth++) {
+      const split = tree.splits[depth];
+      const featureIndex = split.float_feature_index;
+      if (!Number.isInteger(featureIndex) || featureIndex < 0 || featureIndex >= features.length ||
+        split.split_type && split.split_type !== "FloatFeature" || !Number.isFinite(split.border)) return null;
+      const feature = features[featureIndex];
+      if (!Number.isFinite(feature)) return null;
       if (feature > split.border) leafIndex |= (1 << depth);
-    });
+    }
     const leafCount = 1 << tree.splits.length;
     const leaves = tree.leaf_values;
+    const nestedLeaves = Array.isArray(leaves[0]);
+    if (nestedLeaves ? leaves.length !== leafCount : leaves.length !== leafCount * 3) return null;
     for (let klass = 0; klass < 3; klass++) {
-      const value = Array.isArray(leaves[0])
+      const value = nestedLeaves
         ? Number((leaves as number[][])[leafIndex]?.[klass])
-        : leaves.length === leafCount * 3
-          ? Number((leaves as number[])[leafIndex * 3 + klass])
-          : Number((leaves as number[])[leafIndex * 3 + klass]);
+        : Number((leaves as number[])[leafIndex * 3 + klass]);
       if (!Number.isFinite(value)) return null;
       scores[klass] += value;
     }
   }
   const scale = Number(model.scale_and_bias?.[0] ?? 1);
   const bias = model.scale_and_bias?.[1] ?? [0, 0, 0];
-  return softmax(scores.map((value, index) => value * scale + Number(bias[index] ?? 0)));
+  if (!Number.isFinite(scale) || !Array.isArray(bias) || bias.length !== 3 || bias.some(value => !Number.isFinite(Number(value)))) return null;
+  return softmax(scores.map((value, index) => value * scale + Number(bias[index])));
 }
 
 /** Output order is [away, draw, home], matching the Python training labels. */
@@ -156,10 +199,17 @@ export function predictFootballBoosting(
   features: number[] | null,
   eloProbabilities: number[]
 ): number[] | null {
-  if (!artifact || !features || artifact.schemaVersion !== 1 ||
+  if (!artifact || !Array.isArray(features) || !Array.isArray(artifact.featureNames) || !Array.isArray(artifact.models) || !Array.isArray(eloProbabilities) || artifact.schemaVersion !== 1 ||
     artifact.modelFamily !== "catboost-oblivious-ensemble" ||
-    artifact.featureNames.length !== features.length ||
-    artifact.models.length === 0 || eloProbabilities.length !== 3) return null;
+    features.length !== FOOTBALL_BOOSTING_FEATURES.length ||
+    artifact.featureNames.length !== FOOTBALL_BOOSTING_FEATURES.length ||
+    !FOOTBALL_BOOSTING_FEATURES.every((name, index) => artifact.featureNames[index] === name) ||
+    artifact.models.length === 0 || eloProbabilities.length !== 3 ||
+    !Number.isFinite(Number(artifact.blendWeight)) ||
+    !Array.isArray(artifact.classLogitBias) || artifact.classLogitBias.length !== 3 ||
+    artifact.classLogitBias.some(value => !Number.isFinite(Number(value))) ||
+    eloProbabilities.some(value => !Number.isFinite(value) || value < 0) ||
+    Math.abs(eloProbabilities.reduce((sum, value) => sum + value, 0) - 1) > 1e-5) return null;
   const memberProbabilities = artifact.models.map(model => predictOne(model, features));
   if (memberProbabilities.some(value => value === null)) return null;
   const boosted = [0, 1, 2].map(index =>

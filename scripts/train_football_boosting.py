@@ -390,6 +390,13 @@ def main():
                         for index, member in enumerate(candidates["catboost"]):
                             model_path = os.path.join(temp_dir, f"catboost-{index}.json")
                             member.save_model(model_path, format="json")
+                            # Verify the portable JSON export preserves Python probabilities.
+                            reloaded = CatBoostClassifier()
+                            reloaded.load_model(model_path, format="json")
+                            expected = member.predict_proba(x_test.iloc[:100])
+                            actual = reloaded.predict_proba(x_test.iloc[:100])
+                            if not np.allclose(expected, actual, rtol=1e-6, atol=1e-7):
+                                raise RuntimeError(f"CatBoost JSON export parity failed for member {index}")
                             with open(model_path, "r", encoding="utf-8") as model_file:
                                 exported_models.append(json.load(model_file))
                         artifact = {
@@ -482,6 +489,7 @@ def main():
             report["candidates"]["draw_specialist_ensemble"] = {"status": "failed", "error": str(exc)[:1000]}
         report["completed"] = sum(1 for v in report["candidates"].values() if v.get("status") == "evaluated")
         report["productionArtifactPublished"] = bool(report["candidates"].get("catboost_elo_blend", {}).get("productionEligible", False))
+        report["productionModelChanged"] = report["productionArtifactPublished"]
         report["bestCandidate"] = max(
             (k for k, v in report["candidates"].items() if v.get("status") == "evaluated"),
             key=lambda k: (report["candidates"][k]["balancedAccuracyPct"],

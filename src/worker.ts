@@ -714,6 +714,7 @@ const JSON_HEADERS = {
 };
 
 const D1_DAILY_QUOTA_PAUSE_KEY = "m-sports:d1-daily-read-quota-paused-until";
+const KV_DAILY_QUOTA_PAUSE_STORAGE_KEY = "kv-daily-write-limit-paused-until";
 
 async function pauseD1ForDailyReadQuota(env: Env, error: unknown): Promise<boolean> {
   if (!isD1DailyReadLimitError(error)) return false;
@@ -5174,17 +5175,24 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
     const now = Date.now();
-    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
-    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-    const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
+    const storedD1Pause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedD1Pause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
+    const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
+    const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
+    const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
     if (pausedUntil > now) {
-      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+      if (d1PausedUntil > now) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+      if (kvPausedUntil > now) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
       const current = await this.ctx.storage.getAlarm();
       if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
       return pausedUntil;
     }
-    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
-    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (storedKvPause) await this.ctx.storage.delete(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY);
+    if (cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
+    if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
     const current = await this.ctx.storage.getAlarm();
     const decision = ensureNearTermSchedulerAlarm(current, now);
     if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
@@ -5197,16 +5205,23 @@ export class SportsScheduler extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = new Date();
-    const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
-    const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-    const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
+    const storedD1Pause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+    const cachedD1Pause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+    const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
+    const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
+    const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
+    const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
     if (pausedUntil > now.getTime()) {
-      await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+      if (d1PausedUntil > now.getTime()) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+      if (kvPausedUntil > now.getTime()) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
       await this.ctx.storage.setAlarm(pausedUntil);
       return;
     }
-    if (storedPause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
-    if (cachedPause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (storedKvPause) await this.ctx.storage.delete(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY);
+    if (cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
+    if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
     try {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
@@ -5333,11 +5348,15 @@ export class SportsScheduler extends DurableObject<Env> {
         console.error("Myteck Sport scheduler alarm failed", error);
       }
     } finally {
-      const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
-      const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-      const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
+      const storedD1Pause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
+      const cachedD1Pause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+      const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
+      const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
+      const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
+      const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
       if (pausedUntil > Date.now()) {
-        await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
+        if (d1PausedUntil > Date.now()) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+        if (kvPausedUntil > Date.now()) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
         await this.ctx.storage.setAlarm(pausedUntil);
       } else {
         await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);

@@ -935,6 +935,8 @@ export default {
         }
         let homePerformanceAdjustment = 0;
         let awayPerformanceAdjustment = 0;
+        let homeHistoricalFormAvailable = false;
+        let awayHistoricalFormAvailable = false;
         if (env.NEON_DATABASE_URL && matchData.startTime) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
@@ -960,8 +962,12 @@ export default {
                 ORDER BY starts_at DESC LIMIT 150`
             ]);
             const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
-            homePerformanceAdjustment = teamFeatureRatingAdjustment(deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime));
-            awayPerformanceAdjustment = teamFeatureRatingAdjustment(deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime));
+            const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
+            const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
+            homeHistoricalFormAvailable = homeFeatures !== null;
+            awayHistoricalFormAvailable = awayFeatures !== null;
+            homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
+            awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
           } catch (historyError) {
             if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
           }
@@ -971,7 +977,8 @@ export default {
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches,
-          home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment
+          home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment,
+          home_historical_form_available: homeHistoricalFormAvailable, away_historical_form_available: awayHistoricalFormAvailable
         }, matchData.sport);
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});

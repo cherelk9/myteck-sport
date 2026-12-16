@@ -554,6 +554,69 @@ async function loadFootballHistoryForTeams(
     ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
 }
 
+type PredictionValidationContext = {
+  model_validation_ready: boolean;
+  model_validation_sample_count?: number;
+  model_validation_accuracy_pct?: number;
+  model_validation_baseline_accuracy_pct?: number;
+  model_validation_balanced_accuracy_pct?: number;
+  model_validation_baseline_balanced_accuracy_pct?: number;
+  model_validation_brier_score?: number;
+};
+
+function predictionValidationContextFromState(state: Record<string, string>, sport: string): PredictionValidationContext {
+  const profile = getSportModelProfile(sport);
+  if (!profile) return { model_validation_ready: false };
+  let validationBySport: Record<string, Record<string, unknown>> = {};
+  try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
+  const validation = validationBySport[sport] ?? {};
+  let footballCandidate: Record<string, unknown> = {};
+  if (sport === "football") {
+    try { footballCandidate = JSON.parse(state.candidate_boosting_football_catboost_elo_blend || "{}") as Record<string, unknown>; }
+    catch { footballCandidate = {}; }
+  }
+  const baselineElo = footballCandidate.baselineElo && typeof footballCandidate.baselineElo === "object"
+    ? footballCandidate.baselineElo as Record<string, unknown> : {};
+  const sampleCount = Number(validation.sampleCount ?? 0);
+  const versionMatches = decodeNeonModelStateValue(state["model_version_" + sport] ?? "") === profile.id + " " + profile.version;
+  const numberOrUndefined = (value: unknown): number | undefined => {
+    const parsed = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isFinite(parsed) ? parsed : undefined;
+  };
+  return {
+    model_validation_ready: versionMatches && hasReliableValidationSample(sampleCount),
+    model_validation_sample_count: sampleCount,
+    model_validation_accuracy_pct: numberOrUndefined(validation.accuracyPct),
+    model_validation_baseline_accuracy_pct: numberOrUndefined(validation.baselineAccuracyPct),
+    model_validation_balanced_accuracy_pct: numberOrUndefined(validation.balancedAccuracyPct),
+    model_validation_baseline_balanced_accuracy_pct: numberOrUndefined(validation.baselineBalancedAccuracyPct ?? baselineElo.balancedAccuracyPct),
+    model_validation_brier_score: numberOrUndefined(validation.brierScore)
+  };
+}
+
+async function loadSportPredictionValidation(env: Env, sport: string): Promise<PredictionValidationContext> {
+  const cacheKey = "m-sports:prediction-validation:v1:" + sport;
+  const cached = await env.CACHE.get(cacheKey).catch(() => null);
+  if (cached) {
+    try { return JSON.parse(cached) as PredictionValidationContext; } catch { /* refresh malformed cache */ }
+  }
+  try {
+    let state: Record<string, string> = {};
+    if (env.NEON_DATABASE_URL) {
+      state = await loadNeonModelState(env.NEON_DATABASE_URL);
+    } else if (!(await isD1DailyQuotaPaused(env))) {
+      const rows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>();
+      state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
+    }
+    const context = predictionValidationContextFromState(state, sport);
+    await env.CACHE.put(cacheKey, JSON.stringify(context), { expirationTtl: 300 }).catch(() => undefined);
+    return context;
+  } catch (error) {
+    console.warn("Prediction validation metadata unavailable", sport, String(error));
+    return { model_validation_ready: false };
+  }
+}
+
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
   const cacheKey = "m-sports:football:active-model-version:v2";
   const cached = await env.CACHE.get(cacheKey);

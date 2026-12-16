@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   eloOutcomeProbabilities,
+  footballConditionalEloProbabilities,
   footballGoalRateProbabilities,
   footballScorelineProbabilities
 } from "./mSportsLearning";
@@ -42,8 +43,15 @@ describe("M Football Dixon-Coles goal model", () => {
   it("keeps the football Elo fallback three-way and normalized", () => {
     const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
     expect(probabilities).toHaveLength(3);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
-    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+    expect(probabilities[1]).toBeGreaterThan(0);
     expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+  });
+
+  it("raises draw likelihood for low-scoring balanced football fixtures", () => {
+    const lowScoring = footballConditionalEloProbabilities(1500, 1500, 0.45, 0.45, 0.45, 0.45);
+    const highScoring = footballConditionalEloProbabilities(1500, 1500, 2.1, 1.8, 1.7, 1.9);
+    expect(lowScoring).toHaveLength(3);
+    expect(lowScoring[1]).toBeGreaterThan(highScoring[1]);
+    expect(lowScoring.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
   });
 });

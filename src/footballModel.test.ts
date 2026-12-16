@@ -27,6 +27,12 @@ describe("M Football Dixon-Coles goal model", () => {
     expect(balanced[1]).toBeGreaterThan(attackHeavy[1]);
   });
 
+  it("can select a low-scoring draw when both teams have weak venue attack rates", () => {
+    const probabilities = footballGoalRateProbabilities(1500, 1500, 0.45, 0.45, 0.45, 0.45);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+  });
+
   it("keeps the football Elo fallback three-way and normalized", () => {
     const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
     expect(probabilities).toHaveLength(3);

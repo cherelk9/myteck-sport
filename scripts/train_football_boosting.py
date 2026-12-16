@@ -166,6 +166,9 @@ def main():
             frame.starts_at.astype(str).str[:10]
         )
         frame = frame.drop_duplicates("dedupe").drop(columns="dedupe").reset_index(drop=True)
+        frame = frame[(frame.home_team.str.strip() != "") & (frame.away_team.str.strip() != "") &
+                      (frame.home_team.str.casefold() != frame.away_team.str.casefold()) &
+                      (frame.home_score >= 0) & (frame.away_score >= 0)].reset_index(drop=True)
         x, y, dates = make_features(frame.to_dict("records"))
         if len(x) < 500:
             raise RuntimeError(f"Insufficient usable rows after feature engineering: {len(x)}")

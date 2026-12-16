@@ -3292,10 +3292,36 @@ export default {
         // If every upstream feed is empty or unavailable, widen the local snapshot
         // to seven days so a temporary outage does not leave the whole screen blank.
         const rangeEnd = new Date(parsedDate.getTime() + 7 * 86400000).toISOString().slice(0, 10);
-        const stored = await env.DB.prepare(
-          "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
-        ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
-        liveMatches = (stored.results ?? []).map((row) => ({
+        let storedRows: FeedMatch[] = [];
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            storedRows = await sql`SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider,
+              f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo,
+              a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition
+              FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id
+              LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id
+              WHERE f.sport_id = ${sport} AND f.starts_at >= ${date + "T00:00:00"}
+                AND f.starts_at < ${rangeEnd + "T00:00:00"} ORDER BY f.starts_at LIMIT 100` as unknown as FeedMatch[];
+          } catch (error) {
+            console.warn("Neon match snapshot unavailable", sport, String(error));
+          }
+        }
+        if (!storedRows.length) {
+          try {
+            const stored = await env.DB.prepare(
+              "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
+            ).bind(sport, date + "T00:00:00", rangeEnd + "T00:00:00").all<FeedMatch>();
+            storedRows = stored.results ?? [];
+          } catch (error) {
+            if (await pauseD1ForDailyReadQuota(env, error)) {
+              console.warn("D1 match snapshot skipped; no durable snapshot available until quota reset", sport);
+            } else {
+              console.warn("D1 match snapshot unavailable", sport, String(error));
+            }
+          }
+        }
+        liveMatches = storedRows.map((row) => ({
           ...row,
           id: row.provider_fixture_id ?? row.id,
           start_time: row.starts_at,
@@ -3492,14 +3518,13 @@ async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: st
 }
 
 async function isSportNotificationTombstoned(env: Env, eventKey: string): Promise<boolean> {
-  const d1 = await env.DB.prepare("SELECT 1 AS found FROM notification_tombstones WHERE event_key = ? LIMIT 1").bind(eventKey).first<{found:number}>();
-  if (d1) return true;
   if (env.NEON_DATABASE_URL) {
     const sql = neon(env.NEON_DATABASE_URL);
     const rows = await sql`SELECT 1 AS found FROM notification_tombstones WHERE event_key = ${eventKey} LIMIT 1`;
     if (rows.length) return true;
+    return false;
   }
-  return false;
+  return Boolean(await env.DB.prepare("SELECT 1 AS found FROM notification_tombstones WHERE event_key = ? LIMIT 1").bind(eventKey).first<{found:number}>());
 }
 
 /** Expire only parseable timestamps; tombstone and delete are atomic per database. */

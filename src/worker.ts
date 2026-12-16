@@ -1932,7 +1932,7 @@ export default {
           for (const date of dates) {
             const oddsKey = "bookmaker-odds:api-football:date:v1:" + date;
             try {
-              let cachedOdds = await env.CACHE.get(oddsKey);
+              let cachedOdds = forceOddsRefresh ? null : await env.CACHE.get(oddsKey);
               if (!cachedOdds) {
                 const response = await fetchWithTimeout("https://v3.football.api-sports.io/odds?date=" + encodeURIComponent(date) + "&page=1", { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } });
                 if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
@@ -2750,7 +2750,28 @@ export default {
         }
         const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates, { home, away }).map(bet => ({ ...bet, values: bet.values })) }));
         const modelMethod = historicalGoalRates ? "historique réel des équipes (domicile/extérieur)" : modelProbabilities ? "Poisson ajusté au 1X2 M Sports (secours)" : "données insuffisantes";
-        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
+        const staleOddsKey = "bookmaker-odds:last-known:v1:" + await stableOperationId(identity);
+        let staleOddsUsed = false;
+        if (bookmakers.length) {
+          await cachePut(env, staleOddsKey, JSON.stringify({bookmakers,provider,fetchedAt}), {expirationTtl: 86400}).catch(() => undefined);
+        } else {
+          // A provider outage or a temporary empty response should not erase
+          // previously verified bookmaker prices for the same fixture.
+          const staleRaw = await env.CACHE.get(staleOddsKey).catch(() => null);
+          if (staleRaw) {
+            try {
+              const stale = JSON.parse(staleRaw) as {bookmakers?:typeof bookmakers;provider?:string;fetchedAt?:string};
+              if (Array.isArray(stale.bookmakers) && stale.bookmakers.length) {
+                bookmakers = stale.bookmakers;
+                provider = stale.provider || "Dernières cotes enregistrées";
+                fetchedAt = stale.fetchedAt || fetchedAt;
+                staleOddsUsed = true;
+              }
+            } catch { /* Ignore malformed stale cache. */ }
+          }
+        }
+        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates, { home, away }).map(bet => ({ ...bet, values: bet.values })) }));
+        const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, stale: staleOddsUsed, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: staleOddsUsed ? "Dernières cotes réellement reçues du bookmaker, conservées temporairement pendant l’indisponibilité du fournisseur. Vérifie l’horodatage avant toute utilisation." : historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: staleOddsUsed ? "Dernières cotes enregistrées affichées ; actualisation fournisseur momentanément indisponible." : bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
         await cachePut(env, cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
         await cachePut(env, cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });

@@ -1477,9 +1477,46 @@ export default {
         const candidates=(fixtures.results??[])
           .filter(f=>league==="all"|| (term!==undefined ? (!term||String(f.competition||"").toLowerCase().includes(term)) : String(f.competition_id||"").toLowerCase()===league))
           .sort((left,right)=>competitionPriority(left)-competitionPriority(right) || left.start_time.localeCompare(right.start_time));
+        let footballGoalHistory: HistoricalTeamMatch[] = [];
+        if (sport === "football" && env.NEON_DATABASE_URL && candidates.length) {
+          try {
+            const normalizeTeamKey = (name: string) => name.toLowerCase()
+              .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
+              .replace(/[^a-z0-9]+/g, "");
+            const teamKeys = [...new Set(candidates.flatMap(f => [f.home_team, f.away_team])
+              .map(normalizeTeamKey).filter(name => name.length >= 3))].slice(0, 700);
+            if (teamKeys.length) {
+              const db = neon(env.NEON_DATABASE_URL);
+              const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+              const normalizedAway = "regexp_replace(regexp_replace(lower(away_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+              footballGoalHistory = await db`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+                FROM m_sports_training_fixtures
+                WHERE sport = 'football' AND starts_at < ${new Date().toISOString()}
+                  AND (${db.unsafe(normalizedHome)} = ANY(${teamKeys}) OR ${db.unsafe(normalizedAway)} = ANY(${teamKeys}))
+                ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
+            }
+          } catch (historyError) {
+            if (!isTransientDatabaseFailure(historyError)) console.warn("Football venue-goal history unavailable for upcoming predictions", String(historyError));
+          }
+        }
+        const venueFeature = (name: string, venue: "home" | "away", kickoff: string) =>
+          footballGoalHistory.length ? deriveTeamMatchFeatures(footballGoalHistory, name, venue, kickoff) : null;
+        const shrinkVenueRate = (average: number, count: number, prior: number) =>
+          (average * count + prior * 5) / (count + 5);
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
-          const prediction=buildPrediction({...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},sport);
+          const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
+          const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
+          const prediction=buildPrediction({
+            ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
+            home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
+            away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
+            home_historical_form_available:homeFeatures!==null,away_historical_form_available:awayFeatures!==null,
+            home_venue_goals_for_10:homeFeatures?.venueMatchesUsed ? shrinkVenueRate(homeFeatures.venueGoalsFor10,homeFeatures.venueMatchesUsed,1.45) : undefined,
+            home_venue_goals_against_10:homeFeatures?.venueMatchesUsed ? shrinkVenueRate(homeFeatures.venueGoalsAgainst10,homeFeatures.venueMatchesUsed,1.15) : undefined,
+            away_venue_goals_for_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsFor10,awayFeatures.venueMatchesUsed,1.15) : undefined,
+            away_venue_goals_against_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10,awayFeatures.venueMatchesUsed,1.45) : undefined
+          },sport);
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];

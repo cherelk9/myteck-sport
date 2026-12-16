@@ -630,7 +630,7 @@ async function loadSportPredictionValidation(env: Env, sport: string): Promise<P
     if (env.NEON_DATABASE_URL) {
       state = await loadNeonModelState(env.NEON_DATABASE_URL);
     } else if (!(await isD1DailyQuotaPaused(env))) {
-      const rows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>();
+      const rows = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>();
       state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
     }
     const context = predictionValidationContextFromState(state, sport);
@@ -889,10 +889,10 @@ export default {
           } catch (neonError) {
             console.warn("Public model health falling back to D1 metadata; Neon unavailable", neonError);
             if (await isD1DailyQuotaPaused(env)) throw neonError;
-            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
+            state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
           }
         } else {
-          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
+          state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
         }
         let validationBySport: Record<string, {sampleCount?:number;accuracyPct?:number;brierScore?:number}> = {};
         try { validationBySport = JSON.parse(state.validation_by_sport || "{}"); } catch { validationBySport = {}; }
@@ -3042,7 +3042,7 @@ export default {
         };
         const runSelect = "SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ";
         const [stateRows, latestRun, recentRuns, teamCount, fixtureCount, openFootballCount, trainingDataBySport] = await Promise.all([
-          env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state").all<{key:string;value:string;updatedAt:string}>(),
+          env.DB.prepare("SELECT state_key AS key, state_value AS value, updated_at AS updatedAt FROM m_sports_model_state WHERE state_key <> 'football_boosting_artifact_v1'").all<{key:string;value:string;updatedAt:string}>(),
           selectedSport
             ? env.DB.prepare(runSelect + "WHERE source LIKE ? ORDER BY started_at DESC LIMIT 1").bind(selectedSport + " ·%").first()
             : allSports ? Promise.resolve(null) : env.DB.prepare(runSelect + "ORDER BY started_at DESC LIMIT 1").first(),

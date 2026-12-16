@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Train real XGBoost, LightGBM and CatBoost football candidates from Neon history.
+
+This workflow is deliberately evaluation-only: it never changes the production
+model version or writes to D1. Features for each match use past matches only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import warnings
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import psycopg
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score
+from sklearn.preprocessing import label_binarize
+from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier
+from catboost import CatBoostClassifier
+
+SPORT = "football"
+CLASSES = [0, 1, 2]  # away, draw, home
+FEATURES = [
+    "home_elo", "away_elo", "elo_diff",
+    "home_form5", "away_form5", "home_form10", "away_form10",
+    "home_gf5", "home_ga5", "away_gf5", "away_ga5",
+    "home_matches", "away_matches",
+    "home_rest_days", "away_rest_days",
+    "home_home_form5", "away_away_form5",
+]
+
+def outcome(h: int, a: int) -> int:
+    return 2 if h > a else 0 if h < a else 1
+
+def probs3(model, x):
+    raw = model.predict_proba(x)
+    classes = list(model.classes_)
+    out = np.zeros((len(x), 3), dtype=float)
+    for i, cls in enumerate(classes):
+        out[:, int(cls)] = raw[:, i]
+    out = np.clip(out, 1e-8, 1.0)
+    return out / out.sum(axis=1, keepdims=True)
+
+def brier(y, p):
+    target = np.eye(3)[np.asarray(y, dtype=int)]
+    return float(np.mean(np.sum((p - target) ** 2, axis=1)))
+
+def metrics(y, p):
+    predicted = np.argmax(p, axis=1)
+    recalls = recall_score(y, predicted, labels=CLASSES, average=None, zero_division=0)
+    return {
+        "sampleCount": int(len(y)),
+        "accuracyPct": round(float(accuracy_score(y, predicted)) * 100, 4),
+        "balancedAccuracyPct": round(float(balanced_accuracy_score(y, predicted)) * 100, 4),
+        "classRecallPct": {
+            "awayWin": round(float(recalls[0]) * 100, 4),
+            "draw": round(float(recalls[1]) * 100, 4),
+            "homeWin": round(float(recalls[2]) * 100, 4),
+        },
+        "brierScore": round(brier(y, p), 6),
+    }
+
+def make_features(rows):
+    history = defaultdict(lambda: deque(maxlen=10))
+    ratings = defaultdict(lambda: 1500.0)
+    counts = defaultdict(int)
+    last_played = {}
+    features, labels, dates = [], [], []
+    for row in rows:
+        home, away = row["home_team"], row["away_team"]
+        ts = pd.Timestamp(row["starts_at"])
+        hscore, ascore = int(row["home_score"]), int(row["away_score"])
+        if not home or not away or home.casefold() == away.casefold() or min(hscore, ascore) < 0:
+            continue
+        ht, at = history[home], history[away]
+        def mean(items, index):
+            return float(np.mean([x[index] for x in items])) if items else 0.0
+        def rest(team):
+            prev = last_played.get(team)
+            return min(30.0, max(0.0, (ts - prev).total_seconds() / 86400)) if prev is not None else 7.0
+        hr, ar = ratings[home], ratings[away]
+        h5, a5 = list(ht)[-5:], list(at)[-5:]
+        h10, a10 = list(ht), list(at)
+        features.append({
+            "home_elo": hr, "away_elo": ar, "elo_diff": hr - ar,
+            "home_form5": mean(h5, 0), "away_form5": mean(a5, 0),
+            "home_form10": mean(h10, 0), "away_form10": mean(a10, 0),
+            "home_gf5": mean(h5, 1), "home_ga5": mean(h5, 2),
+            "away_gf5": mean(a5, 1), "away_ga5": mean(a5, 2),
+            "home_matches": min(counts[home], 40), "away_matches": min(counts[away], 40),
+            "home_rest_days": rest(home), "away_rest_days": rest(away),
+            "home_home_form5": mean([x for x in h10 if x[3] == 1][-5:], 0),
+            "away_away_form5": mean([x for x in a10 if x[3] == 0][-5:], 0),
+        })
+        labels.append(outcome(hscore, ascore))
+        dates.append(ts.isoformat())
+        # Update ratings and histories only after creating this match's features.
+        expected_home = 1.0 / (1.0 + 10 ** (-(hr + 45.0 - ar) / 400.0))
+        actual_home = 1.0 if hscore > ascore else 0.5 if hscore == ascore else 0.0
+        k = 24.0 * min(2.0, max(0.75, np.log(abs(hscore-ascore)+1.0)))
+        ratings[home] = hr + k * (actual_home - expected_home)
+        ratings[away] = ar - k * (actual_home - expected_home)
+        home_points = 1.0 if hscore > ascore else 0.5 if hscore == ascore else 0.0
+        away_points = 1.0 - home_points
+        ht.append((home_points, hscore, ascore, 1))
+        at.append((away_points, ascore, hscore, 0))
+        counts[home] += 1
+        counts[away] += 1
+        last_played[home] = ts
+        last_played[away] = ts
+    return pd.DataFrame(features, columns=FEATURES), np.asarray(labels, dtype=int), dates
+
+def elo_baseline(rows):
+    ratings = defaultdict(lambda: 1500.0)
+    output = []
+    for row in rows:
+        home, away = row["home_team"], row["away_team"]
+        hs, aws = int(row["home_score"]), int(row["away_score"])
+        diff = ratings[home] + 45.0 - ratings[away]
+        win = 1.0 / (1.0 + 10 ** (-diff / 400.0))
+        draw = min(0.46, 0.42 * np.exp(-abs(diff) / 650.0))
+        p = np.array([(1-win)*(1-draw), draw, win*(1-draw)])
+        output.append(p / p.sum())
+        actual = 1.0 if hs > aws else 0.5 if hs == aws else 0.0
+        k = 24.0 * min(2.0, max(0.75, np.log(abs(hs-aws)+1.0)))
+        ratings[home] += k * (actual - win)
+        ratings[away] -= k * (actual - win)
+    return np.asarray(output)
+
+def persist(conn, key, value):
+    conn.execute(
+        """INSERT INTO m_sports_model_state(state_key,state_value,updated_at)
+           VALUES (%s,%s,%s)
+           ON CONFLICT(state_key) DO UPDATE SET
+             state_value=EXCLUDED.state_value, updated_at=EXCLUDED.updated_at""",
+        (key, json.dumps(value, separators=(",", ":"), allow_nan=False),
+         datetime.now(timezone.utc).isoformat()),
+    )
+
+def main():
+    dsn = os.environ.get("NEON_DATABASE_URL", "").strip()
+    if not dsn:
+        raise RuntimeError("NEON_DATABASE_URL GitHub Actions secret is missing.")
+    with psycopg.connect(dsn, connect_timeout=20) as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT ON (fixture_key)
+                 fixture_key, home_team, away_team, starts_at, home_score, away_score
+               FROM m_sports_training_fixtures
+               WHERE sport='football'
+                 AND home_score IS NOT NULL AND away_score IS NOT NULL
+                 AND starts_at IS NOT NULL
+               ORDER BY fixture_key, starts_at ASC"""
+        ).fetchall()
+        cols = ["fixture_key", "home_team", "away_team", "starts_at", "home_score", "away_score"]
+        frame = pd.DataFrame(rows, columns=cols).sort_values("starts_at", kind="stable").reset_index(drop=True)
+        if len(frame) < 500:
+            raise RuntimeError(f"Insufficient football history: {len(frame)} matches; at least 500 required.")
+        # Keep one event per normalized home/away/date tuple.
+        frame["dedupe"] = (
+            frame.home_team.str.lower().str.strip() + "|" +
+            frame.away_team.str.lower().str.strip() + "|" +
+            frame.starts_at.astype(str).str[:10]
+        )
+        frame = frame.drop_duplicates("dedupe").drop(columns="dedupe").reset_index(drop=True)
+        x, y, dates = make_features(frame.to_dict("records"))
+        if len(x) < 500:
+            raise RuntimeError(f"Insufficient usable rows after feature engineering: {len(x)}")
+        split = int(len(x) * 0.80)
+        if split < 300 or len(x) - split < 100:
+            raise RuntimeError("Chronological train/holdout split is too small.")
+        x_train, x_test = x.iloc[:split], x.iloc[split:]
+        y_train, y_test = y[:split], y[split:]
+        # Baseline probabilities use the same chronological fixtures and are never trained on holdout outcomes.
+        base_all = elo_baseline(frame.to_dict("records"))[-len(x):]
+        baseline = metrics(y_test, base_all[split:])
+        candidates = {
+            "xgboost": XGBClassifier(
+                n_estimators=450, max_depth=5, learning_rate=0.035,
+                subsample=0.85, colsample_bytree=0.85, reg_lambda=4.0,
+                objective="multi:softprob", num_class=3, eval_metric="mlogloss",
+                tree_method="hist", n_jobs=2, random_state=42,
+            ),
+            "lightgbm": LGBMClassifier(
+                n_estimators=450, num_leaves=24, max_depth=-1,
+                learning_rate=0.035, subsample=0.85, colsample_bytree=0.85,
+                reg_lambda=4.0, objective="multiclass", num_class=3,
+                verbosity=-1, n_jobs=2, random_state=42,
+            ),
+            "catboost": CatBoostClassifier(
+                iterations=450, depth=6, learning_rate=0.035,
+                loss_function="MultiClass", eval_metric="MultiClass",
+                l2_leaf_reg=5.0, verbose=False, thread_count=2, random_seed=42,
+                allow_writing_files=False,
+            ),
+        }
+        report = {
+            "sport": SPORT, "algorithmFamily": "gradient-boosted decision trees",
+            "trainingRows": int(len(x_train)), "validationRows": int(len(x_test)),
+            "chronologicalSplit": 0.80, "features": FEATURES,
+            "baselineElo": baseline, "candidates": {},
+            "promotionPolicy": "candidate must beat same-holdout Elo on both accuracy and Brier; production activation additionally requires inference parity tests and explicit artifact publication",
+            "trainedAt": datetime.now(timezone.utc).isoformat(),
+            "productionModelChanged": False,
+        }
+        for name, model in candidates.items():
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    model.fit(x_train, y_train)
+                probabilities = probs3(model, x_test)
+                result = metrics(y_test, probabilities)
+                result["status"] = "evaluated"
+                result["beatsSameHoldoutBaseline"] = (
+                    result["accuracyPct"] > baseline["accuracyPct"] and
+                    result["brierScore"] < baseline["brierScore"]
+                )
+                result["productionEligible"] = False
+                result["reason"] = (
+                    "Needs portable artifact export and TypeScript inference parity tests before production."
+                    if result["beatsSameHoldoutBaseline"] else
+                    "Did not beat the same-holdout Elo baseline on both accuracy and Brier score."
+                )
+                report["candidates"][name] = result
+            except Exception as exc:
+                report["candidates"][name] = {"status": "failed", "error": str(exc)[:1000]}
+        report["completed"] = sum(1 for v in report["candidates"].values() if v.get("status") == "evaluated")
+        report["bestCandidate"] = max(
+            (k for k, v in report["candidates"].items() if v.get("status") == "evaluated"),
+            key=lambda k: (report["candidates"][k]["beatsSameHoldoutBaseline"],
+                           report["candidates"][k]["accuracyPct"],
+                           -report["candidates"][k]["brierScore"]),
+            default=None,
+        )
+        persist(conn, "candidate_boosting_football", report)
+        for name, result in report["candidates"].items():
+            persist(conn, f"candidate_boosting_football_{name}", {
+                "trainedAt": report["trainedAt"], "trainingRows": report["trainingRows"],
+                "validationRows": report["validationRows"], "baselineElo": baseline,
+                **result,
+            })
+        conn.commit()
+        print(json.dumps(report, indent=2))
+        if report["completed"] == 0:
+            raise RuntimeError("All three boosting candidates failed to train.")
+    return 0
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"BOOSTING TRAINING FAILED: {exc}", file=sys.stderr)
+        raise

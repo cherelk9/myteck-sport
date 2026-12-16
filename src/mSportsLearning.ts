@@ -314,12 +314,6 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(awayHistory, false) : 0;
     const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment + homeFeatureAdjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
     const adjustedAwayRating = bayesianShrinkRating(awayRating + awayFeatureAdjustment, counts.get(awayKey) ?? 0, profile.priorMatches);
-    const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
-      venue: boolean, field: "scored" | "conceded", baseline: number): number => {
-      const selected = rows.filter(row => row.home === venue).slice(-10);
-      const priorMatches = 5;
-      return (selected.reduce((sum, row) => sum + row[field], 0) + baseline * priorMatches) / (selected.length + priorMatches);
-    };
     const rawProbabilities = eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
     const probs = calibrateProbabilities(rawProbabilities, profile.calibrationTemperature);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0

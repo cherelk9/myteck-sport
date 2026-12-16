@@ -2521,6 +2521,7 @@ export default {
       const forceOddsRefresh = url.searchParams.get("refresh") === "1";
       // v5 invalidates stale 30-minute unavailable responses from earlier releases.
       const cacheKey = "bookmaker-odds:v6:" + await stableOperationId(identity);
+      const staleOddsKey = "bookmaker-odds:last-known:v1:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
       const oddsDeadline = Date.now() + 10000;
@@ -2748,9 +2749,7 @@ export default {
           try { historicalGoalRates = await loadHistoricalBookmakerGoalRates(env, home, away, competition, startsAt); }
           catch (historyError) { console.warn("Historical bookmaker goal model unavailable; retaining calibrated 1X2 fallback", String(historyError)); }
         }
-        const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates, { home, away }).map(bet => ({ ...bet, values: bet.values })) }));
         const modelMethod = historicalGoalRates ? "historique réel des équipes (domicile/extérieur)" : modelProbabilities ? "Poisson ajusté au 1X2 M Sports (secours)" : "données insuffisantes";
-        const staleOddsKey = "bookmaker-odds:last-known:v1:" + await stableOperationId(identity);
         let staleOddsUsed = false;
         if (bookmakers.length) {
           await cachePut(env, staleOddsKey, JSON.stringify({bookmakers,provider,fetchedAt}), {expirationTtl: 86400}).catch(() => undefined);
@@ -2777,7 +2776,17 @@ export default {
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Bookmaker odds unavailable", sport, fixtureId || home + " - " + away, error);
-        return Response.json({ available: false, error: "Les cotes des bookmakers sont momentanément indisponibles." }, { status: 502, headers: JSON_HEADERS });
+        const staleRaw = await env.CACHE.get(staleOddsKey).catch(() => null);
+        if (staleRaw) {
+          try {
+            const stale = JSON.parse(staleRaw) as {bookmakers?:Array<{name:string;bets:Array<{name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}>;provider?:string;fetchedAt?:string};
+            if (Array.isArray(stale.bookmakers) && stale.bookmakers.length) {
+              const analyzed = stale.bookmakers.map(bookmaker => ({...bookmaker,bets:analyzeOddsMarkets(bookmaker.bets,modelProbabilities,null,{home,away})}));
+              return Response.json({available:true,stale:true,bookmakers:analyzed,provider:stale.provider||"Dernières cotes enregistrées",fetchedAt:stale.fetchedAt||null,message:"Dernières cotes réellement reçues affichées pendant l’indisponibilité des fournisseurs.",modelAnalysis:{model:"M Sports",method:"Dernières probabilités disponibles",notice:"Les cotes peuvent être anciennes ; consulte l’horodatage."},providers:providerDiagnostics},{headers:JSON_HEADERS});
+            }
+          } catch { /* Ignore malformed stale cache and return the provider error. */ }
+        }
+        return Response.json({ available: false, error: "Les fournisseurs de cotes sont momentanément indisponibles et aucune cote antérieure n’est enregistrée pour ce match." }, { status: 502, headers: JSON_HEADERS });
       }
     }
 

@@ -51,13 +51,20 @@ function std(rows: number[]): number {
 }
 function resultRows(fixtures: FootballBoostingFixture[], team: string, kickoff: number) {
   const identity = teamIdentity(team);
+  const seen = new Set<string>();
   return fixtures.flatMap(fixture => {
     const at = Date.parse(fixture.starts_at);
     if (!Number.isFinite(at) || at >= kickoff || fixture.home_score < 0 || fixture.away_score < 0 ||
       !Number.isInteger(fixture.home_score) || !Number.isInteger(fixture.away_score)) return [];
-    const isHome = teamIdentity(fixture.home_team) === identity;
-    const isAway = teamIdentity(fixture.away_team) === identity;
+    const homeIdentity = teamIdentity(fixture.home_team);
+    const awayIdentity = teamIdentity(fixture.away_team);
+    const isHome = homeIdentity === identity;
+    const isAway = awayIdentity === identity;
     if (!isHome && !isAway) return [];
+    const pair = [homeIdentity, awayIdentity].sort().join("|");
+    const key = [fixture.sport ?? "football", pair, fixture.starts_at.slice(0, 10)].join("|");
+    if (seen.has(key)) return [];
+    seen.add(key);
     const scored = isHome ? fixture.home_score : fixture.away_score;
     const conceded = isHome ? fixture.away_score : fixture.home_score;
     return [{ at, isHome, points: scored > conceded ? 1 : scored === conceded ? 0.5 : 0,

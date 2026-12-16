@@ -434,7 +434,7 @@ export default function App() {
   const [labError, setLabError] = useState("");
   const [labResult, setLabResult] = useState<{
     model:string; modelVersion:string; dataQuality:{level:string;homeMatches:number;awayMatches:number;matchesUsed:number;freshnessDays:number|null;warnings:string[]};
-    teams:{home:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;homeWinRate:number|null}|null;away:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;awayWinRate:number|null}|null};
+    teams:{home:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;homeWinRate:number|null;awayWinRate:number|null}|null;away:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;homeWinRate:number|null;awayWinRate:number|null}|null};
     scenarios:{homeWinPct:number;drawPct:number|null;awayWinPct:number;favorite:string;confidence:string;explanation:string;engine:string}|null;notice:string
   }|null>(null);
 

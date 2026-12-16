@@ -972,10 +972,16 @@ export default {
             awayHistoricalFormAvailable = awayFeatures !== null;
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
             awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
-            homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed ? homeFeatures.venueGoalsFor10 : undefined;
-            homeVenueGoalsAgainst10 = homeFeatures?.venueMatchesUsed ? homeFeatures.venueGoalsAgainst10 : undefined;
-            awayVenueGoalsFor10 = awayFeatures?.venueMatchesUsed ? awayFeatures.venueGoalsFor10 : undefined;
-            awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed ? awayFeatures.venueGoalsAgainst10 : undefined;
+            const shrinkVenueRate = (average: number, count: number, prior: number) =>
+              (average * count + prior * 5) / (count + 5);
+            homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed
+              ? shrinkVenueRate(homeFeatures.venueGoalsFor10, homeFeatures.venueMatchesUsed, 1.45) : undefined;
+            homeVenueGoalsAgainst10 = homeFeatures?.venueMatchesUsed
+              ? shrinkVenueRate(homeFeatures.venueGoalsAgainst10, homeFeatures.venueMatchesUsed, 1.15) : undefined;
+            awayVenueGoalsFor10 = awayFeatures?.venueMatchesUsed
+              ? shrinkVenueRate(awayFeatures.venueGoalsFor10, awayFeatures.venueMatchesUsed, 1.15) : undefined;
+            awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed
+              ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10, awayFeatures.venueMatchesUsed, 1.45) : undefined;
           } catch (historyError) {
             if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
           }

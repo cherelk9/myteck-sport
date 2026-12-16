@@ -45,9 +45,11 @@ export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   },
   cricket: {
     sport: "cricket", id: "m-cricket", name: "M Cricket",
-    algorithm: "Elo chronologique neutre · victoire/nul/défaite selon format · sans résultat exclu",
-    version: "1.2.0", homeAdvantage: 0, kFactor: 20, minimumTeamMatches: 3, priorMatches: 12, calibrationTemperature: 1,
-    drawBase: 0.08, drawCap: 0.16, drawDecay: 750
+    // The 1.2.0 draw-aware candidate failed the independent promotion gate.
+    // Keep the validated 1.1.0 two-outcome profile active until a candidate wins promotion.
+    algorithm: "Elo chronologique neutre · résultats T20/ODI/ODM · victoire/défaite",
+    version: "1.1.0", homeAdvantage: 0, kFactor: 20, minimumTeamMatches: 3, priorMatches: 0, calibrationTemperature: 1,
+    drawBase: 0, drawCap: 0, drawDecay: 650
   },
   hockey: {
     sport: "hockey", id: "m-hockey", name: "M Hockey",

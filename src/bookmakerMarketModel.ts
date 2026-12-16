@@ -119,13 +119,13 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
       ...market,
       modelStatus: historicalRates ? "historical-team-goals" : rates ? "poisson-fit-1x2" : "insufficient-model-data",
       values: market.values.map(value => {
-        const marketKey = market.name.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"");
-        const selectionKey = value.label.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").trim();
+        const marketKey = market.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+        const selectionKey = value.label.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
         const isFullTimeResult = /1x2|full time result|match result|match winner|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(marketKey);
         const directCatBoostProbability = isFullTimeResult && input
-          ? (["1","home","home win","home team","w1"].includes(selectionKey) || (teams.home && selectionKey === teams.home.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"")) ? input.home / 100
+          ? (["1","home","home win","home team","w1"].includes(selectionKey) || (teams.home && selectionKey === teams.home.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")) ? input.home / 100
             : ["x","draw","tie","match nul","egalite"].includes(selectionKey) ? (input.draw === null ? null : input.draw / 100)
-            : ["2","away","away win","away team","w2"].includes(selectionKey) || (teams.away && selectionKey === teams.away.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"")) ? input.away / 100 : null)
+            : ["2","away","away win","away team","w2"].includes(selectionKey) || (teams.away && selectionKey === teams.away.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")) ? input.away / 100 : null)
           : null;
         const probability = directCatBoostProbability ?? (rates ? marketProbability(market.name,value.label,rates,teams.home,teams.away) : null);
         const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;

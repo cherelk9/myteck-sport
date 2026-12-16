@@ -27,6 +27,12 @@ describe("M Football Dixon-Coles goal model", () => {
     expect(balanced[1]).toBeGreaterThan(attackHeavy[1]);
   });
 
+  it("does not count home advantage twice when venue baselines already include it", () => {
+    const probabilities = footballGoalRateProbabilities(1500, 1500, 1.45, 1.15, 1.15, 1.45);
+    expect(probabilities[0]).toBeLessThan(0.5);
+    expect(probabilities[2]).toBeGreaterThan(0.25);
+  });
+
   it("can select a low-scoring draw when both teams have weak venue attack rates", () => {
     const probabilities = footballGoalRateProbabilities(1500, 1500, 0.45, 0.45, 0.45, 0.45);
     expect(probabilities[1]).toBeGreaterThan(probabilities[0]);

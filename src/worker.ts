@@ -1476,8 +1476,13 @@ export default {
           const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
           legacyCompetitions = legacy.results ?? [];
         } catch (error) {
-          if (!competitionRows.length) throw error;
-          console.warn("D1 competition directory unavailable; serving verified Neon rows", sport, String(error));
+          if (await pauseD1ForDailyReadQuota(env, error)) {
+            console.warn("D1 competition mirror skipped until quota reset", sport);
+          } else if (!competitionRows.length) {
+            throw error;
+          } else {
+            console.warn("D1 competition directory unavailable; serving verified Neon rows", sport, String(error));
+          }
         }
         // Keep D1-only competitions visible until row-level reconciliation is complete.
         const mergedCompetitions = new Map(legacyCompetitions.map(row => [row.id, row]));
@@ -2041,21 +2046,36 @@ export default {
                 ORDER BY starts_at DESC LIMIT 1500` as unknown as FeedMatch[];
             }
           } catch (error) {
-            if (!isTransientDatabaseFailure(error)) throw error;
-            console.warn("Neon historical stats unavailable; reading D1 fallback", sport, String(error));
+            console.warn("Neon historical stats unavailable; trying D1 fallback", sport, String(error));
+            try {
+              const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+              storedRows = stored.results ?? [];
+              if (sport === "football") {
+                const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
+                archivedFootballMatches = archive.results ?? [];
+              }
+            } catch (d1Error) {
+              if (await pauseD1ForDailyReadQuota(env, d1Error)) {
+                console.warn("D1 historical stats fallback skipped; continuing with external sources", sport);
+              } else {
+                throw d1Error;
+              }
+            }
+          }
+        } else {
+          try {
             const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
             storedRows = stored.results ?? [];
             if (sport === "football") {
               const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
               archivedFootballMatches = archive.results ?? [];
             }
-          }
-        } else {
-          const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-          storedRows = stored.results ?? [];
-          if (sport === "football") {
-            const archive = await env.DB.prepare(archiveSql).bind(from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
-            archivedFootballMatches = archive.results ?? [];
+          } catch (d1Error) {
+            if (await pauseD1ForDailyReadQuota(env, d1Error)) {
+              console.warn("D1 historical stats read skipped until quota reset", sport);
+            } else {
+              throw d1Error;
+            }
           }
         }
         if (archivedFootballMatches.length && !storedRows.length) provider = "OpenFootball CC0 · archives historiques locales";

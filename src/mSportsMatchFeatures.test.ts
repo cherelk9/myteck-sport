@@ -31,6 +31,8 @@ describe("M Sports historical match features", () => {
     expect(result?.venueGoalsFor10).toBe(3);
     expect(result?.venueGoalsAgainst10).toBe(0);
     expect(result?.venueMatchesUsed).toBe(1);
+    expect(result?.restDays).toBeCloseTo(4.0833, 3);
+    expect(result?.matchesLast7Days).toBe(2);
   });
 
   it("normalizes team identity consistently across harmless provider suffixes", () => {

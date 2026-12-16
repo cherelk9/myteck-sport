@@ -24,6 +24,8 @@ export type TeamMatchFeatures = {
   venueGoalsFor10: number;
   venueGoalsAgainst10: number;
   venueMatchesUsed: number;
+  restDays: number;
+  matchesLast7Days: number;
   matchesUsed: number;
   latestMatchAt: string | null;
   /** Bounded, sport-normalized scoring differential; zero for sports where raw margins are not comparable. */
@@ -90,6 +92,8 @@ export function deriveTeamMatchFeatures(
     venueGoalsFor10: average(venueRows, "scored"),
     venueGoalsAgainst10: average(venueRows, "conceded"),
     venueMatchesUsed: venueRows.length,
+    restDays: Math.max(0, Math.min(30, (cutoff - rows[0].at) / 86400000)),
+    matchesLast7Days: rows.filter(row => cutoff - row.at >= 0 && cutoff - row.at <= 7 * 86400000).length,
     matchesUsed: rows.length,
     latestMatchAt: new Date(rows[0].at).toISOString(),
     normalizedScoreBalance: last5.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last5.length * 0.5 +

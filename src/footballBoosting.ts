@@ -164,27 +164,33 @@ function predictOne(model: CatBoostJsonModel, features: number[]): number[] | nu
   const scores = [0, 0, 0];
   for (const tree of model.oblivious_trees) {
     if (!Array.isArray(tree.splits) || !Array.isArray(tree.leaf_values)) return null;
+    if (tree.splits.length > 16) return null;
     let leafIndex = 0;
-    tree.splits.forEach((split, depth) => {
-      const feature = features[split.float_feature_index];
-      if (!Number.isFinite(feature) || !Number.isFinite(split.border)) return;
+    for (let depth = 0; depth < tree.splits.length; depth++) {
+      const split = tree.splits[depth];
+      const featureIndex = split.float_feature_index;
+      if (!Number.isInteger(featureIndex) || featureIndex < 0 || featureIndex >= features.length ||
+        split.split_type && split.split_type !== "FloatFeature" || !Number.isFinite(split.border)) return null;
+      const feature = features[featureIndex];
+      if (!Number.isFinite(feature)) return null;
       if (feature > split.border) leafIndex |= (1 << depth);
-    });
+    }
     const leafCount = 1 << tree.splits.length;
     const leaves = tree.leaf_values;
+    const nestedLeaves = Array.isArray(leaves[0]);
+    if (nestedLeaves ? leaves.length !== leafCount : leaves.length !== leafCount * 3) return null;
     for (let klass = 0; klass < 3; klass++) {
-      const value = Array.isArray(leaves[0])
+      const value = nestedLeaves
         ? Number((leaves as number[][])[leafIndex]?.[klass])
-        : leaves.length === leafCount * 3
-          ? Number((leaves as number[])[leafIndex * 3 + klass])
-          : Number((leaves as number[])[leafIndex * 3 + klass]);
+        : Number((leaves as number[])[leafIndex * 3 + klass]);
       if (!Number.isFinite(value)) return null;
       scores[klass] += value;
     }
   }
   const scale = Number(model.scale_and_bias?.[0] ?? 1);
   const bias = model.scale_and_bias?.[1] ?? [0, 0, 0];
-  return softmax(scores.map((value, index) => value * scale + Number(bias[index] ?? 0)));
+  if (!Number.isFinite(scale) || !Array.isArray(bias) || bias.length !== 3 || bias.some(value => !Number.isFinite(Number(value)))) return null;
+  return softmax(scores.map((value, index) => value * scale + Number(bias[index])));
 }
 
 /** Output order is [away, draw, home], matching the Python training labels. */
@@ -195,8 +201,15 @@ export function predictFootballBoosting(
 ): number[] | null {
   if (!artifact || !features || artifact.schemaVersion !== 1 ||
     artifact.modelFamily !== "catboost-oblivious-ensemble" ||
-    artifact.featureNames.length !== features.length ||
-    artifact.models.length === 0 || eloProbabilities.length !== 3) return null;
+    features.length !== FOOTBALL_BOOSTING_FEATURES.length ||
+    artifact.featureNames.length !== FOOTBALL_BOOSTING_FEATURES.length ||
+    !FOOTBALL_BOOSTING_FEATURES.every((name, index) => artifact.featureNames[index] === name) ||
+    artifact.models.length === 0 || eloProbabilities.length !== 3 ||
+    !Number.isFinite(Number(artifact.blendWeight)) ||
+    !Array.isArray(artifact.classLogitBias) || artifact.classLogitBias.length !== 3 ||
+    artifact.classLogitBias.some(value => !Number.isFinite(Number(value))) ||
+    eloProbabilities.some(value => !Number.isFinite(value) || value < 0) ||
+    Math.abs(eloProbabilities.reduce((sum, value) => sum + value, 0) - 1) > 1e-5) return null;
   const memberProbabilities = artifact.models.map(model => predictOne(model, features));
   if (memberProbabilities.some(value => value === null)) return null;
   const boosted = [0, 1, 2].map(index =>

@@ -77,8 +77,8 @@ def make_features(rows):
         if not home or not away or home.casefold() == away.casefold() or min(hscore, ascore) < 0:
             continue
         ht, at = history[home], history[away]
-        def mean(items, index):
-            return float(np.mean([x[index] for x in items])) if items else 0.0
+        def mean(items, index, default=0.5):
+            return float(np.mean([x[index] for x in items])) if items else float(default)
         def rest(team):
             prev = last_played.get(team)
             return min(30.0, max(0.0, (ts - prev).total_seconds() / 86400)) if prev is not None else 7.0
@@ -87,23 +87,24 @@ def make_features(rows):
         h10, a10 = list(ht), list(at)
         features.append({
             "home_elo": hr, "away_elo": ar, "elo_diff": hr - ar,
-            "home_form5": mean(h5, 0), "away_form5": mean(a5, 0),
-            "home_form10": mean(h10, 0), "away_form10": mean(a10, 0),
-            "home_gf5": mean(h5, 1), "home_ga5": mean(h5, 2),
-            "away_gf5": mean(a5, 1), "away_ga5": mean(a5, 2),
+            "home_form5": mean(h5, 0, 0.5), "away_form5": mean(a5, 0, 0.5),
+            "home_form10": mean(h10, 0, 0.5), "away_form10": mean(a10, 0, 0.5),
+            "home_gf5": mean(h5, 1, 1.3), "home_ga5": mean(h5, 2, 1.3),
+            "away_gf5": mean(a5, 1, 1.3), "away_ga5": mean(a5, 2, 1.3),
             "home_matches": min(counts[home], 40), "away_matches": min(counts[away], 40),
             "home_rest_days": rest(home), "away_rest_days": rest(away),
-            "home_home_form5": mean([x for x in h10 if x[3] == 1][-5:], 0),
-            "away_away_form5": mean([x for x in a10 if x[3] == 0][-5:], 0),
+            "home_home_form5": mean([x for x in h10 if x[3] == 1][-5:], 0, 0.5),
+            "away_away_form5": mean([x for x in a10 if x[3] == 0][-5:], 0, 0.5),
         })
         labels.append(outcome(hscore, ascore))
         dates.append(ts.isoformat())
         # Update ratings and histories only after creating this match's features.
         expected_home = 1.0 / (1.0 + 10 ** (-(hr + 45.0 - ar) / 400.0))
         actual_home = 1.0 if hscore > ascore else 0.5 if hscore == ascore else 0.0
-        k = 24.0 * min(2.0, max(0.75, np.log(abs(hscore-ascore)+1.0)))
-        ratings[home] = hr + k * (actual_home - expected_home)
-        ratings[away] = ar - k * (actual_home - expected_home)
+        experience = min(counts[home], counts[away])
+        adaptive_k = max(20.0 * 0.82, 20.0 - min(20, experience) * 0.2)
+        ratings[home] = hr + adaptive_k * (actual_home - expected_home)
+        ratings[away] = ar - adaptive_k * (actual_home - expected_home)
         home_points = 1.0 if hscore > ascore else 0.5 if hscore == ascore else 0.0
         away_points = 1.0 - home_points
         ht.append((home_points, hscore, ascore, 1))
@@ -116,19 +117,24 @@ def make_features(rows):
 
 def elo_baseline(rows):
     ratings = defaultdict(lambda: 1500.0)
+    counts = defaultdict(int)
     output = []
     for row in rows:
         home, away = row["home_team"], row["away_team"]
         hs, aws = int(row["home_score"]), int(row["away_score"])
         diff = ratings[home] + 45.0 - ratings[away]
         win = 1.0 / (1.0 + 10 ** (-diff / 400.0))
-        draw = min(0.46, 0.42 * np.exp(-abs(diff) / 650.0))
+        # Exact published 1.1.2 football probability prior, not the rejected v1.4 candidate.
+        draw = min(0.35, 0.32 * np.exp(-abs(diff) / 650.0))
         p = np.array([(1-win)*(1-draw), draw, win*(1-draw)])
         output.append(p / p.sum())
         actual = 1.0 if hs > aws else 0.5 if hs == aws else 0.0
-        k = 24.0 * min(2.0, max(0.75, np.log(abs(hs-aws)+1.0)))
-        ratings[home] += k * (actual - win)
-        ratings[away] -= k * (actual - win)
+        experience = min(counts[home], counts[away])
+        adaptive_k = max(20.0 * 0.82, 20.0 - min(20, experience) * 0.2)
+        ratings[home] += adaptive_k * (actual - win)
+        ratings[away] -= adaptive_k * (actual - win)
+        counts[home] += 1
+        counts[away] += 1
     return np.asarray(output)
 
 def persist(conn, key, value):

@@ -415,3 +415,23 @@ describe("M Sports rolling pre-match performance features", () => {
     expect(teamFeatureRatingAdjustment(null)).toBe(0);
   });
 });
+
+
+describe("M Sports sport-normalized scoring features", () => {
+  it("normalizes large basketball margins instead of treating them like football goals", () => {
+    const basketball = deriveTeamMatchFeatures([
+      { sport: "basketball", home_team: "Team A", away_team: "Team B", home_score: 120, away_score: 90, starts_at: "2026-01-01T00:00:00.000Z" }
+    ], "Team A", "home", "2026-01-02T00:00:00.000Z");
+    expect(basketball).not.toBeNull();
+    expect(basketball!.normalizedScoreBalance).toBeLessThanOrEqual(1);
+    expect(basketball!.normalizedScoreBalance).toBeGreaterThan(0);
+  });
+
+  it("does not use raw score margins for sports where score scales are not comparable", () => {
+    const tennis = deriveTeamMatchFeatures([
+      { sport: "tennis", home_team: "Player A", away_team: "Player B", home_score: 2, away_score: 0, starts_at: "2026-01-01T00:00:00.000Z" }
+    ], "Player A", "home", "2026-01-02T00:00:00.000Z");
+    expect(tennis).not.toBeNull();
+    expect(tennis!.normalizedScoreBalance).toBe(0);
+  });
+});

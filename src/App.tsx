@@ -19,7 +19,7 @@ const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
-type FootballPrediction = { home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
+type FootballPrediction = { label:string; home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
 function footballPredictionKey(home:string,away:string,kickoff:string):string {
   return ["football",teamIdentity(home),teamIdentity(away),String(kickoff).slice(0,16)].join("|");
 }

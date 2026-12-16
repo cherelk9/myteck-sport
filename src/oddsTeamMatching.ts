@@ -1,8 +1,8 @@
 const CLUB_SUFFIXES = new Set(["fc","sc","afc","cf","club","football","soccer","sporting"]);
 const ARTICLES = new Set(["the"]);
 export function normalizeOddsTeamName(value: unknown): string {
-  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "")
-    .replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(/\\s+/)
+  return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/)
     .filter(token => token && !CLUB_SUFFIXES.has(token) && !ARTICLES.has(token)).join(" ");
 }
 export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {

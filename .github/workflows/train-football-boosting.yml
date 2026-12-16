@@ -1,0 +1,35 @@
+name: Train football boosting candidates (Neon only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/train_football_boosting.py'
+      - '.github/workflows/train-football-boosting.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: myteck-sport-football-boosting
+  cancel-in-progress: false
+
+jobs:
+  train-evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install free open-source training libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy<3" "pandas>=2.2,<3" "scikit-learn>=1.5,<2" "psycopg[binary]>=3.2,<4" "xgboost>=2.1,<4" "lightgbm>=4.5,<5" "catboost>=1.2,<2"
+      - name: Train and evaluate candidates against chronological Elo holdout
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: python scripts/train_football_boosting.py

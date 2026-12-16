@@ -22,6 +22,15 @@ describe("M Sports bookmaker market model", () => {
     expect(result[0].values[0].modelProbabilityPct!+result[0].values[1].modelProbabilityPct!).toBeCloseTo(100,1);
   });
 
+  it("evaluates every full-time 1X2 selection from the same calibrated M Sports outcome distribution", () => {
+    const result = analyzeOddsMarkets([
+      {name:"Full Time Result",values:[{label:"Home",odd:1.36},{label:"Draw",odd:6.21},{label:"Away",odd:8.25}]}
+    ],{home:58,draw:23,away:19},null,{home:"Bayern Munich",away:"Werder Bremen"});
+    expect(result[0].values.every(value=>value.modelProbabilityPct!==null)).toBe(true);
+    expect(result[0].values.reduce((sum,value)=>sum+(value.modelProbabilityPct??0),0)).toBeCloseTo(100,1);
+    expect(result[0].values[0].modelProbabilityPct).toBeGreaterThan(result[0].values[1].modelProbabilityPct!);
+  });
+
   it("does not publish estimates for half-time, corners, cards or unsupported selections", () => {
     const markets = [
       {name:"Over/Under 1st Half",values:[{label:"Over 0.5",odd:1.5}]},

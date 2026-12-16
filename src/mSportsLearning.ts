@@ -81,6 +81,26 @@ function outcome(homeScore: number, awayScore: number): number {
   return homeScore > awayScore ? 1 : homeScore < awayScore ? 0 : 0.5;
 }
 
+/** Match the bounded recent-form, goal-balance and venue adjustment used at inference. */
+function footballTeamFeatureAdjustment(
+  rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
+  venue: boolean
+): number {
+  if (!rows.length) return 0;
+  const recent5 = rows.slice(-5), recent10 = rows.slice(-10), recent15 = rows.slice(-15);
+  const average = (items: typeof rows, field: "result" | "scored" | "conceded") =>
+    items.length ? items.reduce((sum, row) => sum + row[field], 0) / items.length : 0;
+  const normalizedBalance = (items: typeof rows) => items.length
+    ? items.reduce((sum, row) => sum + Math.max(-1, Math.min(1, (row.scored - row.conceded) / 2)), 0) / items.length
+    : 0;
+  const form = average(recent5, "result") * 0.5 + average(recent10, "result") * 0.3 + average(recent15, "result") * 0.2;
+  const goalBalance = normalizedBalance(recent5) * 0.5 + normalizedBalance(recent10) * 0.3 + normalizedBalance(recent15) * 0.2;
+  const venueRows = rows.filter(row => row.home === venue).slice(-10);
+  const venueRate = venueRows.length ? average(venueRows, "result") : 0.5;
+  const adjustment = (form - 0.5) * 80 + Math.max(-2, Math.min(2, goalBalance)) * 12 + (venueRate - 0.5) * 24;
+  return Math.round(Math.max(-45, Math.min(45, adjustment * 0.5)) * 100) / 100;
+}
+
 /** FiveThirtyEight-style margin-of-victory multiplier for basketball Elo updates. */
 export function marginOfVictoryMultiplier(homeScore: number, awayScore: number, ratingDifference: number): number {
   const margin = Math.abs(homeScore - awayScore);
@@ -272,7 +292,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     if (progress !== null) seasonSamples += 1;
     if (homeForm !== undefined || awayForm !== undefined || homeRest !== undefined || awayRest !== undefined) contextualSamples += 1;
     const adjustment = contextualRatingAdjustment({
-      homeRecentForm: homeForm, awayRecentForm: awayForm,
+      homeRecentForm: fixture.sport === "football" ? undefined : homeForm,
+      awayRecentForm: fixture.sport === "football" ? undefined : awayForm,
       homeRestDays: homeRest, awayRestDays: awayRest,
       homeMatchesLast7Days: homeLoad, awayMatchesLast7Days: awayLoad,
       seasonProgress: progress ?? undefined
@@ -280,8 +301,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     names.set(homeKey, names.get(homeKey) ?? fixture.home);
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
     const profile = getSportModelProfile(fixture.sport)!;
-    const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
-    const adjustedAwayRating = bayesianShrinkRating(awayRating, counts.get(awayKey) ?? 0, profile.priorMatches);
+    const homeFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(homeHistory, true) : 0;
+    const awayFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(awayHistory, false) : 0;
+    const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment + homeFeatureAdjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
+    const adjustedAwayRating = bayesianShrinkRating(awayRating + awayFeatureAdjustment, counts.get(awayKey) ?? 0, profile.priorMatches);
     const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
       venue: boolean, field: "scored" | "conceded", baseline: number): number => {
       const selected = rows.filter(row => row.home === venue).slice(-10);
@@ -337,8 +360,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayRows = prior.get(awayKey) ?? [];
     homeRows.push({ at, result: actualHome, scored: fixture.homeScore, conceded: fixture.awayScore, home: true });
     awayRows.push({ at, result: 1 - actualHome, scored: fixture.awayScore, conceded: fixture.homeScore, home: false });
-    if (homeRows.length > 30) homeRows.shift();
-    if (awayRows.length > 30) awayRows.shift();
+    if (homeRows.length > 60) homeRows.shift();
+    if (awayRows.length > 60) awayRows.shift();
     prior.set(homeKey, homeRows);
     prior.set(awayKey, awayRows);
   });

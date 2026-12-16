@@ -24,5 +24,5 @@ export function nextUtcMidnightWithBuffer(now: Date): number {
 /** Detect Cloudflare KV's hard daily write cap so the cache can fail open. */
 export function isKVDailyWriteLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /KV put\\(\\) limit exceeded for the day|daily write limit/i.test(message);
+  return message.toLowerCase().includes("kv put() limit exceeded for the day") || /daily write limit/i.test(message);
 }

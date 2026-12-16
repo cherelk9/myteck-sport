@@ -3651,21 +3651,28 @@ async function generateDailyAnalyses(env: Env) {
       }
       const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
       const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      const dailyFootballVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+      const dailyFootballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
+      const dailyFootballHistory = sport === "football"
+        ? await loadFootballHistoryForTeams(env,upcoming.flatMap(match=>{const t=feedTeams(match);return [t.home,t.away];}),new Date().toISOString()) : [];
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
+        const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
+        const boostingProbabilities = sport === "football"
+          ? footballBoostingProbabilities(dailyFootballArtifact,dailyFootballHistory,teams.home,teams.away,kickoff,
+              home?.rating,away?.rating,home?.matches,away?.matches) : null;
         const prediction = buildPrediction({
           ...match, sport, home_team: teams.home, away_team: teams.away,
           home_elo_rating: home?.rating, away_elo_rating: away?.rating,
-          home_elo_matches: home?.matches, away_elo_matches: away?.matches
+          home_elo_matches: home?.matches, away_elo_matches: away?.matches,
+          football_model_version:dailyFootballVersion,football_boosting_probabilities:boostingProbabilities
         }, sport);
         const competition = feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée");
-        const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
-        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nHistorique Elo insuffisant pour produire une probabilité fiable. M Sports conserve la rencontre en observation.";
-        return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports Elo : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
+        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nLe modèle football CatBoost ne dispose pas encore d'un artefact validé ou d'un historique pré-match suffisant. La rencontre reste en observation ; aucun pronostic Elo de substitution n'est publié.";
+        return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports CatBoost : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
       });
       const analysis = "# Rapport M Sports · " + sport.toUpperCase() + "\nDate : " + analysisDate + "\n\n" + reports.join("\n\n") + "\n\nCes estimations proviennent du modèle interne entraîné sur les résultats historiques disponibles. Elles sont expérimentales, non garanties et ne constituent pas un conseil de pari.";
-      const model = "M Sports local Elo";
-
+      const model = sport === "football" ? "M Sports CatBoost multi-modèles" : "M Sports local";
       if (!analysis.trim()) {
         await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:"M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.",generatedAt:new Date().toISOString()});
         continue;

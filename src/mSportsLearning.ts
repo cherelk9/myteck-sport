@@ -383,6 +383,18 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       });
       brierMatches += 1;
       sportValidation.set(fixture.sport, metrics);
+      if (fixture.sport === "football") {
+        const publishedPredicted = publishedProbabilities.indexOf(Math.max(...publishedProbabilities));
+        if (publishedPredicted === actual) {
+          publishedFootballValidation.correct += 1;
+          publishedFootballValidation.classCorrect[actual] += 1;
+        }
+        publishedFootballValidation.count += 1;
+        publishedFootballValidation.classCounts[actual] += 1;
+        publishedProbabilities.forEach((probability, classIndex) => {
+          publishedFootballValidation.brier += (probability - (classIndex === actual ? 1 : 0)) ** 2;
+        });
+      }
     }
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
@@ -396,6 +408,16 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     ratings.set(awayKey, awayRating - delta);
     counts.set(homeKey, (counts.get(homeKey) ?? 0) + 1);
     counts.set(awayKey, (counts.get(awayKey) ?? 0) + 1);
+    if (fixture.sport === "football") {
+      const publishedExpectedHome = expectedScore(publishedHomeRating + publishedUpdateAdjustment + 45 - publishedAwayRating);
+      const publishedExperience = Math.min(publishedCounts.get(homeKey) ?? 0, publishedCounts.get(awayKey) ?? 0);
+      const publishedAdaptiveK = Math.max(20 * 0.82, 20 - Math.min(20, publishedExperience) * 0.2);
+      const publishedDelta = publishedAdaptiveK * (actualHome - publishedExpectedHome);
+      publishedRatings.set(homeKey, publishedHomeRating + publishedDelta);
+      publishedRatings.set(awayKey, publishedAwayRating - publishedDelta);
+      publishedCounts.set(homeKey, (publishedCounts.get(homeKey) ?? 0) + 1);
+      publishedCounts.set(awayKey, (publishedCounts.get(awayKey) ?? 0) + 1);
+    }
     const homeRows = prior.get(homeKey) ?? [];
     const awayRows = prior.get(awayKey) ?? [];
     homeRows.push({ at, result: actualHome, scored: fixture.homeScore, conceded: fixture.awayScore, home: true });

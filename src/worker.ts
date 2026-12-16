@@ -943,8 +943,8 @@ export default {
             // and another says "Club X", while retaining the sport/time filters.
             const normalizedSqlName = (column: string) =>
               `regexp_replace(regexp_replace(lower(${column}), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')`;
-            const homeName = matchData.homeTeam.toLowerCase().replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ").replace(/[^a-z0-9]+/g, "");
-            const awayName = matchData.awayTeam.toLowerCase().replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const homeName = matchData.homeTeam.toLowerCase().replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const awayName = matchData.awayTeam.toLowerCase().replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ").replace(/[^a-z0-9]+/g, "");
             const homeColumn = normalizedSqlName("home_team");
             const awayColumn = normalizedSqlName("away_team");
             const [homeHistory, awayHistory] = await Promise.all([

@@ -6,17 +6,17 @@ import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, crea
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { clearOfflineAccessGrant, clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
-import { getSportModelProfile } from "./mSportsModels";
+import { getSportModelProfile, SUPPORTED_PREDICTION_SPORTS } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
 import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
-const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
+const DAILY_AI_SPORTS = SUPPORTED_PREDICTION_SPORTS;
 // Keep every discipline in the catalogue visible. A sport without enough
 // verified model data is shown in the tracked-match list, never silently omitted.
-const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
+const LOCAL_PREDICTION_SPORTS = SUPPORTED_PREDICTION_SPORTS;
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
 type FootballPrediction = { label:string; home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
@@ -899,7 +899,6 @@ export default function App() {
   }, [activePage, aiCenterTab, aiCenterSport, online]);
 
   useEffect(() => {
-    if (activePage !== "bilan" && activePage !== "laboratory") return;
     let cancelled = false;
     const restore = async () => {
       const rows = await listModelSnapshots("model-status").catch(() => []);
@@ -907,6 +906,7 @@ export default function App() {
       if (!cancelled && cached) setMSportsStatus(cached.payload as NonNullable<typeof mSportsStatus>);
     };
     if (!online) { void restore(); return () => { cancelled = true; }; }
+    if (authStatus !== "authenticated") return () => { cancelled = true; };
     fetch("/api/intelligence/status" + (activePage === "bilan" ? "?sport=" + encodeURIComponent(aiCenterSport) : ""), { cache: "no-store" })
       .then(async response => {
         const payload = await response.json() as NonNullable<typeof mSportsStatus> & {error?:string};
@@ -918,7 +918,7 @@ export default function App() {
       })
       .catch(() => { if (!cancelled) void restore(); });
     return () => { cancelled = true; };
-  }, [activePage, aiCenterSport, online]);
+  }, [activePage, aiCenterSport, online, authStatus]);
 
   useEffect(() => {
     if (activePage !== "analysis") return;

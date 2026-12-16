@@ -175,6 +175,16 @@ export function footballGoalRateProbabilities(
   return footballScorelineProbabilities(homeLambda, awayLambda);
 }
 
+/** Legacy published football classifier, retained until a candidate passes promotion. */
+export function legacyFootballEloProbabilities(homeRating: number, awayRating: number): number[] {
+  const profile = getSportModelProfile("football");
+  if (!profile) return [];
+  const difference = homeRating + profile.homeAdvantage - awayRating;
+  const home = expectedScore(difference);
+  const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
+  return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
+}
+
 export function eloOutcomeProbabilities(homeRating: number, awayRating: number, sport: string): number[] {
   const profile = getSportModelProfile(sport);
   if (!profile) return [];

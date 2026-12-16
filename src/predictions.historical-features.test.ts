@@ -39,6 +39,24 @@ describe("M Sports historical-form prediction integration", () => {
     expect(adjusted!.home).toBeGreaterThan(neutral!.home);
   });
 
+  it("uses the new football algorithm only after its model version is promoted", () => {
+    const withVenueRates = {
+      ...base,
+      home_venue_goals_for_10: 1.8,
+      home_venue_goals_against_10: 0.9,
+      away_venue_goals_for_10: 1.1,
+      away_venue_goals_against_10: 1.4
+    };
+    const publishedFallback = buildPrediction(withVenueRates, "football");
+    const promotedCandidate = buildPrediction({
+      ...withVenueRates,
+      football_model_version: "m-football 1.3.0"
+    }, "football");
+    expect(publishedFallback?.modelVersion).toBe("1.1.2");
+    expect(promotedCandidate?.modelVersion).toBe("1.3.0");
+    expect(promotedCandidate?.home).not.toBe(publishedFallback?.home);
+  });
+
   it("keeps the legacy provider-form path when historical features are unavailable", () => {
     const strongHome = buildPrediction({
       ...base,

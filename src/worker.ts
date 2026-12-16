@@ -472,6 +472,23 @@ async function configuredAccountCount(env: Env): Promise<number> {
   return count;
 }
 
+async function loadActiveFootballModelVersion(env: Env): Promise<string> {
+  const cacheKey = "m-sports:football:active-model-version:v1";
+  const cached = await env.CACHE.get(cacheKey);
+  if (cached !== null) return cached;
+  if (!env.NEON_DATABASE_URL) return "";
+  try {
+    const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
+      WHERE state_key = 'model_version_football' LIMIT 1`;
+    const version = String(rows[0]?.state_value ?? "");
+    await env.CACHE.put(cacheKey, version, { expirationTtl: 300 }).catch(() => undefined);
+    return version;
+  } catch (error) {
+    console.warn("Could not read active M Football model version; using published fallback", String(error));
+    return "";
+  }
+}
+
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Cache-Control": "no-store"
@@ -994,7 +1011,10 @@ export default {
             if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
           }
         }
+        const activeFootballModelVersion = matchData.sport === "football"
+          ? await loadActiveFootballModelVersion(env) : undefined;
         const prediction = buildPrediction({
+          football_model_version: activeFootballModelVersion,
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
@@ -1515,12 +1535,15 @@ export default {
           footballGoalHistory.length ? deriveTeamMatchFeatures(footballGoalHistory, name, venue, kickoff) : null;
         const shrinkVenueRate = (average: number, count: number, prior: number) =>
           (average * count + prior * 5) / (count + 5);
+        const activeFootballModelVersion = sport === "football"
+          ? await loadActiveFootballModelVersion(env) : undefined;
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
           const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
           const prediction=buildPrediction({
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
+            football_model_version:activeFootballModelVersion,
             home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
             away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
             home_rest_days:sport==="football"?homeFeatures?.restDays:undefined,away_rest_days:sport==="football"?awayFeatures?.restDays:undefined,
@@ -4494,6 +4517,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   await env.CACHE.delete("m-sports:ratings:v4:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:insights:v2:" + selectedSport).catch(() => undefined);
   await env.CACHE.delete("m-sports:status:v2:" + selectedSport).catch(() => undefined);
+  if (selectedSport === "football") await env.CACHE.delete("m-sports:football:active-model-version:v1").catch(() => undefined);
 }
 
 async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory = true): Promise<void> {

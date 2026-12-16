@@ -1,6 +1,6 @@
 import {recentForm} from "./analysis";
 import {contextualRatingAdjustment,seasonProgress,weatherDrawAdjustment,type MatchContext} from "./mSportsContext";
-import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities,footballGoalRateProbabilities} from "./mSportsLearning";
+import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities,footballGoalRateProbabilities,legacyFootballEloProbabilities} from "./mSportsLearning";
 import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
 import { getSportModelProfile } from "./mSportsModels";
 export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
@@ -30,9 +30,13 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const awayVenueGoalsFor=num(m,"away_venue_goals_for_10","awayVenueGoalsFor10");
  const awayVenueGoalsAgainst=num(m,"away_venue_goals_against_10","awayVenueGoalsAgainst10");
  const hasVenueGoalRates=sport==="football"&&[homeVenueGoalsFor,homeVenueGoalsAgainst,awayVenueGoalsFor,awayVenueGoalsAgainst].every(value=>value!==undefined);
- const rawOutcomes=hasVenueGoalRates
-  ? footballGoalRateProbabilities(modelHomeRating,modelAwayRating,homeVenueGoalsFor!,homeVenueGoalsAgainst!,awayVenueGoalsFor!,awayVenueGoalsAgainst!)
-  : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
+ const activeFootballVersion=String(m.football_model_version??m.footballModelVersion??"");
+ const footballV13Active=sport==="football"&&activeFootballVersion===`${profile.id} ${profile.version}`;
+ const rawOutcomes=sport==="football"&&!footballV13Active
+  ? legacyFootballEloProbabilities(modelHomeRating,modelAwayRating)
+  : hasVenueGoalRates
+   ? footballGoalRateProbabilities(modelHomeRating,modelAwayRating,homeVenueGoalsFor!,homeVenueGoalsAgainst!,awayVenueGoalsFor!,awayVenueGoalsAgainst!)
+   : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
  const baseOutcomes=calibrateProbabilities(rawOutcomes,profile.calibrationTemperature);
  let calibratedOutcomes=baseOutcomes;
  if(baseOutcomes.length===3){
@@ -46,5 +50,7 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const available=[hf.length&&af.length?"forme récente":"",Math.abs(homeFeatureAdjustment)+Math.abs(awayFeatureAdjustment)>0?"forme multi-fenêtres, buts et performance domicile/extérieur":"",c.seasonProgress!==undefined?"phase de saison":"",c.homeRestDays!==undefined&&c.awayRestDays!==undefined?"récupération":"",c.homeMatchesLast7Days!==undefined&&c.awayMatchesLast7Days!==undefined?"charge du calendrier":"",c.homeInjuryImpact!==undefined&&c.awayInjuryImpact!==undefined?"blessures":"",c.homeSuspensionImpact!==undefined&&c.awaySuspensionImpact!==undefined?"suspensions":"",c.homeLineupStrength!==undefined&&c.awayLineupStrength!==undefined?"compositions":"",c.homeTravelKm!==undefined&&c.awayTravelKm!==undefined?"déplacements":"",c.homeAltitudeAdaptation!==undefined&&c.awayAltitudeAdaptation!==undefined?"altitude":"",Object.values(c.weather||{}).some(x=>x!==undefined)?"météo":"",c.attendanceRatio!==undefined?"affluence":""].filter(Boolean);
  const missing=["xG et occasions","blessures/suspensions confirmées","compositions officielles","météo locale","déplacements et fatigue"].filter((factor)=>!available.some(value=>factor==="blessures/suspensions confirmées"?value==="blessures"||value==="suspensions":factor==="compositions officielles"?value==="compositions":factor==="météo locale"?value==="météo":factor==="déplacements et fatigue"?value==="déplacements"||value==="récupération"||value==="charge du calendrier":false));
  const explanation=(elo?"Notes Elo apprises · "+sample+" matchs minimum par équipe. ":"Forme récente · "+hf.length+" résultats domicile et "+af.length+" extérieur. ")+"Modèle : "+profile.algorithm+". Avantage domicile spécifique intégré. Phase de saison : "+(c.seasonProgress===undefined?"non déterminée":Math.round(c.seasonProgress*100)+" %")+". Facteurs disponibles : "+(available.join(", ")||"aucun")+"."+(missing.length?" Données non disponibles pour ce match : "+missing.join(", ")+".":"")+(validated?" Validation indépendante : "+validationSample+" matchs, précision "+validationAccuracy+" % contre "+validationBaseline+" % de référence, Brier "+validationBrier+".":" Confiance plafonnée : aucune validation indépendante récente et vérifiée n’est associée à cette prédiction.");
- return{home,draw,away,favorite,label,confidence,sampleSize:sample,explanation,engine,modelId:profile.id,modelName:profile.name,modelVersion:profile.version};
+ const predictionVersion=sport==="football"&&!footballV13Active
+  ? (activeFootballVersion.split(/\s+/).pop()||"1.1.2") : profile.version;
+ return{home,draw,away,favorite,label,confidence,sampleSize:sample,explanation,engine,modelId:profile.id,modelName:profile.name,modelVersion:predictionVersion};
 }

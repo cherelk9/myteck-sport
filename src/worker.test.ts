@@ -411,7 +411,7 @@ describe("M Sports rolling pre-match performance features", () => {
   it("bounds the contextual rating adjustment and handles missing features", () => {
     const features = deriveTeamMatchFeatures(history, "Manchester City", "home", "2026-02-01T00:00:00.000Z");
     expect(teamFeatureRatingAdjustment(features)).toBeGreaterThan(0);
-    expect(Math.abs(teamFeatureRatingAdjustment(features))).toBeLessThanOrEqual(90);
+    expect(Math.abs(teamFeatureRatingAdjustment(features))).toBeLessThanOrEqual(45);
     expect(teamFeatureRatingAdjustment(null)).toBe(0);
   });
 });

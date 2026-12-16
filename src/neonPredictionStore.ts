@@ -55,6 +55,7 @@ export async function listNeonAiPredictions(
     FROM ai_predictions
     WHERE game_time_utc > ${nowIso}
       AND provider = 'M Sports local'
+      AND (sport <> 'football' OR model_version = '2.0.0')
       AND (${sport} = 'all' OR sport = ${sport})
     ORDER BY game_time_utc ASC
     LIMIT 100`;

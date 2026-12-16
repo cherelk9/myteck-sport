@@ -60,6 +60,7 @@ describe("sport-specific model inference", () => {
         away_elo_rating: 1460,
         home_elo_matches: 12,
         away_elo_matches: 12,
+        model_validation_ready: true,
         ...(sport === "football" ? {
           football_model_version: "m-football 2.0.0",
           football_boosting_probabilities: [0.25, 0.25, 0.5]
@@ -76,7 +77,8 @@ describe("sport-specific model inference", () => {
     const prediction = buildPrediction({
       status: "Scheduled", home_team: "Home", away_team: "Away",
       home_elo_rating: 1500, away_elo_rating: 1500,
-      home_elo_matches: 12, away_elo_matches: 12
+      home_elo_matches: 12, away_elo_matches: 12,
+      model_validation_ready: true
     }, "basketball");
     expect(prediction?.modelId).toBe("m-basketball");
     expect(prediction?.modelName).toBe("M Basketball");

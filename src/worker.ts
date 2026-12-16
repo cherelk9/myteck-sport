@@ -1317,7 +1317,9 @@ export default {
           ? footballBoostingProbabilities(footballArtifact, footballBoostingHistory, matchData.homeTeam, matchData.awayTeam,
               matchData.startTime, homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches)
           : null;
+        const validationContext = await loadSportPredictionValidation(env, matchData.sport);
         const prediction = buildPrediction({
+          ...validationContext,
           football_model_version: activeFootballModelVersion,
           football_boosting_probabilities: boostingProbabilities,
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,

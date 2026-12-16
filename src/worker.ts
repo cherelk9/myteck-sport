@@ -2809,7 +2809,8 @@ export default {
         return Response.json({ error: "Aucun modèle spécialisé pour ce sport." }, { status: 400, headers: JSON_HEADERS });
       }
       const allSports = requestedSport === "all";
-      const selectedSport = requestedSport && !allSports ? requestedSport : "";
+      // The default status page is M Football, not an unfiltered/legacy model.
+      const selectedSport = allSports ? "" : (requestedSport || "football");
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
       const statusCacheKey = "m-sports:status:v3:" + (requestedSport || "football");
       const forceRefresh = url.searchParams.get("refresh") === "1";
@@ -2845,7 +2846,7 @@ export default {
               return parsed;
             } catch { return {}; }
           })();
-          const versionMatches = !selectedSport || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
+          const versionMatches = allSports || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
           const latestRun = overview.latestRun;
           const recentRuns = overview.recentRuns;
           const sampleCount = allSports || !versionMatches ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);

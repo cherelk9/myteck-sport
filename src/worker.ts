@@ -529,8 +529,20 @@ async function loadFootballHistoryForTeams(
   before: string
 ): Promise<HistoricalTeamMatch[]> {
   if (!env.NEON_DATABASE_URL || !teams.length) return [];
-  const teamKeys = [...new Set(teams.map(name => teamIdentity(name)
-    .replace(/[^a-z0-9]+/g, "")))].filter(Boolean);
+  const historyAliases: Record<string, string[]> = {
+    manchestercity: ["mancity"], manchesterunited: ["manutd", "manunited"],
+    barcelona: ["barca"], parissaintgermain: ["psg", "parissg"],
+    bayernmunich: ["bayern"], borussiadortmund: ["dortmund"],
+    bayerleverkusen: ["leverkusen"], juventus: ["juve"],
+    acmilan: ["milan"], intermilan: ["inter", "internazionale"],
+    tottenhamhotspur: ["tottenham"], newcastleunited: ["newcastle"],
+    sportingcp: ["sportinglisbon"], marseille: ["olympiquemarseille"],
+    lyon: ["olympiquelyonnais"]
+  };
+  const teamKeys = [...new Set(teams.flatMap(name => {
+    const canonical = teamIdentity(name).replace(/[^a-z0-9]+/g, "");
+    return [canonical, ...(historyAliases[canonical] ?? [])];
+  }))].filter(Boolean);
   if (!teamKeys.length) return [];
   const db = neon(env.NEON_DATABASE_URL);
   const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";

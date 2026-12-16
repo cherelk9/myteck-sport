@@ -1657,8 +1657,8 @@ export default {
 
     if (url.pathname === "/api/picks/competitions" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "football").toLowerCase();
-      const supported = new Set(Object.keys(SPORT_MODEL_REGISTRY));
-      if (!supported.has(sport)) return Response.json({ competitions: [], sport, notice: "Le modèle n'a pas encore de couverture de pronostics suffisante pour cette discipline." }, { headers: JSON_HEADERS });
+      // Shared competition directory for statistics, fixtures and predictions.
+      // Registered competitions remain visible even when a sport has no prediction model.
       // The competition directory changes only when fixture/provider data changes.
       // Reuse the shared edge cache across page refreshes instead of re-running
       // the aggregate JOIN against D1 on every visit.

@@ -1780,7 +1780,8 @@ export default {
         const activeFootballModelVersion = sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
         const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
-        const picks=candidates.flatMap(f=>{
+        const predictionCandidates = sport === "football" ? candidates.slice(0, 20) : candidates;
+        const picks=predictionCandidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
           const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
@@ -2771,7 +2772,7 @@ export default {
     if (url.pathname === "/api/intelligence/football-predictions" && request.method === "POST") {
       try {
         const body = await request.json() as { matches?: Array<{ id?: string; home?: string; away?: string; kickoff?: string }> };
-        const requested = Array.isArray(body.matches) ? body.matches.slice(0, 50) : [];
+        const requested = Array.isArray(body.matches) ? body.matches.slice(0, 10) : [];
         const matches = requested.flatMap((match, index) => {
           const home = String(match.home ?? "").trim().slice(0, 120);
           const away = String(match.away ?? "").trim().slice(0, 120);

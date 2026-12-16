@@ -937,6 +937,10 @@ export default {
         let awayPerformanceAdjustment = 0;
         let homeHistoricalFormAvailable = false;
         let awayHistoricalFormAvailable = false;
+        let homeVenueGoalsFor10: number | undefined;
+        let homeVenueGoalsAgainst10: number | undefined;
+        let awayVenueGoalsFor10: number | undefined;
+        let awayVenueGoalsAgainst10: number | undefined;
         if (env.NEON_DATABASE_URL && matchData.startTime) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
@@ -968,6 +972,10 @@ export default {
             awayHistoricalFormAvailable = awayFeatures !== null;
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
             awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+            homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed ? homeFeatures.venueGoalsFor10 : undefined;
+            homeVenueGoalsAgainst10 = homeFeatures?.venueMatchesUsed ? homeFeatures.venueGoalsAgainst10 : undefined;
+            awayVenueGoalsFor10 = awayFeatures?.venueMatchesUsed ? awayFeatures.venueGoalsFor10 : undefined;
+            awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed ? awayFeatures.venueGoalsAgainst10 : undefined;
           } catch (historyError) {
             if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
           }
@@ -978,6 +986,8 @@ export default {
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches,
           home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment,
+          home_venue_goals_for_10: homeVenueGoalsFor10, home_venue_goals_against_10: homeVenueGoalsAgainst10,
+          away_venue_goals_for_10: awayVenueGoalsFor10, away_venue_goals_against_10: awayVenueGoalsAgainst10,
           home_historical_form_available: homeHistoricalFormAvailable, away_historical_form_available: awayHistoricalFormAvailable
         }, matchData.sport);
         const live = isLiveMatch({status:matchData.status});

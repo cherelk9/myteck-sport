@@ -191,6 +191,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
+  const lastRatingAt = new Map<string, number>();
   const prior = new Map<string, Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
@@ -237,11 +238,27 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   ordered.forEach((fixture, index) => {
     const homeKey = key(fixture.sport, fixture.home);
     const awayKey = key(fixture.sport, fixture.away);
+    const at = Date.parse(fixture.startsAt);
+    const decayFootballRating = (teamKey: string) => {
+      if (fixture.sport !== "football") return;
+      const previousAt = lastRatingAt.get(teamKey);
+      const current = ratings.get(teamKey) ?? START_RATING;
+      if (previousAt !== undefined && at > previousAt) {
+        const elapsedDays = (at - previousAt) / 86400000;
+        const halfLifeDays = 365.25 * 3;
+        const retainedStrength = Math.exp(-Math.LN2 * elapsedDays / halfLifeDays);
+        ratings.set(teamKey, START_RATING + (current - START_RATING) * retainedStrength);
+      }
+      lastRatingAt.set(teamKey, at);
+    };
+    // Club and national-team strength changes over time; old Elo signal is
+    // gradually regressed toward neutral rather than carried unchanged forever.
+    decayFootballRating(homeKey);
+    decayFootballRating(awayKey);
     const homeRating = get(fixture.sport, fixture.home);
     const awayRating = get(fixture.sport, fixture.away);
     const homeHistory = prior.get(homeKey) ?? [];
     const awayHistory = prior.get(awayKey) ?? [];
-    const at = Date.parse(fixture.startsAt);
     const homeForm = form(homeHistory);
     const awayForm = form(awayHistory);
     const homeRest = restDays(homeHistory, at);

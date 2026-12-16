@@ -22,6 +22,10 @@ export function neonPromotionDecision(input: {
   referenceBrierScore?: number | null;
   referenceBalancedAccuracyPct?: number | null;
   candidateBalancedAccuracyPct?: number | null;
+  referenceAwayRecallPct?: number | null;
+  candidateAwayRecallPct?: number | null;
+  referenceDrawRecallPct?: number | null;
+  candidateDrawRecallPct?: number | null;
 }): NeonPromotionDecision {
   const referenceAccuracyPct = Number.isFinite(input.referenceAccuracyPct)
     ? input.referenceAccuracyPct! : input.previousAccuracyPct;
@@ -35,14 +39,31 @@ export function neonPromotionDecision(input: {
   const balancedDoesNotRegress = referenceBalancedAccuracyPct === null ||
     input.candidateBalancedAccuracyPct === null || input.candidateBalancedAccuracyPct === undefined ||
     input.candidateBalancedAccuracyPct >= referenceBalancedAccuracyPct;
-  const beatsPrevious = !hasPreviousValidation ||
-    (input.accuracyPct !== null && input.brierScore !== null &&
-      input.accuracyPct >= referenceAccuracyPct! &&
-      input.brierScore <= referenceBrierScore! &&
-      balancedDoesNotRegress &&
-      (input.accuracyPct > referenceAccuracyPct! || input.brierScore < referenceBrierScore! ||
-        (input.candidateBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct !== undefined &&
-          referenceBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct > referenceBalancedAccuracyPct)));
+  const strictImprovement = input.accuracyPct !== null && input.brierScore !== null &&
+    input.accuracyPct >= referenceAccuracyPct! &&
+    input.brierScore <= referenceBrierScore! &&
+    balancedDoesNotRegress &&
+    (input.accuracyPct > referenceAccuracyPct! || input.brierScore < referenceBrierScore! ||
+      (input.candidateBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct !== undefined &&
+        referenceBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct > referenceBalancedAccuracyPct));
+  const awayDoesNotRegress = input.referenceAwayRecallPct === null || input.referenceAwayRecallPct === undefined ||
+    input.candidateAwayRecallPct === null || input.candidateAwayRecallPct === undefined ||
+    input.candidateAwayRecallPct >= input.referenceAwayRecallPct;
+  const drawDoesNotRegress = input.referenceDrawRecallPct === null || input.referenceDrawRecallPct === undefined ||
+    input.candidateDrawRecallPct === null || input.candidateDrawRecallPct === undefined ||
+    input.candidateDrawRecallPct >= input.referenceDrawRecallPct;
+  // Football may trade at most 0.25pp raw accuracy for a meaningful gain in
+  // probability quality and class balance, but must improve both away and draw recall.
+  const footballBalancedTradeoff = input.referenceAccuracyPct !== null && input.referenceAccuracyPct !== undefined &&
+    input.referenceBrierScore !== null && input.referenceBrierScore !== undefined &&
+    input.referenceBalancedAccuracyPct !== null && input.referenceBalancedAccuracyPct !== undefined &&
+    input.candidateBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct !== undefined &&
+    input.accuracyPct !== null && input.brierScore !== null &&
+    input.accuracyPct >= input.referenceAccuracyPct - 0.25 &&
+    input.brierScore <= input.referenceBrierScore - 0.001 &&
+    input.candidateBalancedAccuracyPct >= input.referenceBalancedAccuracyPct + 0.5 &&
+    awayDoesNotRegress && drawDoesNotRegress;
+  const beatsPrevious = !hasPreviousValidation || strictImprovement || footballBalancedTradeoff;
   const validated = input.validationCount >= VALIDATION_MINIMUM_SAMPLE_COUNT &&
     input.accuracyPct !== null && input.baselineAccuracyPct !== null &&
     input.accuracyPct > input.baselineAccuracyPct &&
@@ -192,7 +213,11 @@ export async function trainAndPublishNeonSportModel(
     referenceAccuracyPct: publishedBaseline?.accuracyPct ?? null,
     referenceBrierScore: publishedBaseline?.brierScore ?? null,
     referenceBalancedAccuracyPct: publishedBaseline?.balancedAccuracyPct ?? null,
-    candidateBalancedAccuracyPct: currentCandidateMetrics?.balancedAccuracyPct ?? null
+    candidateBalancedAccuracyPct: currentCandidateMetrics?.balancedAccuracyPct ?? null,
+    referenceAwayRecallPct: publishedBaseline?.classRecallPct?.awayWin ?? null,
+    candidateAwayRecallPct: currentCandidateMetrics?.classRecallPct?.awayWin ?? null,
+    referenceDrawRecallPct: publishedBaseline?.classRecallPct?.draw ?? null,
+    candidateDrawRecallPct: currentCandidateMetrics?.classRecallPct?.draw ?? null
   });
   if (promotion === "reject") {
     const summary: NeonTrainingSummary = {

@@ -275,6 +275,25 @@ describe("Neon model promotion safety", () => {
     })).toBe("reject");
   });
 
+  it("allows a tightly bounded football accuracy tradeoff when Brier, balance and away/draw recall improve", () => {
+    expect(neonPromotionDecision({
+      hasExistingRatings: true, validationCount: 22427,
+      accuracyPct: 52.16, baselineAccuracyPct: 45.11, brierScore: 0.5902,
+      referenceAccuracyPct: 52.35, referenceBrierScore: 0.5916,
+      referenceBalancedAccuracyPct: 44.05, candidateBalancedAccuracyPct: 44.61,
+      referenceAwayRecallPct: 50.58, candidateAwayRecallPct: 52.38,
+      referenceDrawRecallPct: 0, candidateDrawRecallPct: 3.25
+    })).toBe("promote");
+    expect(neonPromotionDecision({
+      hasExistingRatings: true, validationCount: 22427,
+      accuracyPct: 52.16, baselineAccuracyPct: 45.11, brierScore: 0.5902,
+      referenceAccuracyPct: 52.35, referenceBrierScore: 0.5916,
+      referenceBalancedAccuracyPct: 44.05, candidateBalancedAccuracyPct: 44.61,
+      referenceAwayRecallPct: 50.58, candidateAwayRecallPct: 49.9,
+      referenceDrawRecallPct: 0, candidateDrawRecallPct: 3.25
+    })).toBe("reject");
+  });
+
   it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
     expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });

@@ -10,7 +10,7 @@ import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
-import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
+import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
@@ -551,7 +551,7 @@ async function loadActiveFootballModelVersion(env: Env): Promise<string> {
   try {
     const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
       WHERE state_key = 'model_version_football' LIMIT 1`;
-    const version = String(rows[0]?.state_value ?? "");
+    const version = decodeNeonModelStateValue(rows[0]?.state_value ?? "");
     await env.CACHE.put(cacheKey, version, { expirationTtl: 300 }).catch(() => undefined);
     return version;
   } catch (error) {

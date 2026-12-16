@@ -220,7 +220,6 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
-  const lastRatingAt = new Map<string, number>();
   const prior = new Map<string, Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
@@ -268,22 +267,6 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const homeKey = key(fixture.sport, fixture.home);
     const awayKey = key(fixture.sport, fixture.away);
     const at = Date.parse(fixture.startsAt);
-    const decayFootballRating = (teamKey: string) => {
-      if (fixture.sport !== "football") return;
-      const previousAt = lastRatingAt.get(teamKey);
-      const current = ratings.get(teamKey) ?? START_RATING;
-      if (previousAt !== undefined && at > previousAt) {
-        const elapsedDays = (at - previousAt) / 86400000;
-        const halfLifeDays = 365.25 * 3;
-        const retainedStrength = Math.exp(-Math.LN2 * elapsedDays / halfLifeDays);
-        ratings.set(teamKey, START_RATING + (current - START_RATING) * retainedStrength);
-      }
-      lastRatingAt.set(teamKey, at);
-    };
-    // Club and national-team strength changes over time; old Elo signal is
-    // gradually regressed toward neutral rather than carried unchanged forever.
-    decayFootballRating(homeKey);
-    decayFootballRating(awayKey);
     const homeRating = get(fixture.sport, fixture.home);
     const awayRating = get(fixture.sport, fixture.away);
     const homeHistory = prior.get(homeKey) ?? [];
@@ -343,7 +326,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
     const adaptiveK = Math.max(profile.kFactor * 0.82, profile.kFactor - Math.min(20, experience) * 0.2);
-    const marginMultiplier = fixture.sport === "basketball" || fixture.sport === "football"
+    const marginMultiplier = fixture.sport === "basketball"
       ? marginOfVictoryMultiplier(fixture.homeScore, fixture.awayScore, homeRating - awayRating)
       : 1;
     const delta = adaptiveK * marginMultiplier * (actualHome - expectedHome);

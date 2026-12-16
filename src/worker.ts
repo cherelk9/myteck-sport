@@ -2513,8 +2513,8 @@ export default {
       if (!env.NEON_DATABASE_URL) return Response.json({ error: "Le centre de rencontres partagé est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
       try {
         const sql = neon(env.NEON_DATABASE_URL);
-        const dayStart = new Date(kickoff - 86400000).toISOString();
-        const dayEnd = new Date(kickoff + 86400000).toISOString();
+        const dayStart = new Date(kickoff - 36 * 3600000).toISOString();
+        const dayEnd = new Date(kickoff + 36 * 3600000).toISOString();
         const [fixtures, predictions, archived] = await Promise.all([
           sql`SELECT f.id, f.sport_id AS sport, f.starts_at AS "startsAt", f.status,
               f.home_score AS "homeScore", f.away_score AS "awayScore",
@@ -2525,7 +2525,7 @@ export default {
             JOIN teams a ON a.id = f.away_team_id
             LEFT JOIN competitions c ON c.id = f.competition_id
             WHERE f.sport_id = ${sport} AND f.starts_at >= ${dayStart} AND f.starts_at < ${dayEnd}
-            ORDER BY ABS(EXTRACT(EPOCH FROM (f.starts_at - ${startsAt}::timestamptz))) ASC
+            ORDER BY ABS(EXTRACT(EPOCH FROM (f.starts_at::timestamptz - ${startsAt}::timestamptz))) ASC
             LIMIT 100` as unknown as Array<Record<string, unknown>>,
           sql`SELECT id, sport, league, game, game_time_utc AS "gameTimeUtc",
               market, selection, model_probability_pct AS "modelProbabilityPct",
@@ -2556,7 +2556,8 @@ export default {
         const predictionRows = predictions.filter(row => {
           const [predictionHome, predictionAway] = String(row.game || "").split(/\s+[–—-]\s+/);
           return predictionHome && predictionAway
-            && oddsTeamNamesMatch(predictionHome, home) && oddsTeamNamesMatch(predictionAway, away);
+            && oddsTeamNamesMatch(predictionHome, home) && oddsTeamNamesMatch(predictionAway, away)
+            && Math.abs(Date.parse(String(row.gameTimeUtc)) - kickoff) <= 36 * 3600000;
         });
         const prediction = predictionRows.find(row => /1x2|head to head|match result|winner/i.test(String(row.market || "")))
           ?? predictionRows[0] ?? null;

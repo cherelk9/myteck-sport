@@ -531,6 +531,7 @@ export default function App() {
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; modelVersion?:string; modelName?:string; modelId?:string; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const currentModelPicks = (sport: string, rows: typeof picks): typeof picks => sport === "football" ? rows.filter(pick => pick.modelVersion === "2.0.0") : rows;
+  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "catboost-v2:" : "") + sport + ":" + league;
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
   const skipNextPicksLoadRef = useRef(false);
@@ -1196,7 +1197,7 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+    const cacheKey = getPicksCacheKey(picksSport,picksLeague);
     const recentlyLoadedAt = picksLastSuccessRef.current[cacheKey] || 0;
     const restoreCachedPicks = (): string | null => {
       try {
@@ -1982,7 +1983,7 @@ export default function App() {
       if (!response.ok) throw new Error(payload.error || "Impossible d’actualiser les tickets.");
       const next = { picks: currentModelPicks(picksSport,payload.picks ?? []), watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
-      try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+      try { localStorage.setItem(getPicksCacheKey(picksSport,"all"), JSON.stringify(next)); } catch { /* storage may be unavailable */ }
       void archivePredictions(picksSport,"all",next.picks,next.watchlist,aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
@@ -2617,7 +2618,7 @@ export default function App() {
            <label>Championnat / compétition<select value={picksLeague} onChange={event=>setPicksLeague(event.target.value)}><option value="all">Toutes les compétitions disponibles</option>{picksCompetitions.map(competition=><option key={competition.id} value={competition.id}>{competition.name}{competition.country?" · "+competition.country:""}</option>)}</select>{picksCompetitionsLoading&&<small>Chargement des championnats…</small>}{!picksCompetitionsLoading&&!picksCompetitions.length&&<small>Les compétitions apparaîtront dès que les calendriers seront synchronisés.</small>}</label>
           <button type="button" onClick={() => {
             setPicksError(""); setPicksLoading(true);
-            const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+            const cacheKey = getPicksCacheKey(picksSport,picksLeague);
             fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague)+"&refresh=1",{cache:"no-store"})
               .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
               .then(payload=>{

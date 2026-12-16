@@ -1837,6 +1837,28 @@ export default function App() {
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
+      // Resolve this card against the shared fixture/prediction/score archive first.
+      // This keeps odds lookup attached to the same canonical match as M Sports.
+      let archivedOdds: {decimal:number;bookmaker:string|null;market:string|null;updatedAt:string|null}|null = null;
+      try {
+        const centerParams = new URLSearchParams({sport:selected.sport,home:homeTeam,away:awayTeam,startsAt:selected.gameTimeUtc});
+        const centerResponse = await fetch("/api/match-center?"+centerParams.toString(),{cache:"no-store",signal:controller.signal});
+        if (centerResponse.ok) {
+          const center = await centerResponse.json() as {
+            fixture?:{competition?:string;providerFixtureId?:string|null;provider?:string};
+            odds?:{decimal:number;bookmaker:string|null;market:string|null;updatedAt:string|null}|null;
+          };
+          if (center.fixture?.competition && !selected.competition) params.set("competition",center.fixture.competition);
+          if (center.fixture?.providerFixtureId && center.fixture?.provider) {
+            selected.providerFixtureId = center.fixture.providerFixtureId;
+            selected.fixtureProvider = String(center.fixture.provider);
+          }
+          if (center.odds && Number.isFinite(center.odds.decimal) && center.odds.decimal > 1) archivedOdds = center.odds;
+        }
+      } catch (centerError) {
+        if (controller.signal.aborted) throw centerError;
+        console.warn("Shared match center unavailable; continuing with live providers",centerError);
+      }
       // Always request a fresh CatBoost prediction for a football match opened by the user,
       // including fixtures that were not part of the precomputed picks batch.
       if (selected.sport === "football") {
@@ -1873,6 +1895,16 @@ export default function App() {
       if (requestId !== bookmakerRequestIdRef.current) return;
       if (!response.ok) throw new Error(payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."));
       if (!payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
+        if (archivedOdds) {
+          setBookmakerDetail({
+            available:true,
+            provider:"Archive M Sports",
+            fetchedAt:archivedOdds.updatedAt||undefined,
+            message:"Dernière cote enregistrée pour cette rencontre. Elle peut être ancienne ; vérifie sa disponibilité auprès du bookmaker.",
+            bookmakers:[{name:archivedOdds.bookmaker||"Bookmaker enregistré",bets:[{name:archivedOdds.market||"Marché enregistré",values:[{label:"Sélection M Sports",odd:archivedOdds.decimal}]}]}]
+          });
+          return;
+        }
         setBookmakerDetail(null);
         setBookmakerDetailError(payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.");
         return;

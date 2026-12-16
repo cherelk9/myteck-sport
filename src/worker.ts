@@ -4490,6 +4490,7 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
       const sql=neon(env.NEON_DATABASE_URL);
       // Batch several complete fixture bundles per HTTP transaction to avoid
       // one round-trip per match while preserving FK order and atomic receipts.
+      let verifiedResultsWritten = false;
       for (let offset=0;offset<bundles.length;offset+=12) {
         const group=bundles.slice(offset,offset+12);
         const queries = [];
@@ -4512,8 +4513,44 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
               VALUES (${bundle.fixture.id},${bundle.fixture.competitionId},${bundle.fixture.sportId},${bundle.fixture.homeTeamId},${bundle.fixture.awayTeamId},${bundle.fixture.startsAt},${bundle.fixture.status},${bundle.fixture.homeScore},${bundle.fixture.awayScore},${bundle.fixture.provider},${bundle.fixture.providerFixtureId},CURRENT_TIMESTAMP::text)
               ON CONFLICT (provider,provider_fixture_id) DO UPDATE SET competition_id=EXCLUDED.competition_id,home_team_id=EXCLUDED.home_team_id,away_team_id=EXCLUDED.away_team_id,starts_at=EXCLUDED.starts_at,status=EXCLUDED.status,home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,updated_at=CURRENT_TIMESTAMP::text`
           );
+          // Every confirmed provider score also enters the shared learning archive.
+          // The provider-independent key prevents duplicate learning samples when
+          // OddsPapi, API-Sports and ESPN report the same fixture.
+          if (bundle.fixture.status === "finished" &&
+              Number.isInteger(bundle.fixture.homeScore) && Number(bundle.fixture.homeScore) >= 0 &&
+              Number.isInteger(bundle.fixture.awayScore) && Number(bundle.fixture.awayScore) >= 0) {
+            const trainingFixtureKey = await stableOperationId([
+              "verified-result", bundle.fixture.sportId,
+              teamIdentity(bundle.homeTeam.name), teamIdentity(bundle.awayTeam.name),
+              bundle.fixture.startsAt.slice(0, 16)
+            ].join("|"));
+            queries.push(sql`INSERT INTO m_sports_training_fixtures
+              (fixture_key,sport,competition,home_team,away_team,starts_at,home_score,away_score,source,updated_at)
+              VALUES (${trainingFixtureKey},${bundle.fixture.sportId},${bundle.competition.name},${bundle.homeTeam.name},${bundle.awayTeam.name},${bundle.fixture.startsAt},${bundle.fixture.homeScore},${bundle.fixture.awayScore},${bundle.fixture.provider + " · score vérifié"},CURRENT_TIMESTAMP::text)
+              ON CONFLICT (fixture_key) DO UPDATE SET
+                competition=EXCLUDED.competition,home_team=EXCLUDED.home_team,away_team=EXCLUDED.away_team,
+                starts_at=EXCLUDED.starts_at,home_score=EXCLUDED.home_score,away_score=EXCLUDED.away_score,
+                source=EXCLUDED.source,updated_at=CURRENT_TIMESTAMP::text
+              WHERE m_sports_training_fixtures.home_score IS DISTINCT FROM EXCLUDED.home_score
+                OR m_sports_training_fixtures.away_score IS DISTINCT FROM EXCLUDED.away_score
+                OR m_sports_training_fixtures.competition IS DISTINCT FROM EXCLUDED.competition`);
+          }
         }
         await sql.transaction(queries);
+        if (group.some(({bundle}) => bundle.fixture.status === "finished" &&
+            Number.isInteger(bundle.fixture.homeScore) && Number(bundle.fixture.homeScore) >= 0 &&
+            Number.isInteger(bundle.fixture.awayScore) && Number(bundle.fixture.awayScore) >= 0)) {
+          verifiedResultsWritten = true;
+        }
+      }
+      if (verifiedResultsWritten) {
+        try {
+          const feedback = await settleNeonPredictionFeedback(env.NEON_DATABASE_URL, sport);
+          if (feedback.newlySettled) console.log("M Sports shared result feedback", sport, feedback.newlySettled);
+        } catch (feedbackError) {
+          console.warn("M Sports result feedback will retry on the next sync", sport, String(feedbackError));
+        }
+        await env.CACHE.delete("m-sports:insights:v2:" + sport).catch(() => undefined);
       }
       if (await isD1DailyQuotaPaused(env)) {
         console.warn("D1 provider fixture mirror paused; Neon remains authoritative", sport, provider);

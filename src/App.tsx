@@ -1334,7 +1334,7 @@ export default function App() {
           if (!savedAt) {
             const archive = await readArchivedPredictions(picksSport,picksLeague,aiTicketPeriod).catch(() => null);
             if (archive && !cancelled) {
-              setPicks(archive.picks as typeof picks); setPicksWatchlist([]);
+              setPicks(currentModelPicks(picksSport,archive.picks as typeof picks)); setPicksWatchlist([]);
               setPicksError("D1 indisponible · copie locale du " + new Date(archive.savedAt).toLocaleString("fr-FR") + " ; vérifie la date des rencontres.");
               return;
             }

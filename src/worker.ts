@@ -2052,7 +2052,9 @@ export default {
             }
           } catch (error) {
             console.warn("Neon historical stats unavailable; trying D1 fallback", sport, String(error));
-            try {
+            if (await isD1DailyQuotaPaused(env)) {
+              console.warn("D1 historical stats fallback paused; continuing with external sources", sport);
+            } else try {
               const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
               storedRows = stored.results ?? [];
               if (sport === "football") {
@@ -2068,7 +2070,9 @@ export default {
             }
           }
         } else {
-          try {
+          if (await isD1DailyQuotaPaused(env)) {
+            console.warn("D1 historical stats read paused until quota reset", sport);
+          } else try {
             const stored = await env.DB.prepare(fixtureSql).bind(sport, from + "T00:00:00", to + "T23:59:59").all<FeedMatch>();
             storedRows = stored.results ?? [];
             if (sport === "football") {
@@ -3528,7 +3532,8 @@ async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: st
     neonCommitted = true;
   }
   // Mirror tombstones to D1 only after Neon has committed. A free-tier read
-  // quota failure must not make the user's delete action appear unsuccessful.
+  // quota failure must not make the delete action appear unsuccessful.
+  if (neonCommitted && await isD1DailyQuotaPaused(env)) return;
   try {
     for (let offset = 0; offset < uniqueIds.length; offset += 50) {
       const chunk = uniqueIds.slice(offset, offset + 50);

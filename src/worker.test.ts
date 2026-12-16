@@ -379,3 +379,59 @@ describe("M Sports native Elo prediction path", () => {
     expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);
   });
 });
+
+
+import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
+
+describe("M Sports rolling pre-match performance features", () => {
+  const history: HistoricalTeamMatch[] = Array.from({ length: 18 }, (_, index) => ({
+    sport: "football",
+    home_team: index % 2 ? "Manchester City" : "Other FC",
+    away_team: index % 2 ? "Other FC" : "Manchester City FC",
+    home_score: index % 2 ? 3 : 0,
+    away_score: index % 2 ? 0 : 2,
+    starts_at: new Date(Date.UTC(2026, 0, index + 1)).toISOString()
+  }));
+
+  it("derives 5, 10 and 15-match form and scoring rates only before kickoff", () => {
+    const features = deriveTeamMatchFeatures(history, "Manchester City FC", "home", "2026-02-01T00:00:00.000Z");
+    expect(features).not.toBeNull();
+    expect(features!.matchesUsed).toBe(18);
+    expect(features!.recentForm5).toBeGreaterThan(0.5);
+    expect(features!.goalsFor5).toBeGreaterThan(features!.goalsAgainst5);
+    expect(features!.recentForm10).toBeGreaterThan(0.5);
+    expect(features!.recentForm15).toBeGreaterThan(0.5);
+  });
+
+  it("excludes matches at or after kickoff and returns no invented form", () => {
+    expect(deriveTeamMatchFeatures(history, "Manchester City", "home", "2025-12-31T00:00:00.000Z")).toBeNull();
+    expect(deriveTeamMatchFeatures(history, "Unknown FC", "home", "2026-02-01T00:00:00.000Z")).toBeNull();
+  });
+
+  it("bounds the contextual rating adjustment and handles missing features", () => {
+    const features = deriveTeamMatchFeatures(history, "Manchester City", "home", "2026-02-01T00:00:00.000Z");
+    expect(teamFeatureRatingAdjustment(features)).toBeGreaterThan(0);
+    expect(Math.abs(teamFeatureRatingAdjustment(features))).toBeLessThanOrEqual(45);
+    expect(teamFeatureRatingAdjustment(null)).toBe(0);
+  });
+});
+
+
+describe("M Sports sport-normalized scoring features", () => {
+  it("normalizes large basketball margins instead of treating them like football goals", () => {
+    const basketball = deriveTeamMatchFeatures([
+      { sport: "basketball", home_team: "Team A", away_team: "Team B", home_score: 120, away_score: 90, starts_at: "2026-01-01T00:00:00.000Z" }
+    ], "Team A", "home", "2026-01-02T00:00:00.000Z");
+    expect(basketball).not.toBeNull();
+    expect(basketball!.normalizedScoreBalance).toBeLessThanOrEqual(1);
+    expect(basketball!.normalizedScoreBalance).toBeGreaterThan(0);
+  });
+
+  it("does not use raw score margins for sports where score scales are not comparable", () => {
+    const tennis = deriveTeamMatchFeatures([
+      { sport: "tennis", home_team: "Player A", away_team: "Player B", home_score: 2, away_score: 0, starts_at: "2026-01-01T00:00:00.000Z" }
+    ], "Player A", "home", "2026-01-02T00:00:00.000Z");
+    expect(tennis).not.toBeNull();
+    expect(tennis!.normalizedScoreBalance).toBe(0);
+  });
+});

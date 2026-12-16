@@ -11,6 +11,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
+import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
@@ -932,11 +933,52 @@ export default {
             console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
           }
         }
+        let homePerformanceAdjustment = 0;
+        let awayPerformanceAdjustment = 0;
+        let homeHistoricalFormAvailable = false;
+        let awayHistoricalFormAvailable = false;
+        if (env.NEON_DATABASE_URL && matchData.startTime) {
+          try {
+            const sql = neon(env.NEON_DATABASE_URL);
+            // Match normalized team names, not only exact provider labels.
+            // This keeps history available when one source says "Club X FC"
+            // and another says "Club X", while retaining the sport/time filters.
+            const normalizedSqlName = (column: string) =>
+              `regexp_replace(regexp_replace(lower(${column}), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')`;
+            const homeName = matchData.homeTeam.toLowerCase().replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const awayName = matchData.awayTeam.toLowerCase().replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const homeColumn = normalizedSqlName("home_team");
+            const awayColumn = normalizedSqlName("away_team");
+            const [homeHistory, awayHistory] = await Promise.all([
+              sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+                FROM m_sports_training_fixtures
+                WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
+                  AND (${sql.unsafe(homeColumn)} = ${homeName} OR ${sql.unsafe(awayColumn)} = ${homeName})
+                ORDER BY starts_at DESC LIMIT 150`,
+              sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+                FROM m_sports_training_fixtures
+                WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
+                  AND (${sql.unsafe(homeColumn)} = ${awayName} OR ${sql.unsafe(awayColumn)} = ${awayName})
+                ORDER BY starts_at DESC LIMIT 150`
+            ]);
+            const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
+            const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
+            const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
+            homeHistoricalFormAvailable = homeFeatures !== null;
+            awayHistoricalFormAvailable = awayFeatures !== null;
+            homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
+            awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+          } catch (historyError) {
+            if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
+          }
+        }
         const prediction = buildPrediction({
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
-          home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
+          home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches,
+          home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment,
+          home_historical_form_available: homeHistoricalFormAvailable, away_historical_form_available: awayHistoricalFormAvailable
         }, matchData.sport);
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});

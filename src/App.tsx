@@ -529,7 +529,9 @@ export default function App() {
   const [picksLeague, setPicksLeague] = useState("all");
   const [picksCompetitions, setPicksCompetitions] = useState<Array<{id:string;name:string;country:string|null;fixtureCount:number}>>([]);
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
-  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
+  const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; modelVersion?:string; modelName?:string; modelId?:string; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
+  const currentModelPicks = (sport: string, rows: typeof picks): typeof picks => sport === "football" ? rows.filter(pick => pick.modelVersion === "2.0.0") : rows;
+  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "catboost-v2:" : "") + sport + ":" + league;
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
   const skipNextPicksLoadRef = useRef(false);
@@ -1195,14 +1197,14 @@ export default function App() {
       return;
     }
     let cancelled = false;
-    const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+    const cacheKey = getPicksCacheKey(picksSport,picksLeague);
     const recentlyLoadedAt = picksLastSuccessRef.current[cacheKey] || 0;
     const restoreCachedPicks = (): string | null => {
       try {
         const raw = localStorage.getItem(cacheKey);
         if (!raw) return null;
         const cached = JSON.parse(raw) as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; savedAt?: string };
-        if (Array.isArray(cached.picks)) { setPicks(cached.picks); void archivePredictions(picksSport,picksLeague,cached.picks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
+        if (Array.isArray(cached.picks)) { const currentPicks = currentModelPicks(picksSport,cached.picks); setPicks(currentPicks); void archivePredictions(picksSport,picksLeague,currentPicks,cached.watchlist ?? [],aiTicketPeriod).catch(error=>console.warn("Local prediction archive migration unavailable",error)); }
         if (Array.isArray(cached.watchlist)) setPicksWatchlist(cached.watchlist);
         if (Array.isArray(cached.marketMatches)) setMarketMatches(cached.marketMatches);
         if (cached.oddsCoverage) setOddsCoverage(cached.oddsCoverage);
@@ -1227,7 +1229,7 @@ export default function App() {
       } else {
         void readArchivedPredictions(picksSport,picksLeague,aiTicketPeriod).then(archive=>{
           if (!archive) { if (!cancelled) setPicksError("Connexion indisponible. Aucun pronostic vérifié n'a encore été enregistré sur cet appareil."); return; }
-          if (!cancelled) { setPicks(archive.picks as typeof picks); setPicksWatchlist([]); setPicksError("Mode hors ligne · archive locale du "+new Date(archive.savedAt).toLocaleString("fr-FR")+"."); }
+          if (!cancelled) { setPicks(currentModelPicks(picksSport,archive.picks as typeof picks)); setPicksWatchlist([]); setPicksError("Mode hors ligne · archive locale du "+new Date(archive.savedAt).toLocaleString("fr-FR")+"."); }
         }).catch(()=>{ if (!cancelled) setPicksError("Connexion indisponible. L’archive locale n’a pas pu être lue."); });
       }
       return () => { cancelled = true; };
@@ -1265,7 +1267,7 @@ export default function App() {
         }
         const payload = await sharedRequest;
         if (cancelled) return;
-        const nextPicks = payload.picks ?? [];
+        const nextPicks = currentModelPicks(picksSport,payload.picks ?? []);
         const nextWatchlist = payload.watchlist ?? [];
         const nextMarketMatches = payload.marketMatches ?? [];
         const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches:nextMarketMatches, oddsCoverage:payload.oddsCoverage??null, savedAt: new Date().toISOString() };
@@ -1333,7 +1335,7 @@ export default function App() {
           if (!savedAt) {
             const archive = await readArchivedPredictions(picksSport,picksLeague,aiTicketPeriod).catch(() => null);
             if (archive && !cancelled) {
-              setPicks(archive.picks as typeof picks); setPicksWatchlist([]);
+              setPicks(currentModelPicks(picksSport,archive.picks as typeof picks)); setPicksWatchlist([]);
               setPicksError("D1 indisponible · copie locale du " + new Date(archive.savedAt).toLocaleString("fr-FR") + " ; vérifie la date des rencontres.");
               return;
             }
@@ -1837,6 +1839,28 @@ export default function App() {
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
+      // Resolve this card against the shared fixture/prediction/score archive first.
+      // This keeps odds lookup attached to the same canonical match as M Sports.
+      let archivedOdds: {decimal:number;bookmaker:string|null;market:string|null;updatedAt:string|null}|null = null;
+      try {
+        const centerParams = new URLSearchParams({sport:selected.sport,home:homeTeam,away:awayTeam,startsAt:selected.gameTimeUtc});
+        const centerResponse = await fetch("/api/match-center?"+centerParams.toString(),{cache:"no-store",signal:controller.signal});
+        if (centerResponse.ok) {
+          const center = await centerResponse.json() as {
+            fixture?:{competition?:string;providerFixtureId?:string|null;provider?:string};
+            odds?:{decimal:number;bookmaker:string|null;market:string|null;updatedAt:string|null}|null;
+          };
+          if (center.fixture?.competition && !selected.competition) params.set("competition",center.fixture.competition);
+          if (center.fixture?.providerFixtureId && center.fixture?.provider) {
+            selected.providerFixtureId = center.fixture.providerFixtureId;
+            selected.fixtureProvider = String(center.fixture.provider);
+          }
+          if (center.odds && Number.isFinite(center.odds.decimal) && center.odds.decimal > 1) archivedOdds = center.odds;
+        }
+      } catch (centerError) {
+        if (controller.signal.aborted) throw centerError;
+        console.warn("Shared match center unavailable; continuing with live providers",centerError);
+      }
       // Always request a fresh CatBoost prediction for a football match opened by the user,
       // including fixtures that were not part of the precomputed picks batch.
       if (selected.sport === "football") {
@@ -1873,6 +1897,16 @@ export default function App() {
       if (requestId !== bookmakerRequestIdRef.current) return;
       if (!response.ok) throw new Error(payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."));
       if (!payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
+        if (archivedOdds) {
+          setBookmakerDetail({
+            available:true,
+            provider:"Archive M Sports",
+            fetchedAt:archivedOdds.updatedAt||undefined,
+            message:"Dernière cote enregistrée pour cette rencontre. Elle peut être ancienne ; vérifie sa disponibilité auprès du bookmaker.",
+            bookmakers:[{name:archivedOdds.bookmaker||"Bookmaker enregistré",bets:[{name:archivedOdds.market||"Marché enregistré",values:[{label:"Sélection M Sports",odd:archivedOdds.decimal}]}]}]
+          });
+          return;
+        }
         setBookmakerDetail(null);
         setBookmakerDetailError(payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.");
         return;
@@ -1947,9 +1981,9 @@ export default function App() {
       const response = await fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=all", { cache: "no-store" });
       const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; error?: string };
       if (!response.ok) throw new Error(payload.error || "Impossible d’actualiser les tickets.");
-      const next = { picks: payload.picks ?? [], watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
+      const next = { picks: currentModelPicks(picksSport,payload.picks ?? []), watchlist: payload.watchlist ?? [], savedAt: new Date().toISOString() };
       setPicks(next.picks); setPicksWatchlist(next.watchlist);
-      try { localStorage.setItem("myteck-sport:picks:" + picksSport + ":all", JSON.stringify(next)); } catch { /* storage may be unavailable */ }
+      try { localStorage.setItem(getPicksCacheKey(picksSport,"all"), JSON.stringify(next)); } catch { /* storage may be unavailable */ }
       void archivePredictions(picksSport,"all",next.picks,next.watchlist,aiTicketPeriod).catch(error=>console.warn("Local prediction archive unavailable",error));
     } catch (error) {
       setPicksError(error instanceof Error ? error.message : "Impossible d’actualiser les tickets.");
@@ -1989,7 +2023,7 @@ export default function App() {
             const response=await fetch("/api/picks?sport="+encodeURIComponent(sport)+"&league=all",{cache:"no-store"});
             if(!response.ok)continue;
             const payload=await response.json() as {picks?:PredictionArchive["picks"];watchlist?:unknown[]};
-            if(Array.isArray(payload.picks))await archivePredictions(sport,"all",payload.picks,payload.watchlist??[],activeDownloadPeriod);
+            if(Array.isArray(payload.picks))await archivePredictions(sport,"all",currentModelPicks(sport,payload.picks as typeof picks),payload.watchlist??[],activeDownloadPeriod);
           }catch(error){console.warn("Prediction archive refresh deferred for",sport,error);}
         }
       };
@@ -2584,11 +2618,11 @@ export default function App() {
            <label>Championnat / compétition<select value={picksLeague} onChange={event=>setPicksLeague(event.target.value)}><option value="all">Toutes les compétitions disponibles</option>{picksCompetitions.map(competition=><option key={competition.id} value={competition.id}>{competition.name}{competition.country?" · "+competition.country:""}</option>)}</select>{picksCompetitionsLoading&&<small>Chargement des championnats…</small>}{!picksCompetitionsLoading&&!picksCompetitions.length&&<small>Les compétitions apparaîtront dès que les calendriers seront synchronisés.</small>}</label>
           <button type="button" onClick={() => {
             setPicksError(""); setPicksLoading(true);
-            const cacheKey = "myteck-sport:picks:" + picksSport + ":" + picksLeague;
+            const cacheKey = getPicksCacheKey(picksSport,picksLeague);
             fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague)+"&refresh=1",{cache:"no-store"})
               .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
               .then(payload=>{
-                const saved={picks:payload.picks??[],watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:new Date().toISOString()};
+                const saved={picks:currentModelPicks(picksSport,payload.picks??[]),watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:new Date().toISOString()};
                 setPicks(saved.picks);setPicksWatchlist(saved.watchlist);setMarketMatches(saved.marketMatches);setOddsCoverage(saved.oddsCoverage);setPicksError("");
                 picksLastSuccessRef.current[cacheKey]=Date.now();
                 picksCacheKeyRef.current=cacheKey;
@@ -2600,7 +2634,7 @@ export default function App() {
                   const raw=localStorage.getItem(cacheKey);
                   if(raw){
                     const saved=JSON.parse(raw) as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;savedAt?:string};
-                    if(Array.isArray(saved.picks)){setPicks(saved.picks);setPicksWatchlist(Array.isArray(saved.watchlist)?saved.watchlist:[]);if(Array.isArray(saved.marketMatches))setMarketMatches(saved.marketMatches);if(saved.oddsCoverage)setOddsCoverage(saved.oddsCoverage);restored=true;}
+                    if(Array.isArray(saved.picks)){setPicks(currentModelPicks(picksSport,saved.picks));setPicksWatchlist(Array.isArray(saved.watchlist)?saved.watchlist:[]);if(Array.isArray(saved.marketMatches))setMarketMatches(saved.marketMatches);if(saved.oddsCoverage)setOddsCoverage(saved.oddsCoverage);restored=true;}
                   }
                 }catch{/* keep the last in-memory results */}
                 setPicksError(restored?"Actualisation impossible. Les dernières estimations enregistrées restent affichées.":error instanceof Error?error.message:"Estimations momentanément indisponibles.");

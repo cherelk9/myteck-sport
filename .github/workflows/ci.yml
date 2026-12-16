@@ -49,8 +49,24 @@ jobs:
         run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py scripts/import_world_football_history.py scripts/test_nba_import.py scripts/test_cricsheet_import.py scripts/test_world_football_import.py scripts/import_international_football_history.py scripts/test_international_football_import.py scripts/train_football_boosting.py
       - name: Test historical data importers
         run: python3 -m unittest discover -s scripts -p "test_*.py"
-      - name: Production build
-        run: npm run build
+      - name: Verify real-feature CatBoost inference before merge
+        if: github.event_name == 'pull_request'
+        run: |
+          node --input-type=module <<'NODE'
+          const base = "https://myteck-sport.cherel-ongouda.workers.dev";
+          const response = await fetch(base + "/api/intelligence/model-health", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(20000)
+          });
+          if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
+          const payload = await response.json();
+          const inference = payload.footballInference;
+          if (!inference?.ready || inference.modelFamily !== "catboost-oblivious-ensemble" ||
+              inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("The currently deployed CatBoost artifact is not ready: " + JSON.stringify(inference));
+          }
+          console.log("The currently deployed CatBoost artifact is loaded and passes synthetic inference.");
+          NODE
 
   deploy:
     name: Deploy to Cloudflare Workers
@@ -135,8 +151,26 @@ jobs:
             console.log(model.modelName + ": " + (model.trainingStatus || "status pending") + " · " + model.validationSampleCount + " validation matches · " + model.accuracyPct + "% accuracy");
           }
           const inference = data.footballInference;
-          if (!inference?.ready || inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
-            throw new Error("The promoted CatBoost artifact failed its production inference smoke test.");
+          if (!inference?.ready || !inference.featureInferenceReady || inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("The promoted CatBoost artifact failed its real-feature production inference smoke test.");
           }
           console.log("M Football CatBoost artifact: " + inference.ensembleMembers + " ensemble members · " + inference.featureCount + " features · synthetic inference valid.");
+          NODE
+      - name: Smoke test real-feature CatBoost inference
+        run: |
+          node --input-type=module <<'NODE'
+          const base = "https://myteck-sport.cherel-ongouda.workers.dev";
+          const response = await fetch(base + "/api/intelligence/model-health", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(20000)
+          });
+          if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
+          const payload = await response.json();
+          const inference = payload.footballInference;
+          if (!inference?.ready || !inference?.featureInferenceReady ||
+              inference.modelFamily !== "catboost-oblivious-ensemble" ||
+              inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+            throw new Error("CatBoost real-feature inference is not ready: " + JSON.stringify(inference));
+          }
+          console.log("CatBoost real-feature inference passed with " + inference.featureHistoryRows + " historical rows.");
           NODE

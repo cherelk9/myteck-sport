@@ -2,11 +2,6 @@ name: Train football boosting candidates (Neon only)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/train_football_boosting.py'
-      - '.github/workflows/train-football-boosting.yml'
 
 permissions:
   contents: read
@@ -21,6 +16,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Neon database secret before installing training libraries
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          if [ -z "$NEON_DATABASE_URL" ]; then
+            echo "::error::Add NEON_DATABASE_URL under repository Settings > Secrets and variables > Actions before running this workflow."
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

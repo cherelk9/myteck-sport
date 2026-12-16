@@ -4569,11 +4569,15 @@ export class SportsScheduler extends DurableObject<Env> {
               WHEN 'football' THEN 1 WHEN 'basketball' THEN 2 WHEN 'tennis' THEN 3
               WHEN 'baseball' THEN 4 WHEN 'cricket' THEN 5 WHEN 'hockey' THEN 6
               WHEN 'rugby' THEN 7 WHEN 'motorsport' THEN 8 ELSE 99 END
-            LIMIT 1`;
-          const requestedKey = String(requestedRows[0]?.state_key ?? "");
-          const requestedSport = String(requestedRows[0]?.state_value ?? "").trim().toLowerCase();
-          const retryKey = requestedSport ? "m-sports:training:neon-request-retry:" + requestedSport : "";
-          if (requestedKey === "training_requested_" + requestedSport && trainingSports.includes(requestedSport) && !(await this.env.CACHE.get(retryKey))) {
+            LIMIT 8`;
+          // A sport temporarily in retry backoff must not block the other
+          // queued sports. Select the first eligible job and run only one per alarm.
+          for (const requestedRow of requestedRows) {
+            const requestedKey = String(requestedRow.state_key ?? "");
+            const requestedSport = String(requestedRow.state_value ?? "").trim().toLowerCase();
+            if (requestedKey !== "training_requested_" + requestedSport || !trainingSports.includes(requestedSport)) continue;
+            const retryKey = "m-sports:training:neon-request-retry:" + requestedSport;
+            if (await this.env.CACHE.get(retryKey)) continue;
             try {
               await runMSportsTraining(this.env, requestedSport, true);
               await neon(this.env.NEON_DATABASE_URL)`UPDATE m_sports_model_state
@@ -4583,8 +4587,9 @@ export class SportsScheduler extends DurableObject<Env> {
               console.log("Completed queued Neon-only M Sports training", requestedSport);
             } catch (trainingError) {
               await this.env.CACHE.put(retryKey, "1", { expirationTtl: 300 }).catch(() => undefined);
-              throw trainingError;
+              console.error("Queued Neon-only M Sports training failed", requestedSport, String(trainingError).slice(0, 500));
             }
+            break;
           }
         }
         // Do not poll D1 for training requests; Neon is the source of truth.

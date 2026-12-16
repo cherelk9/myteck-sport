@@ -434,6 +434,24 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   }
   const pct = (count: number) => ordered.length ? Math.round(count / ordered.length * 1000) / 10 : 0;
   const validationBySport: EloTrainingResult["validationBySport"] = {};
+  const publishedRecalls = publishedFootballValidation.classCounts.map((count, index) =>
+    count ? publishedFootballValidation.classCorrect[index] / count : null
+  ).filter((value): value is number => value !== null);
+  const publishedBalanced = publishedRecalls.length
+    ? publishedRecalls.reduce((sum, value) => sum + value, 0) / publishedRecalls.length * 100 : 0;
+  const publishedClassRecallPct = Object.fromEntries(
+    publishedFootballValidation.classCounts.map((count, index) => [
+      ["homeWin", "draw", "awayWin"][index],
+      count ? Math.round(publishedFootballValidation.classCorrect[index] / count * 10000) / 100 : null
+    ])
+  );
+  const publishedBaseline = publishedFootballValidation.count ? {
+    sampleCount: publishedFootballValidation.count,
+    accuracyPct: Math.round(publishedFootballValidation.correct / publishedFootballValidation.count * 10000) / 100,
+    balancedAccuracyPct: Math.round(publishedBalanced * 100) / 100,
+    classRecallPct: publishedClassRecallPct,
+    brierScore: Math.round(publishedFootballValidation.brier / publishedFootballValidation.count * 10000) / 10000
+  } : undefined;
   const balancedScores: Array<{ score: number; count: number }> = [];
   for (const [sport, metrics] of sportValidation) {
     const recalls = metrics.classCounts.map((count, index) => count ? metrics.classCorrect[index] / count : null).filter((value): value is number => value !== null);
@@ -450,7 +468,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       baselineAccuracyPct: Math.round(metrics.baselineCorrect / metrics.count * 10000) / 100,
       balancedAccuracyPct: Math.round(balanced * 100) / 100,
       classRecallPct,
-      brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000
+      brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000,
+      ...(sport === "football" && publishedBaseline ? { publishedBaseline } : {})
     };
   }
   const balancedSampleCount = balancedScores.reduce((sum, item) => sum + item.count, 0);

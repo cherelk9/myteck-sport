@@ -23,9 +23,11 @@ export type TeamMatchFeatures = {
   awayWinRate: number | null;
   matchesUsed: number;
   latestMatchAt: string | null;
+  /** Bounded, sport-normalized scoring differential; zero for sports where raw margins are not comparable. */
+  normalizedScoreBalance: number;
 };
 
-type Result = { at: number; won: number; scored: number; conceded: number; home: boolean };
+type Result = { at: number; won: number; scored: number; conceded: number; home: boolean; normalizedScoreDiff: number };
 
 function average(rows: Result[], field: "won" | "scored" | "conceded"): number {
   return rows.length ? rows.reduce((sum, row) => sum + row[field], 0) / rows.length : 0;
@@ -56,7 +58,15 @@ export function deriveTeamMatchFeatures(
     seen.add(key);
     const scored = isHome ? fixture.home_score : fixture.away_score;
     const conceded = isHome ? fixture.away_score : fixture.home_score;
-    rows.push({ at, won: scored > conceded ? 1 : scored === conceded ? 0.5 : 0, scored, conceded, home: isHome });
+    // Raw score margins are not comparable across sports (e.g. basketball vs football).
+    // Normalize by discipline and ignore score margins where they are not meaningful.
+    const sport = fixture.sport.toLowerCase();
+    const scoreScale: Record<string, number> = {
+      football: 2, hockey: 2, baseball: 3, basketball: 15, rugby: 12, cricket: 40
+    };
+    const scale = scoreScale[sport];
+    const normalizedScoreDiff = scale ? Math.max(-1, Math.min(1, (scored - conceded) / scale)) : 0;
+    rows.push({ at, won: scored > conceded ? 1 : scored === conceded ? 0.5 : 0, scored, conceded, home: isHome, normalizedScoreDiff });
   }
   rows.sort((a, b) => b.at - a.at);
   if (!rows.length) return null;
@@ -75,7 +85,10 @@ export function deriveTeamMatchFeatures(
     homeWinRate: venue === "home" && venueRows.length ? average(venueRows, "won") : null,
     awayWinRate: venue === "away" && venueRows.length ? average(venueRows, "won") : null,
     matchesUsed: rows.length,
-    latestMatchAt: new Date(rows[0].at).toISOString()
+    latestMatchAt: new Date(rows[0].at).toISOString(),
+    normalizedScoreBalance: last5.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last5.length * 0.5 +
+      last10.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last10.length * 0.3 +
+      last15.reduce((sum, row) => sum + row.normalizedScoreDiff, 0) / last15.length * 0.2
   };
 }
 
@@ -83,9 +96,7 @@ export function deriveTeamMatchFeatures(
 export function teamFeatureRatingAdjustment(features: TeamMatchFeatures | null): number {
   if (!features) return 0;
   const form = features.recentForm5 * 0.5 + features.recentForm10 * 0.3 + features.recentForm15 * 0.2;
-  const goalBalance = (features.goalsFor5 - features.goalsAgainst5) * 0.5 +
-    (features.goalsFor10 - features.goalsAgainst10) * 0.3 +
-    (features.goalsFor15 - features.goalsAgainst15) * 0.2;
+  const goalBalance = features.normalizedScoreBalance;
   const venueRate = features.homeWinRate ?? features.awayWinRate;
   const venueAdjustment = venueRate === null ? 0 : (venueRate - 0.5) * 24;
   const adjustment = (form - 0.5) * 80 + Math.max(-2, Math.min(2, goalBalance)) * 12 + venueAdjustment;

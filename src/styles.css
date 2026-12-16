@@ -2425,3 +2425,12 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
 .lab-match-panel .m-model-insight-card{min-width:0}
 .lab-match-panel .m-model-insight-card p{line-height:1.55;overflow-wrap:anywhere}
 @media(max-width:640px){.lab-match-form{grid-template-columns:1fr!important}.lab-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.lab-match-panel{padding:15px;border-radius:17px}.lab-match-panel .m-model-insights-heading{display:grid}.lab-match-panel .m-model-live-tag{justify-self:start}}
+
+
+/* Hierarchical filters for historical statistics */
+
+.stats-filter-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0 20px;padding:14px;border:1px solid var(--line,rgba(128,128,128,.2));border-radius:16px;background:var(--surface,rgba(128,128,128,.05))}
+.stats-filter-row label{display:grid;gap:7px;font-size:12px;font-weight:700;color:var(--muted,#8a8a8a)}
+.stats-filter-row select{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line,rgba(128,128,128,.25));border-radius:10px;background:var(--card,#fff);color:var(--text,inherit);font:inherit}
+.stats-filter-row small{grid-column:1/-1;color:var(--muted,#8a8a8a);font-size:11px}
+@media(max-width:560px){.stats-filter-row{grid-template-columns:1fr}}

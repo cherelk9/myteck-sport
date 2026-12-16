@@ -179,9 +179,9 @@ describe("cross-sport Bayesian stability and outcome spaces", () => {
     expect(softened[2]).toBeLessThan(0.9);
   });
 
-  it("models regulation-time draws for hockey and format-dependent draws for cricket", () => {
+  it("keeps cricket on its last validated two-outcome model until the draw-aware candidate is promoted", () => {
     expect(eloOutcomeProbabilities(1500, 1500, "hockey")).toHaveLength(3);
-    expect(eloOutcomeProbabilities(1500, 1500, "cricket")).toHaveLength(3);
+    expect(eloOutcomeProbabilities(1500, 1500, "cricket")).toHaveLength(2);
     expect(eloOutcomeProbabilities(1500, 1500, "motorsport")).toHaveLength(2);
   });
 });

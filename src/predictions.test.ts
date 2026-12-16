@@ -34,7 +34,7 @@ describe("prediction confidence from version-matched model validation", () => {
   it("does not claim validation when the current model version is not validated", () => {
     const prediction = buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football");
     expect(prediction).not.toBeNull();
-    expect(prediction?.confidence).toBe("modérée");
+    expect(prediction?.confidence).toBe("faible");
     expect(prediction?.explanation).toContain("Confiance plafonnée");
   });
 

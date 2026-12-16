@@ -22,7 +22,11 @@ export type EloTrainingResult = {
   baselineAccuracyPct: number | null;
   balancedAccuracyPct: number | null;
   brierScore: number | null;
-  validationBySport: Record<string, { sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number; classRecallPct: Record<string, number | null>; brierScore: number }>;
+  validationBySport: Record<string, {
+    sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number;
+    classRecallPct: Record<string, number | null>; brierScore: number;
+    publishedBaseline?: { sampleCount: number; accuracyPct: number; balancedAccuracyPct: number; classRecallPct: Record<string, number | null>; brierScore: number };
+  }>;
   trainedAt: string;
   contextualSamples: number;
   featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
@@ -240,10 +244,15 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const split = Math.max(1, Math.floor(ordered.length * 0.8));
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
+  // A separate walk-forward copy of the published 1.1.2 rating updates gives
+  // an apples-to-apples baseline on the exact same outer validation fixtures.
+  const publishedRatings = new Map<string, number>();
+  const publishedCounts = new Map<string, number>();
   const names = new Map<string, string>();
   const prior = new Map<string, Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
+  const getPublished = (teamKey: string) => publishedRatings.get(teamKey) ?? START_RATING;
   const form = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>): number | undefined => {
     const recent = rows.slice(-5);
     if (!recent.length) return undefined;
@@ -279,6 +288,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const baselineChoice = new Map<string, number>();
   for (const [sport, counts] of baselineCounts) baselineChoice.set(sport, counts.indexOf(Math.max(...counts)));
   const sportValidation = new Map<string, { count: number; correct: number; baselineCorrect: number; brier: number; classCounts: number[]; classCorrect: number[] }>();
+  const publishedFootballValidation = { count: 0, correct: 0, brier: 0, classCounts: [0, 0, 0], classCorrect: [0, 0, 0] };
   let contextualSamples = 0;
   let formSamples = 0;
   let restSamples = 0;
@@ -318,6 +328,23 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(awayHistory, false) : 0;
     const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment + homeFeatureAdjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
     const adjustedAwayRating = bayesianShrinkRating(awayRating + awayFeatureAdjustment, counts.get(awayKey) ?? 0, profile.priorMatches);
+    const publishedHomeRating = fixture.sport === "football" ? getPublished(homeKey) : 0;
+    const publishedAwayRating = fixture.sport === "football" ? getPublished(awayKey) : 0;
+    const publishedPredictionHome = fixture.sport === "football"
+      ? bayesianShrinkRating(publishedHomeRating + adjustment + homeFeatureAdjustment, publishedCounts.get(homeKey) ?? 0, profile.priorMatches) : 0;
+    const publishedPredictionAway = fixture.sport === "football"
+      ? bayesianShrinkRating(publishedAwayRating + awayFeatureAdjustment, publishedCounts.get(awayKey) ?? 0, profile.priorMatches) : 0;
+    const publishedProbabilities = fixture.sport === "football"
+      ? calibrateProbabilities(legacyFootballEloProbabilities(publishedPredictionHome, publishedPredictionAway), profile.calibrationTemperature)
+      : [];
+    const publishedUpdateAdjustment = fixture.sport === "football"
+      ? contextualRatingAdjustment({
+          homeRecentForm: homeForm, awayRecentForm: awayForm,
+          homeRestDays: homeRest, awayRestDays: awayRest,
+          homeMatchesLast7Days: homeLoad, awayMatchesLast7Days: awayLoad,
+          seasonProgress: progress ?? undefined
+        })
+      : 0;
     const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
       venue: boolean, field: "scored" | "conceded", baseline: number): number => {
       const selected = rows.filter(row => row.home === venue).slice(-10);
@@ -356,6 +383,18 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       });
       brierMatches += 1;
       sportValidation.set(fixture.sport, metrics);
+      if (fixture.sport === "football") {
+        const publishedPredicted = publishedProbabilities.indexOf(Math.max(...publishedProbabilities));
+        if (publishedPredicted === actual) {
+          publishedFootballValidation.correct += 1;
+          publishedFootballValidation.classCorrect[actual] += 1;
+        }
+        publishedFootballValidation.count += 1;
+        publishedFootballValidation.classCounts[actual] += 1;
+        publishedProbabilities.forEach((probability, classIndex) => {
+          publishedFootballValidation.brier += (probability - (classIndex === actual ? 1 : 0)) ** 2;
+        });
+      }
     }
     const actualHome = outcome(fixture.homeScore, fixture.awayScore);
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
@@ -369,6 +408,16 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     ratings.set(awayKey, awayRating - delta);
     counts.set(homeKey, (counts.get(homeKey) ?? 0) + 1);
     counts.set(awayKey, (counts.get(awayKey) ?? 0) + 1);
+    if (fixture.sport === "football") {
+      const publishedExpectedHome = expectedScore(publishedHomeRating + publishedUpdateAdjustment + 45 - publishedAwayRating);
+      const publishedExperience = Math.min(publishedCounts.get(homeKey) ?? 0, publishedCounts.get(awayKey) ?? 0);
+      const publishedAdaptiveK = Math.max(20 * 0.82, 20 - Math.min(20, publishedExperience) * 0.2);
+      const publishedDelta = publishedAdaptiveK * (actualHome - publishedExpectedHome);
+      publishedRatings.set(homeKey, publishedHomeRating + publishedDelta);
+      publishedRatings.set(awayKey, publishedAwayRating - publishedDelta);
+      publishedCounts.set(homeKey, (publishedCounts.get(homeKey) ?? 0) + 1);
+      publishedCounts.set(awayKey, (publishedCounts.get(awayKey) ?? 0) + 1);
+    }
     const homeRows = prior.get(homeKey) ?? [];
     const awayRows = prior.get(awayKey) ?? [];
     homeRows.push({ at, result: actualHome, scored: fixture.homeScore, conceded: fixture.awayScore, home: true });
@@ -385,6 +434,24 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   }
   const pct = (count: number) => ordered.length ? Math.round(count / ordered.length * 1000) / 10 : 0;
   const validationBySport: EloTrainingResult["validationBySport"] = {};
+  const publishedRecalls = publishedFootballValidation.classCounts.map((count, index) =>
+    count ? publishedFootballValidation.classCorrect[index] / count : null
+  ).filter((value): value is number => value !== null);
+  const publishedBalanced = publishedRecalls.length
+    ? publishedRecalls.reduce((sum, value) => sum + value, 0) / publishedRecalls.length * 100 : 0;
+  const publishedClassRecallPct = Object.fromEntries(
+    publishedFootballValidation.classCounts.map((count, index) => [
+      ["homeWin", "draw", "awayWin"][index],
+      count ? Math.round(publishedFootballValidation.classCorrect[index] / count * 10000) / 100 : null
+    ])
+  );
+  const publishedBaseline = publishedFootballValidation.count ? {
+    sampleCount: publishedFootballValidation.count,
+    accuracyPct: Math.round(publishedFootballValidation.correct / publishedFootballValidation.count * 10000) / 100,
+    balancedAccuracyPct: Math.round(publishedBalanced * 100) / 100,
+    classRecallPct: publishedClassRecallPct,
+    brierScore: Math.round(publishedFootballValidation.brier / publishedFootballValidation.count * 10000) / 10000
+  } : undefined;
   const balancedScores: Array<{ score: number; count: number }> = [];
   for (const [sport, metrics] of sportValidation) {
     const recalls = metrics.classCounts.map((count, index) => count ? metrics.classCorrect[index] / count : null).filter((value): value is number => value !== null);
@@ -401,7 +468,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       baselineAccuracyPct: Math.round(metrics.baselineCorrect / metrics.count * 10000) / 100,
       balancedAccuracyPct: Math.round(balanced * 100) / 100,
       classRecallPct,
-      brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000
+      brierScore: Math.round(metrics.brier / metrics.count * 10000) / 10000,
+      ...(sport === "football" && publishedBaseline ? { publishedBaseline } : {})
     };
   }
   const balancedSampleCount = balancedScores.reduce((sum, item) => sum + item.count, 0);

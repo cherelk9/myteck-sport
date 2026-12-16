@@ -87,11 +87,50 @@ export function marginOfVictoryMultiplier(homeScore: number, awayScore: number, 
   if (!Number.isFinite(margin) || !Number.isFinite(ratingDifference) || margin <= 0) return 1;
   return Math.log(margin + 1) * (2.2 / (2.2 + 0.001 * Math.abs(ratingDifference)));
 }
+function poissonProbability(goals: number, expectedGoals: number): number {
+  let value = Math.exp(-expectedGoals);
+  for (let index = 1; index <= goals; index += 1) value *= expectedGoals / index;
+  return value;
+}
+
+/**
+ * Football scoreline model: independent Poisson goal rates with a Dixon-Coles
+ * low-score correction. Unlike the former capped-draw heuristic, this derives
+ * 1X2 probabilities from a score distribution, so draws can genuinely be the
+ * most likely outcome for tight, low-scoring fixtures.
+ */
+export function footballDixonColesProbabilities(ratingDifference: number): number[] {
+  if (!Number.isFinite(ratingDifference)) return [];
+  const boundedDifference = Math.max(-500, Math.min(500, ratingDifference));
+  const strengthScale = Math.log(1.35) / 400;
+  const homeLambda = Math.max(0.2, Math.min(3.8, 1.48 * Math.exp(boundedDifference * strengthScale)));
+  const awayLambda = Math.max(0.2, Math.min(3.8, 1.16 * Math.exp(-boundedDifference * strengthScale)));
+  const rho = -0.08;
+  let homeWin = 0, draw = 0, awayWin = 0, total = 0;
+  for (let homeGoals = 0; homeGoals <= 10; homeGoals += 1) {
+    const homeProbability = poissonProbability(homeGoals, homeLambda);
+    for (let awayGoals = 0; awayGoals <= 10; awayGoals += 1) {
+      let probability = homeProbability * poissonProbability(awayGoals, awayLambda);
+      if (homeGoals === 0 && awayGoals === 0) probability *= 1 - homeLambda * awayLambda * rho;
+      else if (homeGoals === 0 && awayGoals === 1) probability *= 1 + homeLambda * rho;
+      else if (homeGoals === 1 && awayGoals === 0) probability *= 1 + awayLambda * rho;
+      else if (homeGoals === 1 && awayGoals === 1) probability *= 1 - rho;
+      if (homeGoals > awayGoals) homeWin += probability;
+      else if (homeGoals === awayGoals) draw += probability;
+      else awayWin += probability;
+      total += probability;
+    }
+  }
+  if (!Number.isFinite(total) || total <= 0) return [];
+  return [homeWin / total, draw / total, awayWin / total];
+}
+
 export function eloOutcomeProbabilities(homeRating: number, awayRating: number, sport: string): number[] {
   const profile = getSportModelProfile(sport);
   if (!profile) return [];
-  // The same sport-owned profile is used by training and production inference.
+  // The same sport-owned probability model is used by training and production inference.
   const difference = homeRating + profile.homeAdvantage - awayRating;
+  if (sport === "football") return footballDixonColesProbabilities(difference);
   const home = expectedScore(difference);
   if (profile.drawBase <= 0) return [home, 1 - home];
   const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
@@ -227,7 +266,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const expectedHome = expectedScore(homeRating + adjustment + profile.homeAdvantage - awayRating);
     const experience = Math.min(counts.get(homeKey) ?? 0, counts.get(awayKey) ?? 0);
     const adaptiveK = Math.max(profile.kFactor * 0.82, profile.kFactor - Math.min(20, experience) * 0.2);
-    const marginMultiplier = fixture.sport === "basketball"
+    const marginMultiplier = fixture.sport === "basketball" || fixture.sport === "football"
       ? marginOfVictoryMultiplier(fixture.homeScore, fixture.awayScore, homeRating - awayRating)
       : 1;
     const delta = adaptiveK * marginMultiplier * (actualHome - expectedHome);

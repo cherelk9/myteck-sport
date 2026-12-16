@@ -163,7 +163,9 @@ export function footballGoalRateProbabilities(
   if (values.some(value => !Number.isFinite(value) || value < 0)) return [];
   const profile = getSportModelProfile("football");
   if (!profile) return [];
-  const difference = Math.max(-350, Math.min(350, homeRating + profile.homeAdvantage - awayRating));
+  // Venue baselines already encode home advantage; adding the Elo home-advantage
+  // constant here would count the same effect twice and over-favour home wins.
+  const difference = Math.max(-350, Math.min(350, homeRating - awayRating));
   const homeBase = 1.45, awayBase = 1.15;
   const homeAttackDefence = Math.sqrt(Math.max(0.15, homeGoalsFor) / homeBase * Math.max(0.15, awayGoalsAgainst) / homeBase);
   const awayAttackDefence = Math.sqrt(Math.max(0.15, awayGoalsFor) / awayBase * Math.max(0.15, homeGoalsAgainst) / awayBase);
@@ -178,7 +180,7 @@ export function eloOutcomeProbabilities(homeRating: number, awayRating: number, 
   if (!profile) return [];
   // The same sport-owned probability model is used by training and production inference.
   const difference = homeRating + profile.homeAdvantage - awayRating;
-  if (sport === "football") return footballDixonColesProbabilities(difference);
+  if (sport === "football") return footballDixonColesProbabilities(homeRating - awayRating);
   const home = expectedScore(difference);
   if (profile.drawBase <= 0) return [home, 1 - home];
   const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));

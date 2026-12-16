@@ -250,26 +250,26 @@ def main():
         baseline = metrics(y_test, base_all[calibration_end:])
         def build_ensemble(kind):
             members = []
-            for seed in (17, 42, 73):
+            for seed in (11, 23, 42, 71, 97):
                 if kind == "xgboost":
                     member = XGBClassifier(
-                        n_estimators=900, max_depth=4, min_child_weight=8, learning_rate=0.02,
-                        subsample=0.9, colsample_bytree=0.9, reg_lambda=10.0, reg_alpha=0.75,
+                        n_estimators=1100, max_depth=4, min_child_weight=10, learning_rate=0.018,
+                        subsample=0.88, colsample_bytree=0.88, reg_lambda=12.0, reg_alpha=1.0,
                         objective="multi:softprob", num_class=3, eval_metric="mlogloss",
                         tree_method="hist", n_jobs=2, random_state=seed,
                     )
                 elif kind == "lightgbm":
                     member = LGBMClassifier(
-                        n_estimators=900, num_leaves=15, max_depth=6, min_child_samples=90,
-                        learning_rate=0.02, subsample=0.9, colsample_bytree=0.9,
-                        reg_lambda=10.0, reg_alpha=0.75, objective="multiclass", num_class=3,
+                        n_estimators=1100, num_leaves=15, max_depth=6, min_child_samples=110,
+                        learning_rate=0.018, subsample=0.88, colsample_bytree=0.88,
+                        reg_lambda=12.0, reg_alpha=1.0, objective="multiclass", num_class=3,
                         verbosity=-1, n_jobs=2, random_state=seed,
                     )
                 else:
                     member = CatBoostClassifier(
-                        iterations=900, depth=5, learning_rate=0.02,
+                        iterations=1100, depth=5, learning_rate=0.018,
                         loss_function="MultiClass", eval_metric="MultiClass",
-                        l2_leaf_reg=10.0, random_strength=1.2, verbose=False,
+                        l2_leaf_reg=12.0, random_strength=1.5, verbose=False,
                         thread_count=2, random_seed=seed, allow_writing_files=False,
                     )
                 members.append(member)
@@ -285,8 +285,9 @@ def main():
             "chronologicalSplit": {"train": 0.75, "calibration": 0.10, "untouchedHoldout": 0.15},
             "trainingClassCounts": {str(int(k)): int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
             "sampleWeighting": "balanced by inverse class frequency",
-            "ensembleSeeds": [17, 42, 73],
-            "trainingConfiguration": "900 boosting rounds per member with stronger regularization",
+            "ensembleSeeds": [11, 23, 42, 71, 97],
+            "drawSpecialistSeeds": [19, 41, 83],
+            "trainingConfiguration": "five-seed ensemble, 1100 boosting rounds per member, stronger regularization",
             "calibrationObjective": "balanced accuracy + 0.12 * draw F1; class offsets tuned on calibration partition only",
             "features": FEATURES,
             "baselineElo": baseline, "candidates": {},
@@ -331,15 +332,18 @@ def main():
         try:
             draw_labels = (y_train == 1).astype(int)
             draw_weights = compute_sample_weight(class_weight="balanced", y=draw_labels)
-            draw_model = LGBMClassifier(
-                n_estimators=800, num_leaves=15, max_depth=6, min_child_samples=60,
-                learning_rate=0.02, subsample=0.9, colsample_bytree=0.9,
-                reg_lambda=10.0, reg_alpha=0.75, objective="binary",
-                verbosity=-1, n_jobs=2, random_state=73,
-            )
+            draw_models = [
+                LGBMClassifier(
+                    n_estimators=1000, num_leaves=12, max_depth=5, min_child_samples=100,
+                    learning_rate=0.018, subsample=0.88, colsample_bytree=0.88,
+                    reg_lambda=12.0, reg_alpha=1.0, objective="binary",
+                    verbosity=-1, n_jobs=2, random_state=seed,
+                ) for seed in (19, 41, 83)
+            ]
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                draw_model.fit(x_train, draw_labels, sample_weight=draw_weights)
+                for draw_member in draw_models:
+                    draw_member.fit(x_train, draw_labels, sample_weight=draw_weights)
             def combine_draw_probability(base_probabilities, draw_probability):
                 draw_probability = np.clip(np.asarray(draw_probability, dtype=float), 1e-6, 1 - 1e-6)
                 non_draw = np.clip(base_probabilities[:, 0] + base_probabilities[:, 2], 1e-8, None)
@@ -354,8 +358,8 @@ def main():
             base_test = np.mean([
                 probs3(m, x_test) for m in candidates.values()
             ], axis=0)
-            draw_cal = draw_model.predict_proba(x_cal)[:, 1]
-            draw_test = draw_model.predict_proba(x_test)[:, 1]
+            draw_cal = np.mean([m.predict_proba(x_cal)[:, 1] for m in draw_models], axis=0)
+            draw_test = np.mean([m.predict_proba(x_test)[:, 1] for m in draw_models], axis=0)
             specialist_cal = combine_draw_probability(base_cal, draw_cal)
             specialist_test = combine_draw_probability(base_test, draw_test)
             specialist_bias, specialist_cal_metrics = tune_draw_bias(y_cal, specialist_cal)
@@ -363,7 +367,7 @@ def main():
             specialist_result["status"] = "evaluated"
             specialist_result["drawLogitBias"] = round(float(specialist_bias[1]), 4)
             specialist_result["calibrationMetrics"] = specialist_cal_metrics
-            specialist_result["drawDetector"] = "LightGBM binary draw-vs-non-draw, combined with three-model away/home ensemble"
+            specialist_result["drawDetector"] = "three-seed LightGBM binary draw-vs-non-draw ensemble, combined with five-seed away/home ensembles"
             specialist_result["beatsSameHoldoutBaseline"] = (
                 specialist_result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
                 specialist_result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and

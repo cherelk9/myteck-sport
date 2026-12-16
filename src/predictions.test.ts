@@ -35,6 +35,11 @@ describe("prediction confidence from version-matched model validation", () => {
     expect(buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football")).toBeNull();
   });
 
+  it("does not publish predictions when validation metadata is missing", () => {
+    const { model_validation_ready: _validationReady, ...unvalidatedMatch } = baseFootballMatch;
+    expect(buildPrediction(unvalidatedMatch, "football")).toBeNull();
+  });
+
   it("does not publish non-football predictions from an unvalidated model version", () => {
     expect(buildPrediction({
       sport: "cricket",

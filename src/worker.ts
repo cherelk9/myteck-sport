@@ -1177,13 +1177,13 @@ export default {
       const stat = url.searchParams.get("stat") === "assists" ? "assists" : "goals";
       const requestedLimit = Number(url.searchParams.get("limit") || 20);
       const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, Math.floor(requestedLimit))) : 20;
-      const cacheKey = "sportscore:" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : "");
+      const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
+      const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
+      const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
+      const detailCacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
+      const staleDetailCacheKey = detailCacheKey + ":last-success";
       try {
-        const requestedLeague = (url.searchParams.get("league") || "").trim().toLowerCase();
-        const requestedProviderInput = (url.searchParams.get("provider") || "").trim().toLowerCase();
-        const requestedProvider = (internalProviderRef(requestedProviderInput) || requestedProviderInput).toUpperCase();
-        const cacheKey = "sportdetail:v3:" + requestedProvider + ":" + detail.endpoint + ":" + sport + ":" + identifier + (detail.endpoint === "topscorers" ? ":" + stat + ":" + limit : detail.endpoint === "team" ? ":" + limit : detail.endpoint === "match" ? ":" + requestedLeague : "");
-        const cached = await env.CACHE.get(cacheKey);
+        const cached = await env.CACHE.get(detailCacheKey);
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
 
         if (detail.endpoint === "match" && requestedProvider.includes("API-SPORTS") && sport === "football") {
@@ -1231,7 +1231,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais le fournisseur n'a pas encore publié de statistiques ni d'événements pour cet instant.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1291,7 +1291,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais cette API ne fournit pas encore de statistiques détaillées disponibles pour cette discipline ou cet événement.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(cacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          await env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1330,7 +1330,7 @@ export default {
               ];
               if (statistics.length || events.length) {
                 const body = JSON.stringify({ eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
-                await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+                await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
                 return new Response(body, { headers: JSON_HEADERS });
               }
             }
@@ -1355,9 +1355,12 @@ export default {
         delete upstreamBody.sources;
         delete upstreamBody.attribution;
         const body = JSON.stringify(upstreamBody);
-        await env.CACHE.put(cacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+        await env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
-      } catch {
+      } catch (error) {
+        console.warn("Sports detail provider unavailable", detail.endpoint, sport, String(error));
+        const stale = await env.CACHE.get(staleDetailCacheKey).catch(() => null);
+        if (stale) return new Response(stale, { headers: { ...JSON_HEADERS, "X-M-Sports-Data": "stale-fallback" } });
         return Response.json({ error: "Les données détaillées sont momentanément indisponibles pour cette rencontre." }, { status: 502, headers: JSON_HEADERS });
       }
     }

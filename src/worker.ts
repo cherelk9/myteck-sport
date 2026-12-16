@@ -2524,7 +2524,7 @@ export default {
       const staleOddsKey = "bookmaker-odds:last-known:v1:" + await stableOperationId(identity);
       // Bound the complete multi-provider lookup, not only each individual HTTP call.
       // The UI must receive a usable response before its own request deadline.
-      const oddsDeadline = Date.now() + 10000;
+      const oddsDeadline = Date.now() + 18000;
       const oddsRemaining = () => oddsDeadline - Date.now();
       const oddsFetch = (input: RequestInfo | URL, init: RequestInit = {}, perCallMs = 4500) => {
         const remaining = oddsRemaining();
@@ -2562,7 +2562,9 @@ export default {
                 const fixtureUrl=new URL("https://api.oddspapi.io/v4/fixtures");
                 fixtureUrl.searchParams.set("sportId",String(ODDS_PAPI_SPORT_IDS[sport]));
                 fixtureUrl.searchParams.set("from",from); fixtureUrl.searchParams.set("to",to);
-                fixtureUrl.searchParams.set("statusId","0"); fixtureUrl.searchParams.set("hasOdds","true");
+                fixtureUrl.searchParams.set("statusId","0");
+                // Resolve the fixture even when OddsPapi has not published prices yet;
+                // this allows the odds endpoint and other providers to be tried independently.
                 fixtureUrl.searchParams.set("apiKey",env.ODDSPAPI_API_KEY);
                 const fixtureResponse=await oddsFetch(fixtureUrl.toString(),{headers:{Accept:"application/json"}},3500);
                 if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);

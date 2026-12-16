@@ -1812,7 +1812,7 @@ export default function App() {
     setBookmakerDetail(null);
     setBookmakerDetailError("");
     setBookmakerDetailLoading(true);
-    const timeout = window.setTimeout(()=>controller.abort(),25000);
+    const timeout = window.setTimeout(()=>controller.abort(),40000);
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });

@@ -526,7 +526,7 @@ async function loadFootballHistoryForTeams(
   if (!env.NEON_DATABASE_URL || !teams.length) return [];
   const teamKeys = [...new Set(teams.map(name => name.toLowerCase()
     .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
-    .replace(/[^a-z0-9]+/g, ""))].filter(Boolean);
+    .replace(/[^a-z0-9]+/g, "")))].filter(Boolean);
   if (!teamKeys.length) return [];
   const db = neon(env.NEON_DATABASE_URL);
   const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";

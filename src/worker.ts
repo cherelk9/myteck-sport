@@ -2750,7 +2750,20 @@ export default {
       try {
         if (env.NEON_DATABASE_URL) {
           try {
-          const overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL, selectedSport, allSports);
+          let overview: Awaited<ReturnType<typeof getNeonTrainingOverview>>;
+          try {
+            overview = await getNeonTrainingOverview(env.NEON_DATABASE_URL, selectedSport, allSports);
+          } catch (overviewError) {
+            // A failure in ancillary training-run/coverage queries must not take
+            // down the model-status screen when Neon model metadata is readable.
+            console.warn("M Sports status using partial Neon metadata", String(overviewError));
+            const state = await loadNeonModelState(env.NEON_DATABASE_URL);
+            overview = {
+              state, latestRun: null, recentRuns: [],
+              teamCount: 0, fixtureCount: 0, trainingFixtureCount: 0,
+              trainingDataBySport: []
+            };
+          }
           const state = overview.state;
           const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
           const validationBySport = (() => {

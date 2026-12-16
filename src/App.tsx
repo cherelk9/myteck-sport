@@ -899,7 +899,6 @@ export default function App() {
   }, [activePage, aiCenterTab, aiCenterSport, online]);
 
   useEffect(() => {
-    if (activePage !== "bilan" && activePage !== "laboratory") return;
     let cancelled = false;
     const restore = async () => {
       const rows = await listModelSnapshots("model-status").catch(() => []);
@@ -907,6 +906,7 @@ export default function App() {
       if (!cancelled && cached) setMSportsStatus(cached.payload as NonNullable<typeof mSportsStatus>);
     };
     if (!online) { void restore(); return () => { cancelled = true; }; }
+    if (authStatus !== "authenticated") return () => { cancelled = true; };
     fetch("/api/intelligence/status" + (activePage === "bilan" ? "?sport=" + encodeURIComponent(aiCenterSport) : ""), { cache: "no-store" })
       .then(async response => {
         const payload = await response.json() as NonNullable<typeof mSportsStatus> & {error?:string};
@@ -918,7 +918,7 @@ export default function App() {
       })
       .catch(() => { if (!cancelled) void restore(); });
     return () => { cancelled = true; };
-  }, [activePage, aiCenterSport, online]);
+  }, [activePage, aiCenterSport, online, authStatus]);
 
   useEffect(() => {
     if (activePage !== "analysis") return;

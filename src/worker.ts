@@ -1197,9 +1197,15 @@ export default {
             console.warn("M Sports match analysis using D1 ratings after Neon outage", String(error));
           }
         }
-        if (!ratingRows.length) {
-          const legacy = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
-          ratingRows = legacy.results ?? [];
+        if (!ratingRows.length && !(await isD1DailyQuotaPaused(env))) {
+          try {
+            const legacy = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY matches DESC LIMIT 1500").bind(matchData.sport).all<{team_name:string;rating:number;matches:number}>();
+            ratingRows = legacy.results ?? [];
+          } catch (error) {
+            if (!isD1DailyReadLimitError(error)) throw error;
+            await pauseD1ForDailyReadQuota(env, error);
+            console.warn("M Sports match-analysis D1 rating fallback paused", String(error));
+          }
         }
         const findRating = (name:string) => ratingRows.find(row => teamIdentity(row.team_name) === teamIdentity(name));
         let homeRating = findRating(matchData.homeTeam), awayRating = findRating(matchData.awayTeam);

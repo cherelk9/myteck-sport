@@ -941,6 +941,10 @@ export default {
         let homeVenueGoalsAgainst10: number | undefined;
         let awayVenueGoalsFor10: number | undefined;
         let awayVenueGoalsAgainst10: number | undefined;
+        let homeRestDays: number | undefined;
+        let awayRestDays: number | undefined;
+        let homeMatchesLast7Days: number | undefined;
+        let awayMatchesLast7Days: number | undefined;
         if (env.NEON_DATABASE_URL && matchData.startTime) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
@@ -972,6 +976,10 @@ export default {
             awayHistoricalFormAvailable = awayFeatures !== null;
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
             awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+            homeRestDays = homeFeatures?.restDays;
+            awayRestDays = awayFeatures?.restDays;
+            homeMatchesLast7Days = homeFeatures?.matchesLast7Days;
+            awayMatchesLast7Days = awayFeatures?.matchesLast7Days;
             const shrinkVenueRate = (average: number, count: number, prior: number) =>
               (average * count + prior * 5) / (count + 5);
             homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed
@@ -992,6 +1000,8 @@ export default {
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
           home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches,
           home_performance_adjustment: homePerformanceAdjustment, away_performance_adjustment: awayPerformanceAdjustment,
+          home_rest_days: homeRestDays, away_rest_days: awayRestDays,
+          home_matches_last_7_days: homeMatchesLast7Days, away_matches_last_7_days: awayMatchesLast7Days,
           home_venue_goals_for_10: homeVenueGoalsFor10, home_venue_goals_against_10: homeVenueGoalsAgainst10,
           away_venue_goals_for_10: awayVenueGoalsFor10, away_venue_goals_against_10: awayVenueGoalsAgainst10,
           home_historical_form_available: homeHistoricalFormAvailable, away_historical_form_available: awayHistoricalFormAvailable
@@ -1511,6 +1521,8 @@ export default {
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
             away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
+            home_rest_days:homeFeatures?.restDays,away_rest_days:awayFeatures?.restDays,
+            home_matches_last_7_days:homeFeatures?.matchesLast7Days,away_matches_last_7_days:awayFeatures?.matchesLast7Days,
             home_historical_form_available:homeFeatures!==null,away_historical_form_available:awayFeatures!==null,
             home_venue_goals_for_10:homeFeatures?.venueMatchesUsed ? shrinkVenueRate(homeFeatures.venueGoalsFor10,homeFeatures.venueMatchesUsed,1.45) : undefined,
             home_venue_goals_against_10:homeFeatures?.venueMatchesUsed ? shrinkVenueRate(homeFeatures.venueGoalsAgainst10,homeFeatures.venueMatchesUsed,1.15) : undefined,

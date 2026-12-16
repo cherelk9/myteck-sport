@@ -14,6 +14,7 @@ import { buildPrediction } from "./predictions";
 import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
+import { fetchSportsDataHqTrainingHistory } from "./sportsDataHq";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
@@ -4396,6 +4397,18 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
       if (normalizedHistory.length) sourceLabel = selectedSport + " · " + source;
     } catch (error) {
       console.warn("Neon sport history ingestion failed", selectedSport, String(error));
+    }
+    const seasonPackRows = await fetchSportsDataHqTrainingHistory(selectedSport, env.CACHE).catch(error => {
+      console.warn("SportsDataHQ free season pack unavailable; preserving existing Neon history", selectedSport, String(error));
+      return [];
+    });
+    if (seasonPackRows.length) {
+      incoming.push(...seasonPackRows);
+      const existingSource = sourceLabel.startsWith(selectedSport + " · ")
+        ? sourceLabel.slice((selectedSport + " · ").length)
+        : sourceLabel;
+      sourceLabel = selectedSport + " · " + [existingSource, "SportsDataHQ licensed season pack"].filter(Boolean).join(" + ");
+      console.log("SportsDataHQ historical season pack loaded", selectedSport, seasonPackRows.length);
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));

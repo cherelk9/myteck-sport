@@ -67,10 +67,10 @@ export async function trainAndPublishNeonSportModel(
   const sql = neon(databaseUrl);
   const updatedAt = new Date().toISOString();
 
-  // Keep each provider batch small to bound the HTTP SQL payload and avoid
-  // creating one enormous transaction for a long historical import.
-  for (let offset = 0; offset < incomingFixtures.length; offset += 100) {
-    const batch = incomingFixtures.slice(offset, offset + 100).map((fixture) => ({
+  // Larger bounded batches keep bulk season-pack imports from issuing hundreds
+  // of tiny Neon HTTP requests while staying well below the SQL payload limit.
+  for (let offset = 0; offset < incomingFixtures.length; offset += 500) {
+    const batch = incomingFixtures.slice(offset, offset + 500).map((fixture) => ({
       fixture_key: fixture.id,
       sport: fixture.sport,
       competition: fixture.competition || "Competition not supplied",

@@ -21,8 +21,8 @@ export type SportModelProfile = {
 export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   football: {
     sport: "football", id: "m-football", name: "M Football",
-    algorithm: "Elo chronologique adaptatif · priorité à la précision 1X2 avec calibration prudente",
-    version: "1.2.0", homeAdvantage: 45, kFactor: 20, minimumTeamMatches: 3, priorMatches: 8, calibrationTemperature: 1,
+    algorithm: "Elo adaptatif + buts Poisson Dixon-Coles · correction des faibles scores et probabilités 1X2",
+    version: "1.3.0", homeAdvantage: 45, kFactor: 20, minimumTeamMatches: 3, priorMatches: 8, calibrationTemperature: 1,
     drawBase: 0.32, drawCap: 0.35, drawDecay: 650
   },
   basketball: {

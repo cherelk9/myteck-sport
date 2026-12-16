@@ -2272,8 +2272,9 @@ export default {
       const supported=new Set(Object.keys(SPORT_MODEL_REGISTRY));
       if(sport!=="all"&&!supported.has(sport))return Response.json({error:"Cette discipline n'est pas encore entraînée pour les pronostics M Sports."},{status:400,headers:JSON_HEADERS});
       const cacheKey="m-sports:insights:v2:"+sport;
+      const forceRefresh=url.searchParams.get("refresh")==="1";
       try{
-        const cached=await env.CACHE.get(cacheKey);if(cached)return new Response(cached,{headers:JSON_HEADERS});
+        const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         type InsightFinishedRow={id:string;sport:string;startsAt:string;homeScore:number;awayScore:number;home:string;away:string;competition:string|null};
         type InsightUpcomingRow={id:string;sport:string;startsAt:string;home:string;away:string;competition:string|null};
         type InsightRatingRow={sport:string;team:string;rating:number;matches:number};
@@ -2356,8 +2357,9 @@ export default {
       const selectedSport = requestedSport && !allSports ? requestedSport : "";
       const profile = selectedSport ? getSportModelProfile(selectedSport) : null;
       const statusCacheKey = "m-sports:status:v2:" + (requestedSport || "football");
+      const forceRefresh = url.searchParams.get("refresh") === "1";
       const cachedStatus = await env.CACHE.get(statusCacheKey);
-      if (cachedStatus) return new Response(cachedStatus, { headers: JSON_HEADERS });
+      if (cachedStatus && !forceRefresh) return new Response(cachedStatus, { headers: JSON_HEADERS });
       try {
         if (env.NEON_DATABASE_URL) {
           try {

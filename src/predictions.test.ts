@@ -31,11 +31,22 @@ describe("prediction confidence from version-matched model validation", () => {
     expect(prediction?.explanation).toContain("confiance est donc plafonnée à modérée");
   });
 
-  it("does not claim validation when the current model version is not validated", () => {
-    const prediction = buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football");
-    expect(prediction).not.toBeNull();
-    expect(prediction?.confidence).toBe("faible");
-    expect(prediction?.explanation).toContain("Confiance plafonnée");
+  it("does not publish predictions when the current football model version is not validated", () => {
+    expect(buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football")).toBeNull();
+  });
+
+  it("does not publish non-football predictions from an unvalidated model version", () => {
+    expect(buildPrediction({
+      sport: "cricket",
+      status: "Scheduled",
+      home_team: "Home",
+      away_team: "Away",
+      home_elo_rating: 1550,
+      away_elo_rating: 1500,
+      home_elo_matches: 30,
+      away_elo_matches: 28,
+      model_validation_ready: false
+    }, "cricket")).toBeNull();
   });
 
   it("can show good confidence when accuracy and calibration both beat the baseline", () => {

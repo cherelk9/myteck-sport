@@ -45,6 +45,8 @@ def outcome(h: int, a: int) -> int:
     return 2 if h > a else 0 if h < a else 1
 
 def probs3(model, x):
+    if isinstance(model, (list, tuple)):
+        return np.mean([probs3(member, x) for member in model], axis=0)
     raw = model.predict_proba(x)
     classes = list(model.classes_)
     out = np.zeros((len(x), 3), dtype=float)
@@ -66,16 +68,23 @@ def apply_class_bias(probabilities, bias):
     return exp / exp.sum(axis=1, keepdims=True)
 
 def tune_draw_bias(y_cal, p_cal):
-    """Choose a conservative draw logit offset using calibration data only."""
+    """Tune all three class offsets on calibration data, balancing draw quality and overall class recall."""
     best = None
-    for draw_bias in np.arange(-0.25, 2.01, 0.05):
-        bias = np.array([0.0, draw_bias, 0.0])
-        adjusted = apply_class_bias(p_cal, bias)
-        score = metrics(y_cal, adjusted)
-        candidate = (score["balancedAccuracyPct"], score["classRecallPct"]["draw"],
-                     -score["brierScore"], score["accuracyPct"])
-        if best is None or candidate > best[0]:
-            best = (candidate, bias, score)
+    for away_bias in (-0.15, 0.0, 0.15):
+        for draw_bias in np.arange(-0.45, 0.91, 0.05):
+            for home_bias in (-0.15, 0.0, 0.15):
+                bias = np.array([away_bias, draw_bias, home_bias])
+                adjusted = apply_class_bias(p_cal, bias)
+                score = metrics(y_cal, adjusted)
+                # Prefer usable draw precision and F1, not raw draw recall alone.
+                precision = score["drawPrecisionPct"]
+                candidate = (
+                    score["balancedAccuracyPct"] + 0.12 * score["drawF1Pct"],
+                    score["drawF1Pct"], precision, -score["brierScore"],
+                    score["accuracyPct"],
+                )
+                if best is None or candidate > best[0]:
+                    best = (candidate, bias, score)
     return best[1].tolist(), best[2]
 
 def metrics(y, p):
@@ -239,32 +248,46 @@ def main():
         sample_weights = compute_sample_weight(class_weight="balanced", y=y_train)
         base_all = elo_baseline(frame.to_dict("records"))[-len(x):]
         baseline = metrics(y_test, base_all[calibration_end:])
+        def build_ensemble(kind):
+            members = []
+            for seed in (17, 42, 73):
+                if kind == "xgboost":
+                    member = XGBClassifier(
+                        n_estimators=900, max_depth=4, min_child_weight=8, learning_rate=0.02,
+                        subsample=0.9, colsample_bytree=0.9, reg_lambda=10.0, reg_alpha=0.75,
+                        objective="multi:softprob", num_class=3, eval_metric="mlogloss",
+                        tree_method="hist", n_jobs=2, random_state=seed,
+                    )
+                elif kind == "lightgbm":
+                    member = LGBMClassifier(
+                        n_estimators=900, num_leaves=15, max_depth=6, min_child_samples=90,
+                        learning_rate=0.02, subsample=0.9, colsample_bytree=0.9,
+                        reg_lambda=10.0, reg_alpha=0.75, objective="multiclass", num_class=3,
+                        verbosity=-1, n_jobs=2, random_state=seed,
+                    )
+                else:
+                    member = CatBoostClassifier(
+                        iterations=900, depth=5, learning_rate=0.02,
+                        loss_function="MultiClass", eval_metric="MultiClass",
+                        l2_leaf_reg=10.0, random_strength=1.2, verbose=False,
+                        thread_count=2, random_seed=seed, allow_writing_files=False,
+                    )
+                members.append(member)
+            return members
         candidates = {
-            "xgboost": XGBClassifier(
-                n_estimators=650, max_depth=4, min_child_weight=6, learning_rate=0.025,
-                subsample=0.9, colsample_bytree=0.9, reg_lambda=8.0, reg_alpha=0.5,
-                objective="multi:softprob", num_class=3, eval_metric="mlogloss",
-                tree_method="hist", n_jobs=2, random_state=42,
-            ),
-            "lightgbm": LGBMClassifier(
-                n_estimators=650, num_leaves=15, max_depth=6, min_child_samples=80,
-                learning_rate=0.025, subsample=0.9, colsample_bytree=0.9,
-                reg_lambda=8.0, reg_alpha=0.5, objective="multiclass", num_class=3,
-                verbosity=-1, n_jobs=2, random_state=42,
-            ),
-            "catboost": CatBoostClassifier(
-                iterations=650, depth=5, learning_rate=0.025,
-                loss_function="MultiClass", eval_metric="MultiClass",
-                l2_leaf_reg=8.0, random_strength=1.0, verbose=False, thread_count=2, random_seed=42,
-                allow_writing_files=False,
-            ),
+            "xgboost": build_ensemble("xgboost"),
+            "lightgbm": build_ensemble("lightgbm"),
+            "catboost": build_ensemble("catboost"),
         }
         report = {
-            "sport": SPORT, "algorithmFamily": "gradient-boosted decision trees",
+            "sport": SPORT, "algorithmFamily": "three-seed gradient-boosted ensembles with calibration",
             "trainingRows": int(len(x_train)), "calibrationRows": int(len(x_cal)), "validationRows": int(len(x_test)),
             "chronologicalSplit": {"train": 0.75, "calibration": 0.10, "untouchedHoldout": 0.15},
             "trainingClassCounts": {str(int(k)): int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
             "sampleWeighting": "balanced by inverse class frequency",
+            "ensembleSeeds": [17, 42, 73],
+            "trainingConfiguration": "900 boosting rounds per member with stronger regularization",
+            "calibrationObjective": "balanced accuracy + 0.12 * draw F1; class offsets tuned on calibration partition only",
             "features": FEATURES,
             "baselineElo": baseline, "candidates": {},
             "promotionPolicy": "candidate must improve balanced accuracy and draw recall without materially worsening Brier; production activation additionally requires multi-period validation, inference parity tests and explicit artifact publication",
@@ -276,7 +299,8 @@ def main():
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    model.fit(x_train, y_train, sample_weight=sample_weights)
+                    for member in model:
+                        member.fit(x_train, y_train, sample_weight=sample_weights)
                 calibration_probabilities = probs3(model, x_cal)
                 draw_bias, calibration_metrics = tune_draw_bias(y_cal, calibration_probabilities)
                 raw_probabilities = probs3(model, x_test)

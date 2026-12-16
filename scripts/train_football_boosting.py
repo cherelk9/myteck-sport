@@ -14,6 +14,8 @@ import warnings
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
+from model_state_serialization import serialize_state_value
+
 import numpy as np
 import pandas as pd
 import psycopg
@@ -202,9 +204,7 @@ def elo_baseline(rows):
 def persist(conn, key, value):
     # Keep scalar strings plain; JSON-encoding them adds literal quotes and
     # breaks exact model-version/status comparisons in the Worker.
-    serialized = value if isinstance(value, str) else json.dumps(
-        value, separators=(",", ":"), allow_nan=False
-    )
+    serialized = serialize_state_value(value)
     conn.execute(
         """INSERT INTO m_sports_model_state(state_key,state_value,updated_at)
            VALUES (%s,%s,%s)

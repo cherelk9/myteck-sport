@@ -874,7 +874,7 @@ export default function App() {
         return;
       }
       try {
-        const response = await fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport), {cache:"no-store"});
+        const response = await fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport) + (view === "history" ? "&refresh=1" : ""), {cache:"no-store"});
         const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string};
         if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles.");
         if (cancelled) return;

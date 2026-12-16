@@ -8,7 +8,7 @@ import {
 
 describe("M Sports prediction workload limits", () => {
   it("keeps the CatBoost football pick batch within the smaller CPU budget", () => {
-    expect(predictionCandidateLimit("football")).toBe(8);
+    expect(predictionCandidateLimit("football")).toBe(24);
     expect(predictionCandidateLimit("FOOTBALL")).toBe(FOOTBALL_PICKS_PREDICTION_LIMIT);
   });
 

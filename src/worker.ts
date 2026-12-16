@@ -543,7 +543,7 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
       footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
       return null;
     }
-    footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+    footballBoostingArtifactMemory = { artifact, expiresAt: now + 300_000 };
     await cachePut(env, cacheKey, raw, { expirationTtl: 3600 }).catch(error =>
       console.warn("Football model artifact could not be cached; using Neon copy", String(error))
     );
@@ -931,7 +931,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v4";
+      const modelHealthCacheKey = "api:model-health:v5";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -964,7 +964,31 @@ export default {
             dataSources: state["data_sources_" + sport] || ""
           };
         });
-        const body = JSON.stringify({status:"ok",models,generatedAt:new Date().toISOString()});
+        // Validate the actual promoted CatBoost artifact, not just its metadata.
+        // A synthetic inference exercises the model structure, feature order,
+        // ensemble members and probability normalization without needing a fixture.
+        const footballArtifact = await loadFootballBoostingArtifact(env);
+        const footballSmokeProbabilities = footballArtifact
+          ? predictFootballBoosting(
+              footballArtifact,
+              Array(FOOTBALL_BOOSTING_FEATURES.length).fill(0),
+              [1 / 3, 1 / 3, 1 / 3]
+            )
+          : null;
+        const footballProbabilityTotal = footballSmokeProbabilities?.reduce((sum, value) => sum + value, 0) ?? 0;
+        const footballInferenceReady = Boolean(
+          footballSmokeProbabilities?.length === 3 &&
+          footballSmokeProbabilities.every(value => Number.isFinite(value) && value >= 0) &&
+          Math.abs(footballProbabilityTotal - 1) <= 1e-5
+        );
+        const footballInference = {
+          ready: footballInferenceReady,
+          modelFamily: footballArtifact?.modelFamily ?? null,
+          trainedAt: footballArtifact?.trainedAt ?? null,
+          featureCount: footballArtifact?.featureNames?.length ?? 0,
+          ensembleMembers: footballArtifact?.models?.length ?? 0
+        };
+        const body = JSON.stringify({status:"ok",models,footballInference,generatedAt:new Date().toISOString()});
         await cachePut(env, modelHealthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=300"} });
       } catch (error) {

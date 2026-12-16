@@ -2705,9 +2705,10 @@ export default {
         const insightFootballHistory=sport==="football"
           ? await loadFootballHistoryForTeams(env,future.slice(0,12).flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
         const insightFootballHistoryIndex=sport==="football" ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
+        const state=Object.fromEntries(modelStateRows.map(row=>[row.key,decodeNeonModelStateValue(row.value)]));
+        let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const insightSports = [...new Set(future.slice(0,12).map(row=>row.sport))];
-        const insightValidationEntries = await Promise.all(insightSports.map(async key => [key, await loadSportPredictionValidation(env, key)] as const));
-        const insightValidationBySport = new Map(insightValidationEntries);
+        const insightValidationBySport = new Map(insightSports.map(key => [key, predictionValidationContextFromState(state, key)] as const));
         const modelPredictions=future.slice(0,12).flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
           const boostingProbabilities=sport==="football"
@@ -2722,8 +2723,6 @@ export default {
           if(!prediction)return[];
           return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];
         }).slice(0,12);
-        const state=Object.fromEntries(modelStateRows.map(row=>[row.key,row.value]));
-        let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const rawSelectedValidation=sport==="all"?null:validationBySport[sport]||null;
         const validationSampleCount=rawSelectedValidation?.sampleCount??0;
         const validationMinimumSampleCount=VALIDATION_MINIMUM_SAMPLE_COUNT;

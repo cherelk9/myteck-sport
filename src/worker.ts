@@ -7,7 +7,7 @@ import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningF
 import { buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
+import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -39,6 +39,35 @@ interface Env {
   NEON_DATABASE_URL?: string;
 }
 
+let d1DailyQuotaPausedUntilMemory = 0;
+let kvDailyWritePausedUntilMemory = 0;
+let kvDailyWriteWarningAt = 0;
+
+/** Treat KV as an expendable cache: once its free daily write budget is exhausted,
+ * stop retrying writes in this isolate while keeping the application on Neon.
+ */
+async function cachePut(
+  env: Env,
+  key: string,
+  value: string,
+  options?: Parameters<KVNamespace["put"]>[2]
+): Promise<boolean> {
+  if (kvDailyWritePausedUntilMemory > Date.now()) return false;
+  try {
+    await env.CACHE["put"](key, value, options);
+    return true;
+  } catch (error) {
+    if (isKVDailyWriteLimitError(error)) {
+      kvDailyWritePausedUntilMemory = nextUtcMidnightWithBuffer(new Date());
+      if (Date.now() >= kvDailyWriteWarningAt) {
+        kvDailyWriteWarningAt = Date.now() + 60 * 60 * 1000;
+        console.warn("Cloudflare KV daily write quota exhausted; cache writes paused until UTC reset. Neon remains the source of truth.");
+      }
+      return false;
+    }
+    throw error;
+  }
+}
 
 async function stableOperationId(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -166,7 +195,7 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
     if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
     const payload = await response.json() as unknown;
     raw = JSON.stringify(Array.isArray(payload) ? payload : []);
-    await env.CACHE.put(cacheKey, raw, { expirationTtl: 600 }).catch(() => undefined);
+    await cachePut(env, cacheKey, raw, { expirationTtl: 600 }).catch(() => undefined);
   }
   const rows = JSON.parse(raw) as Array<Record<string, unknown>>;
   return rows.flatMap(row => {
@@ -384,7 +413,7 @@ async function runMSportAI(env: Env, messages: AIMessage[], maxTokens: number, t
         const status = failure.match(/HTTP ([0-9]{3})/i)?.[1] || "";
         const seconds = retry ? Math.min(86400, Math.max(5, Number(retry[1]))) :
           status === "429" ? 60 : status === "402" || status === "401" || status === "403" ? 900 : 30;
-        await env.CACHE.put("ai:cooldown:" + attempt.name, String(Date.now() + seconds * 1000), { expirationTtl: seconds }).catch(() => undefined);
+        await cachePut(env, "ai:cooldown:" + attempt.name, String(Date.now() + seconds * 1000), { expirationTtl: seconds }).catch(() => undefined);
       }
     }
   }
@@ -456,7 +485,7 @@ async function authenticatedEmail(request: Request, env: Env): Promise<string | 
   // an already-authenticated user stay signed in during a D1 quota/outage window.
   // Logout still invalidates this key immediately.
   const ttl = Math.max(1, Math.min(30 * 24 * 60 * 60, Math.floor((session.expiresAt - Date.now()) / 1000)));
-  await env.CACHE.put(cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
+  await cachePut(env, cacheKey, JSON.stringify(session), { expirationTtl: ttl }).catch(() => undefined);
   return session.email;
 }
 async function configuredAccountCount(env: Env): Promise<number> {
@@ -469,7 +498,7 @@ async function configuredAccountCount(env: Env): Promise<number> {
   const result = await env.DB.prepare("SELECT COUNT(*) AS count FROM auth_users WHERE is_active = 1").first<{ count: number }>();
   const count = result?.count ?? 0;
   // Active-account count changes only during account setup/admin operations.
-  await env.CACHE.put(cacheKey, String(count), { expirationTtl: 300 }).catch(() => undefined);
+  await cachePut(env, cacheKey, String(count), { expirationTtl: 300 }).catch(() => undefined);
   return count;
 }
 
@@ -487,14 +516,14 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
       const artifact = JSON.parse(cached) as FootballBoostingArtifact;
       if (artifact.schemaVersion === 1 && artifact.modelFamily === "catboost-oblivious-ensemble" &&
         Array.isArray(artifact.models) && Array.isArray(artifact.featureNames)) {
-        footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+        footballBoostingArtifactMemory = { artifact, expiresAt: now + 300_000 };
         return artifact;
       }
       await env.CACHE.delete(cacheKey).catch(() => undefined);
     } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
   }
   if (!env.NEON_DATABASE_URL) {
-    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
     return null;
   }
   try {
@@ -502,22 +531,22 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
       WHERE state_key = 'football_boosting_artifact_v1' LIMIT 1`;
     const raw = String(rows[0]?.state_value ?? "");
     if (!raw) {
-      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
       return null;
     }
     const artifact = JSON.parse(raw) as FootballBoostingArtifact;
     if (artifact.schemaVersion !== 1 || artifact.modelFamily !== "catboost-oblivious-ensemble" ||
       !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) {
-      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
       return null;
     }
     footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
-    await env.CACHE.put(cacheKey, raw, { expirationTtl: 300 }).catch(error =>
+    await cachePut(env, cacheKey, raw, { expirationTtl: 3600 }).catch(error =>
       console.warn("Football model artifact could not be cached; using Neon copy", String(error))
     );
     return artifact;
   } catch (error) {
-    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
     console.warn("Promoted CatBoost football artifact unavailable", String(error));
     return null;
   }
@@ -651,7 +680,7 @@ async function loadSportPredictionValidation(env: Env, sport: string): Promise<P
       state = Object.fromEntries((rows.results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
     }
     const context = predictionValidationContextFromState(state, sport);
-    await env.CACHE.put(cacheKey, JSON.stringify(context), { expirationTtl: 300 }).catch(() => undefined);
+    await cachePut(env, cacheKey, JSON.stringify(context), { expirationTtl: 300 }).catch(() => undefined);
     return context;
   } catch (error) {
     console.warn("Prediction validation metadata unavailable", sport, String(error));
@@ -668,7 +697,7 @@ async function loadActiveFootballModelVersion(env: Env): Promise<string> {
     const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
       WHERE state_key = 'model_version_football' LIMIT 1`;
     const version = decodeNeonModelStateValue(rows[0]?.state_value ?? "");
-    await env.CACHE.put(cacheKey, version, { expirationTtl: 300 }).catch(() => undefined);
+    await cachePut(env, cacheKey, version, { expirationTtl: 300 }).catch(() => undefined);
     return version;
   } catch (error) {
     console.warn("Could not read active M Football model version; using published fallback", String(error));
@@ -686,7 +715,8 @@ const D1_DAILY_QUOTA_PAUSE_KEY = "m-sports:d1-daily-read-quota-paused-until";
 async function pauseD1ForDailyReadQuota(env: Env, error: unknown): Promise<boolean> {
   if (!isD1DailyReadLimitError(error)) return false;
   const resumeAt = nextUtcMidnightWithBuffer(new Date());
-  await env.CACHE.put(D1_DAILY_QUOTA_PAUSE_KEY, String(resumeAt), { expirationTtl: 2 * 86400 }).catch(() => undefined);
+  d1DailyQuotaPausedUntilMemory = Math.max(d1DailyQuotaPausedUntilMemory, resumeAt);
+  await cachePut(env, D1_DAILY_QUOTA_PAUSE_KEY, String(resumeAt), { expirationTtl: 2 * 86400 }).catch(() => undefined);
   console.warn("D1 daily read quota exhausted; pausing D1-dependent work until UTC reset", new Date(resumeAt).toISOString());
   return true;
 }
@@ -763,7 +793,7 @@ export default {
           offline: "IndexedDB with per-record 48h retention"
         };
         const body = JSON.stringify(healthBody);
-        await env.CACHE.put(healthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+        await cachePut(env, healthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Neon health check unavailable", error);
@@ -832,7 +862,7 @@ export default {
         const consumed = results[0]?.meta?.changes ?? 0;
         const inserted = (results[1]?.meta?.changes ?? 0) + (results[2]?.meta?.changes ?? 0);
         if (consumed !== 1 || inserted !== 2) return Response.json({ error: "Le lien de configuration a déjà été utilisé." }, { status: 409, headers: JSON_HEADERS });
-        await env.CACHE.put("auth:configured-count:v1", "2", { expirationTtl: 60 }).catch(() => undefined);
+        await cachePut(env, "auth:configured-count:v1", "2", { expirationTtl: 60 }).catch(() => undefined);
         return Response.json({ configured: true, accountsCreated: 2, message: "Les deux comptes privés sont prêts. Connecte-toi avec l'une des adresses configurées." }, { status: 201, headers: JSON_HEADERS });
       } catch (error) {
         console.error("Private account setup failed at stage", setupStage, error);
@@ -929,7 +959,7 @@ export default {
           };
         });
         const body = JSON.stringify({status:"ok",models,generatedAt:new Date().toISOString()});
-        await env.CACHE.put(modelHealthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+        await cachePut(env, modelHealthCacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age=300"} });
       } catch (error) {
         console.error("Public model health unavailable", error);
@@ -981,7 +1011,7 @@ export default {
         for (const row of rows) mergedSports.set(row.id, row);
         rows = [...mergedSports.values()].sort((left,right)=>left.name.localeCompare(right.name));
         const body = JSON.stringify({ sports: rows, source: env.NEON_DATABASE_URL ? "neon+d1-reconciliation-read" : "d1-fallback" });
-        await env.CACHE.put(sportsCacheKey, body, { expirationTtl: 86400 }).catch(() => undefined);
+        await cachePut(env, sportsCacheKey, body, { expirationTtl: 86400 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Sports catalogue unavailable", error);
@@ -1353,7 +1383,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais le fournisseur n'a pas encore publié de statistiques ni d'événements pour cet instant.",
             updatedAt: new Date().toISOString()
           });
-          await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
+          await Promise.all([cachePut(env, detailCacheKey, body, { expirationTtl: 45 }), cachePut(env, staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1413,7 +1443,7 @@ export default {
             notice: statistics.length || events.length ? null : "La rencontre est reconnue, mais cette API ne fournit pas encore de statistiques détaillées disponibles pour cette discipline ou cet événement.",
             updatedAt: new Date().toISOString()
           });
-          await env.CACHE.put(detailCacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
+          await cachePut(env, detailCacheKey, body, { expirationTtl: 45 }).catch(() => undefined);
           return new Response(body, { headers: JSON_HEADERS });
         }
 
@@ -1452,7 +1482,7 @@ export default {
               ];
               if (statistics.length || events.length) {
                 const body = JSON.stringify({ eventId: identifier, statistics, events, boxscore, header: summary.header ?? null, updatedAt: new Date().toISOString() });
-                await Promise.all([env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }), env.CACHE.put(staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
+                await Promise.all([cachePut(env, detailCacheKey, body, { expirationTtl: detail.cacheSeconds }), cachePut(env, staleDetailCacheKey, body, { expirationTtl: 7 * 86400 })]).catch(() => undefined);
                 return new Response(body, { headers: JSON_HEADERS });
               }
             }
@@ -1477,7 +1507,7 @@ export default {
         delete upstreamBody.sources;
         delete upstreamBody.attribution;
         const body = JSON.stringify(upstreamBody);
-        await env.CACHE.put(detailCacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
+        await cachePut(env, detailCacheKey, body, { expirationTtl: detail.cacheSeconds }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.warn("Sports detail provider unavailable", detail.endpoint, sport, String(error));
@@ -1617,7 +1647,7 @@ export default {
         competitionRows = [...mergedCompetitions.values()].sort((left,right)=>left.name.localeCompare(right.name));
         const competitions = competitionRows.map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: Number(row.fixture_count) }));
         const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Competition directory unavailable", sport, error);
@@ -1653,7 +1683,7 @@ export default {
         const attemptedAt = attempted ? Date.parse(attempted) : Number.NaN;
         const attemptIsFresh = Number.isFinite(attemptedAt) && Date.now() - attemptedAt < 90000;
         if (!locked && ((forceRefresh && !anotherSyncWasRunning) || !attemptIsFresh)) {
-          await env.CACHE.put(lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
+          await cachePut(env, lockKey, "1", { expirationTtl: 90 }).catch(() => undefined);
           try { await syncScheduledFixtures(env, [sport], forceRefresh); }
           catch (syncError) { console.warn("On-demand fixture sync deferred; using stored schedule", sport, String(syncError)); }
           finally { await env.CACHE.delete(lockKey).catch(() => undefined); }
@@ -1840,7 +1870,7 @@ export default {
                 const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
                 if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football provider error");
                 cachedOdds = JSON.stringify({ rows: Array.isArray(payload.response) ? payload.response : [], fetchedAt: new Date().toISOString() });
-                await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+                await cachePut(env, oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
               }
               const parsed = JSON.parse(cachedOdds) as { rows?: Array<Record<string, unknown>>; fetchedAt?: string };
               apiSportsRows.push({ rows: Array.isArray(parsed.rows) ? parsed.rows : [], fetchedAt: parsed.fetchedAt || new Date().toISOString() });
@@ -1858,7 +1888,7 @@ export default {
               if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
               const payload = await response.json() as Array<Record<string, unknown>>;
               cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
-              await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+              await cachePut(env, oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
             }
             const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
             oddsApiEvents = Array.isArray(parsed.events) ? parsed.events : [];
@@ -1967,7 +1997,7 @@ export default {
         const pickByFixtureId=new Map(publicPicks.map(p=>[p.id,p]));
         const marketMatches=candidates.map(f=>{const pick=pickByFixtureId.get(f.id);return {id:f.id,sport,game:f.home_team+" – "+f.away_team,homeTeam:f.home_team,awayTeam:f.away_team,gameTimeUtc:f.start_time,competition:f.competition||"Compétition non précisée",providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,modelled:predictedIds.has(f.id),modelProbabilityPct:pick?.modelProbabilityPct??null,fairOdds:pick?.fairOdds??null,confidence:pick?.confidence??"insuffisante",verdict:pick?.verdict??"Historique insuffisant pour une probabilité fiable.",marketProbabilities:pick?.marketProbabilities??null,bookmakerOdds:pick?.bookmakerOdds??null,bookmakerName:pick?.bookmakerName??null};});
         const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · ensemble CatBoost multi-classes entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),oddsPapiConfigured:Boolean(env.ODDSPAPI_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!=null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,marketMatches,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
-         await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+         await cachePut(env, cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }
 
@@ -1987,7 +2017,7 @@ export default {
           return { id, title, published, embedUrl: id ? "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=0&rel=0" : "" };
         }).filter((video) => /^[a-zA-Z0-9_-]{11}$/.test(video.id));
         const payload = JSON.stringify({ videos, updatedAt: new Date().toISOString(), live: false });
-        await env.CACHE.put(cacheKey, payload, { expirationTtl: 900 }).catch(() => undefined);
+        await cachePut(env, cacheKey, payload, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(payload, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Official TV video feed unavailable", error);
@@ -2003,7 +2033,7 @@ export default {
         if (cached) return new Response(cached, { headers: JSON_HEADERS });
         const result = await getSportsNews(query);
         const body = JSON.stringify({ query, articles: result.articles, fetchedAt: new Date().toISOString(), notice: result.notice ?? null });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: result.articles.length ? 300 : 60 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: result.articles.length ? 300 : 60 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Sports news aggregation failed", error);
@@ -2305,7 +2335,7 @@ export default {
           matches: results, fetchedAt: new Date().toISOString(),
           coverage: { requestedDays: days, returnedMatches: results.length, localArchiveUsed: localMatches.length > 0 }
         });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Historical sports stats unavailable", sport, error);
@@ -2354,7 +2384,7 @@ export default {
           weatherCode: payload.hourly?.weather_code?.[index] ?? null
         }));
         const body = JSON.stringify({ available: hourly.length > 0, place: { name: place.name, country: place.country, latitude: place.latitude, longitude: place.longitude, elevationM: place.elevation ?? payload.elevation ?? null }, date, hourly, apiKeyRequired: false, note: "Prévisions météo du secteur géographique, pas mesure directe de l'état de la pelouse ou de l'intérieur du stade." });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.warn("Open-Meteo match weather unavailable", city, date, error);
@@ -2388,7 +2418,7 @@ export default {
           };
         });
         const body = JSON.stringify({ fixtureId, available: injuries.length > 0, injuries, fetchedAt: new Date().toISOString(), message: injuries.length ? "Indisponibilités signalées pour cette rencontre ; leur importance sportive doit être évaluée séparément." : "Aucune indisponibilité signalée pour cette rencontre." });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: 21600 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.warn("API-Football injuries unavailable", fixtureId, error);
@@ -2461,7 +2491,7 @@ export default {
                 if(!fixtureResponse.ok) throw new Error("OddsPapi fixtures HTTP "+fixtureResponse.status);
                 const fixturePayload=await fixtureResponse.json() as unknown;
                 fixtureRaw=JSON.stringify(Array.isArray(fixturePayload)?fixturePayload:[]);
-                await env.CACHE.put(fixtureCacheKey,fixtureRaw,{expirationTtl:1800}).catch(()=>undefined);
+                await cachePut(env, fixtureCacheKey,fixtureRaw,{expirationTtl:1800}).catch(()=>undefined);
               }
               const fixtureRows=JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
               oddsFixture=fixtureRows.find(row=>oddsPapiTeamMatches(row,home,away,startsAt));
@@ -2477,7 +2507,7 @@ export default {
                 const oddsResponse=await oddsFetch(oddsUrl.toString(),{headers:{Accept:"application/json"}},3500);
                 if(!oddsResponse.ok) throw new Error("OddsPapi odds HTTP "+oddsResponse.status);
                 oddsRaw=JSON.stringify(await oddsResponse.json());
-                await env.CACHE.put(oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
+                await cachePut(env, oddsCacheKey,oddsRaw,{expirationTtl:900}).catch(()=>undefined);
               }
               const oddsPayload=JSON.parse(oddsRaw) as Record<string,unknown>;
                const marketsCacheKey="oddspapi:markets:v1:fr";
@@ -2490,7 +2520,7 @@ export default {
                 if(!marketsResponse.ok) throw new Error("OddsPapi markets HTTP "+marketsResponse.status);
                 const marketsPayload=await marketsResponse.json() as unknown;
                 marketsRaw=JSON.stringify(Array.isArray(marketsPayload)?marketsPayload:[]);
-                await env.CACHE.put(marketsCacheKey,marketsRaw,{expirationTtl:86400}).catch(()=>undefined);
+                await cachePut(env, marketsCacheKey,marketsRaw,{expirationTtl:86400}).catch(()=>undefined);
               }
               const marketDefinitions=JSON.parse(marketsRaw) as Array<Record<string,unknown>>;
               bookmakers=oddsPapiBookmakers(oddsPayload,marketDefinitions);
@@ -2519,7 +2549,7 @@ export default {
               const fixturePayload = await fixtureResponse.json() as { response?: Array<Record<string,unknown>>; errors?: unknown };
               if (fixturePayload.errors && Object.keys(fixturePayload.errors as Record<string,unknown>).length) throw new Error("API-Football fixture lookup returned provider errors");
               fixtureRaw = JSON.stringify(Array.isArray(fixturePayload.response) ? fixturePayload.response : []);
-              await env.CACHE.put(fixtureCacheKey, fixtureRaw, { expirationTtl: 600 }).catch(() => undefined);
+              await cachePut(env, fixtureCacheKey, fixtureRaw, { expirationTtl: 600 }).catch(() => undefined);
             }
             const fixtureRows = JSON.parse(fixtureRaw) as Array<Record<string,unknown>>;
             const matchingFixture = fixtureRows.find(row => apiSportsFixtureMatches(row, home, away, startsAt));
@@ -2560,7 +2590,7 @@ export default {
             if (!response.ok) throw new Error("The Odds API " + oddsSportKey + " HTTP " + response.status);
             const payload = await response.json() as Array<Record<string, unknown>>;
             cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
-            await env.CACHE.put(oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
+            await cachePut(env, oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
           }
           const parsed = JSON.parse(cachedOdds) as { events?:Array<Record<string,unknown>>;fetchedAt?:string };
           const events = Array.isArray(parsed.events) ? parsed.events : [];
@@ -2640,8 +2670,8 @@ export default {
         const analyzedBookmakers = bookmakers.map(bookmaker => ({ ...bookmaker, bets: analyzeOddsMarkets(bookmaker.bets, modelProbabilities, historicalGoalRates).map(bet => ({ ...bet, values: bet.values })) }));
         const modelMethod = historicalGoalRates ? "historique réel des équipes (domicile/extérieur)" : modelProbabilities ? "Poisson ajusté au 1X2 M Sports (secours)" : "données insuffisantes";
         const body = JSON.stringify({ fixtureId: fixtureId || null, available: bookmakers.length > 0, bookmakers: analyzedBookmakers, modelAnalysis: { model: "M Sports", baseMarket: historicalGoalRates ? "historique réel des buts" : modelProbabilities ? "1X2 indépendant" : null, method: modelMethod, evaluatedSelections: analyzedBookmakers.reduce((sum,book)=>sum+book.bets.reduce((count,bet)=>count+bet.values.filter(value=>value.modelProbabilityPct!==null).length,0),0), notice: historicalGoalRates ? "Probabilités calculées à partir des résultats historiques réels des deux équipes, de leur rendement domicile/extérieur et de la moyenne de buts de la compétition. Le 1X2 ajusté sert uniquement de secours si l’historique est insuffisant." : modelProbabilities ? "Historique réel insuffisant : approximation Poisson ajustée au 1X2 M Sports utilisée en secours. Les marchés non couverts restent non évalués." : "Historique des équipes et probabilité 1X2 absents : aucun marché secondaire n’est évalué." }, provider: provider || null, fetchedAt, providers:providerDiagnostics, message: bookmakers.length ? "Cotes bookmaker réelles disponibles." : providerDiagnostics.some(item=>item.status==="error") ? "Les fournisseurs de cotes ont rencontré une erreur. Réessaie dans quelques instants." : "Aucun marché correspondant n’est actuellement publié pour cette rencontre." });
-        await env.CACHE.put(cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
-        await env.CACHE.put(cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
+        await cachePut(env, cacheKey, body, { expirationTtl: bookmakers.length ? 120 : 30 }).catch(() => undefined);
+        await cachePut(env, cacheKey + ":stored-at", String(Date.now()), { expirationTtl: 120 }).catch(() => undefined);
         return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("Bookmaker odds unavailable", sport, fixtureId || home + " - " + away, error);
@@ -2675,7 +2705,7 @@ export default {
         }
         const ratingRows = Array.isArray(rows) ? rows : rows.results ?? [];
         const profile=getSportModelProfile(sport);const body=JSON.stringify({model:profile?.name??"M Sports · Vue multisport",modelId:profile?.id??"m-sports-multisport",ratings:ratingRows,fetchedAt:new Date().toISOString()});
-        await env.CACHE.put(key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+        await cachePut(env, key,body,{expirationTtl:300}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       } catch(error){console.warn("M Sports ratings unavailable",error);return Response.json({error:"Les notes du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
@@ -2776,7 +2806,7 @@ export default {
         const algorithm=modelProfile?.algorithm??"Comparaison de modèles indépendants : chaque discipline conserve ses propres notes, prédictions et métriques.";
         const dataSources=sport==="all"?"Sources de chaque modèle affichées séparément.":state["data_sources_"+sport]||"Sources historiques en cours de consolidation.";
         const body=JSON.stringify({sport,model:"M Sports",modelName,modelId:modelProfile?.id??"m-sports-multisport",modelVersion:modelProfile?.version??"multi",algorithm,dataSources,generatedAt:new Date().toISOString(),periodDays:365,summary:{finishedMatches:results.length,upcomingMatches:future.length,teamsRated:teams.size,competitions:competitionMap.size,averageScorePerMatch:results.length?Number((scoreSum/results.length).toFixed(2)):null,homeWinPct:results.length?Number((homeWins/results.length*100).toFixed(1)):null,drawPct:results.length?Number((draws/results.length*100).toFixed(1)):null,awayWinPct:results.length?Number((awayWins/results.length*100).toFixed(1)):null},predictionSummary:{computed:modelPredictions.length,averageTopProbability:modelPredictions.length?Number((modelPredictions.reduce((sum,row)=>sum+Math.max(row.homePct,row.awayPct,row.drawPct??0),0)/modelPredictions.length).toFixed(1)):null,highConfidence:modelPredictions.filter(row=>row.confidence==="bonne").length},validation:selectedValidation,validationSampleCount,validationMinimumSampleCount,validationBySport,topTeams:[...teams.values()].filter(row=>sport==="all"||row.sport===sport).sort((a,b)=>b.rating-a.rating).slice(0,12),competitions:[...competitionMap.values()].sort((a,b)=>b.matches-a.matches).slice(0,15).map(row=>({...row,averageScorePerMatch:Number((row.scoreSum/row.matches).toFixed(2))})),predictions:modelPredictions,notice:results.length?"Indicateurs calculés à partir des résultats terminés présents en base et des évaluations réelles du modèle.":"Aucun résultat terminé suffisamment récent n'est enregistré pour cette sélection. Les données manquantes ne sont pas estimées."});
-        await env.CACHE.put(cacheKey,body,{expirationTtl:3600}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
+        await cachePut(env, cacheKey,body,{expirationTtl:3600}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){
         console.error("M Sports model insights unavailable",error);
         // Preserve the last successful statistical snapshot during upstream
@@ -3040,7 +3070,7 @@ export default {
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
           };
           const json = JSON.stringify(statusBody);
-          await env.CACHE.put(statusCacheKey, json, { expirationTtl: 1800 }).catch(() => undefined);
+          await cachePut(env, statusCacheKey, json, { expirationTtl: 1800 }).catch(() => undefined);
           return new Response(json, { headers: JSON_HEADERS });
           } catch (error) {
             // The status dashboard is diagnostic: keep it available from D1 even
@@ -3057,7 +3087,7 @@ export default {
           }
           const result = await env.DB.prepare("WITH history AS (SELECT sport, home_team, away_team, starts_at FROM m_sports_training_fixtures UNION ALL SELECT f.sport_id AS sport, h.name AS home_team, a.name AS away_team, f.starts_at FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id WHERE lower(trim(f.status)) IN ('finished','ft','aet','pen','full time','final','ended','complete','completed') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND date(f.starts_at) >= date('now','-3 years')), counts AS (SELECT sport, COUNT(DISTINCT lower(home_team) || '|' || lower(away_team) || '|' || date(starts_at)) AS sampleCount, MIN(starts_at) AS firstMatchAt, MAX(starts_at) AS lastMatchAt FROM history GROUP BY sport), team_rows AS (SELECT sport, lower(home_team) AS team FROM history UNION SELECT sport, lower(away_team) AS team FROM history), team_counts AS (SELECT sport, COUNT(*) AS teams FROM team_rows GROUP BY sport) SELECT counts.sport, counts.sampleCount, COALESCE(team_counts.teams, 0) AS teams, counts.firstMatchAt, counts.lastMatchAt FROM counts LEFT JOIN team_counts ON team_counts.sport = counts.sport ORDER BY counts.sampleCount DESC").all();
           const rows = result.results ?? [];
-          await env.CACHE.put(cacheKey, JSON.stringify(rows), { expirationTtl: 21600 }).catch(() => undefined);
+          await cachePut(env, cacheKey, JSON.stringify(rows), { expirationTtl: 21600 }).catch(() => undefined);
           return rows;
         };
         const runSelect = "SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status FROM m_sports_training_runs ";
@@ -3122,7 +3152,7 @@ export default {
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         };
         const statusBodyJson = JSON.stringify(statusBody);
-        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: 1800 }).catch(() => undefined);
+        await cachePut(env, statusCacheKey, statusBodyJson, { expirationTtl: 1800 }).catch(() => undefined);
         return new Response(statusBodyJson, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);
@@ -3317,7 +3347,7 @@ export default {
               if (!response.ok) return [];
               const payload = await response.json() as { events?: FeedMatch[] | null };
               const events = Array.isArray(payload.events) ? payload.events : [];
-              await env.CACHE.put(dayKey, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
+              await cachePut(env, dayKey, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
               return events;
             } catch { return []; }
           }));
@@ -3354,7 +3384,7 @@ export default {
         return true;
       }).sort((a, b) => Date.parse(feedText(a.start_time ?? a.dateEvent ?? a.date, "")) - Date.parse(feedText(b.start_time ?? b.dateEvent ?? b.date, "")));
       const body = JSON.stringify({ from, to, matches: unique.map(({source: _source, provider: _provider, ...match}) => match), fetchedAt: new Date().toISOString() });
-      await env.CACHE.put(cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
+      await cachePut(env, cacheKey, body, { expirationTtl: 600 }).catch(() => undefined);
       return new Response(body, { headers: JSON_HEADERS });
     }
     if (url.pathname === "/api/matches") {
@@ -3391,7 +3421,7 @@ export default {
             const payload = await upstream.json() as { matches?: unknown[] };
             liveMatches = Array.isArray(payload.matches) ? payload.matches : [];
             liveSource = "SportScore";
-            await env.CACHE.put(liveCacheKey, JSON.stringify({ matches: liveMatches }), { expirationTtl: 60 }).catch(() => undefined);
+            await cachePut(env, liveCacheKey, JSON.stringify({ matches: liveMatches }), { expirationTtl: 60 }).catch(() => undefined);
           }
         } catch {
           liveSource = "SportScore indisponible";
@@ -3408,7 +3438,7 @@ export default {
           } else {
             espnMatches = await fetchEspnMatches(sport, date);
             if (espnMatches.length) {
-              await env.CACHE.put(espnCacheKey, JSON.stringify(espnMatches), { expirationTtl: 120 }).catch(() => undefined);
+              await cachePut(env, espnCacheKey, JSON.stringify(espnMatches), { expirationTtl: 120 }).catch(() => undefined);
             }
           }
           if (espnMatches.length) {
@@ -3435,7 +3465,7 @@ export default {
             const payload = await upstream.json() as { events?: unknown[] | null };
             dayEvents = Array.isArray(payload.events) ? payload.events : [];
             scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
-            await env.CACHE.put(scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: dayEvents.length ? 3600 : 180 }).catch(() => undefined);
+            await cachePut(env, scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: dayEvents.length ? 3600 : 180 }).catch(() => undefined);
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";
@@ -3446,7 +3476,9 @@ export default {
       // every user's refresh. The scheduled sync owns durable fixture updates.
 
       let fallbackRange = false;
-      if (!liveMatches.length && !dayEvents.length && parsedDate.getTime() >= Date.parse(doualaDateKey() + "T00:00:00Z")) {
+      if (!liveMatches.length && !dayEvents.length &&
+        url.searchParams.get("range") === "7" &&
+        parsedDate.getTime() >= Date.parse(doualaDateKey() + "T00:00:00Z")) {
         const rangeEnd = new Date(parsedDate.getTime() + 6 * 86400000).toISOString().slice(0, 10);
         if (ESPN_FEEDS[sport]) {
           try {
@@ -3466,7 +3498,9 @@ export default {
             const key = "thesportsdb:day:" + sport + ":" + day;
             try {
               const cached = await env.CACHE.get(key);
-              if (cached && !forceRefresh) {
+              // A manual refresh refreshes the selected day; reuse already cached
+              // future days instead of generating seven extra KV writes.
+              if (cached) {
                 const parsed = JSON.parse(cached) as { events?: unknown[] };
                 return Array.isArray(parsed.events) ? parsed.events : [];
               }
@@ -3474,7 +3508,7 @@ export default {
               if (!response.ok) return [];
               const payload = await response.json() as { events?: unknown[] | null };
               const events = Array.isArray(payload.events) ? payload.events : [];
-              await env.CACHE.put(key, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
+              await cachePut(env, key, JSON.stringify({ events }), { expirationTtl: 6 * 3600 }).catch(() => undefined);
               return events;
             } catch {
               return [];
@@ -3895,7 +3929,7 @@ async function syncLiveEvents(env: Env) {
         }
         next[id] = current;
       }
-      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 172800 });
+      await cachePut(env, stateKey, JSON.stringify(next), { expirationTtl: 172800 });
     } catch (error) {
       if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Sports event sync failed", sport, error);
@@ -4201,7 +4235,7 @@ async function getSportsNews(query: string): Promise<{ articles: NewsArticle[]; 
 async function syncNewsEvents(env: Env) {
   const lastSync = Number(await env.CACHE.get("sports-news:last-sync") || "0");
   if (Date.now() - lastSync < 60 * 60 * 1000) return;
-  await env.CACHE.put("sports-news:last-sync", String(Date.now()), { expirationTtl: 7200 });
+  await cachePut(env, "sports-news:last-sync", String(Date.now()), { expirationTtl: 7200 });
   const queries = [
     { sport: "football", query: "football latest news injury blessure joueur" },
     { sport: "basketball", query: "basketball NBA latest news injury player" },
@@ -4363,7 +4397,7 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
   }
   // Provider fixture writes can change competition membership/counts.
   await env.CACHE.delete("m-sports:competition-directory:v2:" + sport).catch(() => undefined);
-  await env.CACHE.put("m-sports:fixtures-version:" + sport, new Date().toISOString(), { expirationTtl: 7 * 86400 }).catch(() => undefined);
+  await cachePut(env, "m-sports:fixtures-version:" + sport, new Date().toISOString(), { expirationTtl: 7 * 86400 }).catch(() => undefined);
 }
 
 async function syncScheduledFixtures(env: Env, requestedSports?: string[], forceRefresh = false) {
@@ -4383,8 +4417,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         ...(rotatingSports.length && rotateOtherSports ? [rotatingSports[cursor]] : [])
       ];
   if (!requestedSports?.length) {
-    await env.CACHE.put(priorityCursorKey, String((priorityCursor + 1) % Math.max(1, prioritySports.length)), { expirationTtl: 7 * 86400 }).catch(() => undefined);
-    if (rotatingSports.length && rotateOtherSports) await env.CACHE.put(cursorKey, String((cursor + 1) % rotatingSports.length), { expirationTtl: 7 * 86400 }).catch(() => undefined);
+    await cachePut(env, priorityCursorKey, String((priorityCursor + 1) % Math.max(1, prioritySports.length)), { expirationTtl: 7 * 86400 }).catch(() => undefined);
+    if (rotatingSports.length && rotateOtherSports) await cachePut(env, cursorKey, String((cursor + 1) % rotatingSports.length), { expirationTtl: 7 * 86400 }).catch(() => undefined);
   }
 
   const dedupe = (rows: FeedMatch[]) => {
@@ -4406,7 +4440,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     // Bound an on-demand retry to the same five-minute cadence as the scheduler.
     // A no-result provider response must not hide a new daily fixture for five minutes.
     // The source cache still protects the upstream APIs; this marker only throttles sync attempts.
-    await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
+    await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
     if (forceRefresh) {
       if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
       else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);
@@ -4476,7 +4510,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       const todayEvents = events.filter(event =>
         feedText(event.start_time ?? event.dateEvent ?? event.date ?? event.date_utc, date).slice(0, 10) === date
       );
-      await env.CACHE.put("thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events: todayEvents, provider }), { expirationTtl: 1800 }).catch(() => undefined);
+      await cachePut(env, "thesportsdb:day:" + sport + ":" + date, JSON.stringify({ events: todayEvents, provider }), { expirationTtl: 1800 }).catch(() => undefined);
 
       const stateKey = "sport-schedule-state:" + sport + ":" + date;
       let previous: Record<string,boolean> = {};
@@ -4495,7 +4529,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         }
         next[stableEventKey] = true;
       }
-      await env.CACHE.put(stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
+      await cachePut(env, stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
         for (const providerName of providers) {
           await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(providerName).run().catch(error => console.warn("Provider success state write deferred", providerName, String(error)));
@@ -4505,7 +4539,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
-      await env.CACHE.put(attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
+      await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
       await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message").bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
     }
   }
@@ -4656,7 +4690,7 @@ async function fetchSportScoreHistory(env: Env, sport: string, from: string, to:
             provider: "SportScore"
           };
         }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
-        await env.CACHE.put(key, JSON.stringify(normalized), { expirationTtl: 86400 }).catch(() => undefined);
+        await cachePut(env, key, JSON.stringify(normalized), { expirationTtl: 86400 }).catch(() => undefined);
         return normalized;
       } catch (error) {
         console.warn("SportScore historical day unavailable", sport, date, error);
@@ -4700,7 +4734,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
           if (!response.ok) continue;
           const raw = await response.text();
           try { payload = JSON.parse(raw); } catch { continue; }
-          await env.CACHE.put(dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 180 * 86400 });
+          await cachePut(env, dataKey, raw, { expirationTtl: isCurrent ? 20 * 3600 : 180 * 86400 });
         }
         const matches = parseOpenFootballSeason(season, league, payload);
         const statements: Array<ReturnType<typeof env.DB.prepare>> = [];
@@ -4735,7 +4769,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
       } catch (error) { console.warn("OpenFootball import failed", season, league, String(error)); }
     }
     if (successfulFiles > 0) {
-      await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 365 * 86400 });
+      await cachePut(env, seasonKey, String(successfulFiles), { expirationTtl: isCurrent ? 20 * 3600 : 365 * 86400 });
       processedSeasons += 1;
     }
   }
@@ -4786,7 +4820,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
         if (!response.ok) continue;
         const raw = await response.text();
         try { payload = JSON.parse(raw); } catch { continue; }
-        await env.CACHE.put(dataKey, raw, { expirationTtl: cacheTtls.dataTtlSeconds }).catch(() => undefined);
+        await cachePut(env, dataKey, raw, { expirationTtl: cacheTtls.dataTtlSeconds }).catch(() => undefined);
       }
       const rows = parseOpenFootballSeason(currentSeason, league, payload);
       fixtures.push(...rows.map(row => ({ ...row, competition: row.competition, source: row.source })));
@@ -4797,7 +4831,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   }
   // Cache even a zero-result attempt for six hours; the active season is
   // rechecked regularly, but a missing source cannot exhaust every alarm.
-  await env.CACHE.put(seasonKey, String(successfulFiles), { expirationTtl: cacheTtls.markerTtlSeconds }).catch(() => undefined);
+  await cachePut(env, seasonKey, String(successfulFiles), { expirationTtl: cacheTtls.markerTtlSeconds }).catch(() => undefined);
   return fixtures;
 }
 
@@ -4877,7 +4911,7 @@ async function fetchOddsPapiFootballTrainingHistory(env: Env): Promise<FeedMatch
         fixtureRequests += 1;
         if (!response.ok) continue;
         payload = await response.json() as unknown;
-        await env.CACHE.put(cacheKey, JSON.stringify(payload), { expirationTtl: 6 * 3600 }).catch(() => undefined);
+        await cachePut(env, cacheKey, JSON.stringify(payload), { expirationTtl: 6 * 3600 }).catch(() => undefined);
       } catch (error) {
         console.warn("OddsPapi recent football fixtures unavailable", String(error));
         continue;
@@ -4911,7 +4945,7 @@ async function fetchOddsPapiFootballTrainingHistory(env: Env): Promise<FeedMatch
         scoreRequests += 1;
         if (!response.ok) continue;
         scorePayload = await response.json() as unknown;
-        await env.CACHE.put(scoreCacheKey, JSON.stringify(scorePayload), { expirationTtl: 30 * 86400 }).catch(() => undefined);
+        await cachePut(env, scoreCacheKey, JSON.stringify(scorePayload), { expirationTtl: 30 * 86400 }).catch(() => undefined);
       } catch (error) {
         console.warn("OddsPapi football score unavailable", fixtureId, String(error));
         continue;
@@ -5032,7 +5066,7 @@ async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOn
     const status = fixture.status && typeof fixture.status === "object" ? fixture.status as Record<string, unknown> : {};
     return { id: fixture.id, home_team: feedText(home.name, "Équipe à confirmer"), away_team: feedText(away.name, "Équipe à confirmer"), home_team_id: feedText(home.id, ""), away_team_id: feedText(away.id, ""), home_team_logo: feedText(home.logo, ""), away_team_logo: feedText(away.logo, ""), competition: feedText(league.name, "Football"), competition_id: feedText(league.id, ""), start_time: feedText(fixture.date, ""), status: feedText(status.long ?? status.short, "scheduled"), home_score: goals.home ?? null, away_score: goals.away ?? null, provider: "API-SPORTS" };
   }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
-  await env.CACHE.put(cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 600 }).catch(() => undefined);
+  await cachePut(env, cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 600 }).catch(() => undefined);
   return matches;
 }
 async function fetchApiSportsGames(env: Env, sport: string, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
@@ -5063,7 +5097,7 @@ async function fetchApiSportsGames(env: Env, sport: string, from: string, to: st
       const status = game.status && typeof game.status === "object" ? game.status as Record<string, unknown> : {};
       return { id: game.id ?? item.id, home_team: feedText(home.name ?? home.team_name, "Équipe à confirmer"), away_team: feedText(away.name ?? away.team_name, "Équipe à confirmer"), home_team_id: feedText(home.id, ""), away_team_id: feedText(away.id, ""), home_team_logo: feedText(home.logo ?? home.image, ""), away_team_logo: feedText(away.logo ?? away.image, ""), competition: feedText(league.name ?? league.title, sport), competition_id: feedText(league.id, ""), start_time: feedText(game.date ?? game.timestamp ?? item.date ?? item.event_date, ""), status: feedText(status.long ?? status.short ?? game.status ?? item.status, "scheduled"), home_score: homeScore.total ?? homeScore.points ?? homeScore.score ?? scores.home ?? item.home_score ?? null, away_score: awayScore.total ?? awayScore.points ?? awayScore.score ?? scores.away ?? item.away_score ?? null, provider: "API-SPORTS" };
     }).filter((match) => feedTeams(match).home !== "Équipe à confirmer" && feedTeams(match).away !== "Équipe à confirmer");
-    await env.CACHE.put(cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 600 }).catch(() => undefined);
+    await cachePut(env, cacheKey, JSON.stringify(matches), { expirationTtl: liveOnly ? 1200 : 600 }).catch(() => undefined);
     return matches;
   }));
   return daily.flat();
@@ -5123,7 +5157,7 @@ export class SportsScheduler extends DurableObject<Env> {
     const now = Date.now();
     const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
     const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-    const pausedUntil = Math.max(storedPause, cachedPause);
+    const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
     if (pausedUntil > now) {
       await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
       const current = await this.ctx.storage.getAlarm();
@@ -5146,7 +5180,7 @@ export class SportsScheduler extends DurableObject<Env> {
     const now = new Date();
     const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
     const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-    const pausedUntil = Math.max(storedPause, cachedPause);
+    const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
     if (pausedUntil > now.getTime()) {
       await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
       await this.ctx.storage.setAlarm(pausedUntil);
@@ -5183,7 +5217,7 @@ export class SportsScheduler extends DurableObject<Env> {
               await this.env.CACHE.delete(retryKey).catch(() => undefined);
               console.log("Completed queued Neon-only M Sports training", requestedSport);
             } catch (trainingError) {
-              await this.env.CACHE.put(retryKey, "1", { expirationTtl: 300 }).catch(() => undefined);
+              await cachePut(this.env, retryKey, "1", { expirationTtl: 300 }).catch(() => undefined);
               console.error("Queued Neon-only M Sports training failed", requestedSport, String(trainingError).slice(0, 500));
             }
             break;
@@ -5207,21 +5241,26 @@ export class SportsScheduler extends DurableObject<Env> {
           await persistFailoverState(failoverDb,mode,true);
           if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
         } catch (replayError) {
-          if (isTransientDatabaseFailure(replayError)) {
-            await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_fallback",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
+          const quotaPaused = await pauseD1ForDailyReadQuota(this.env, replayError);
+          if (quotaPaused) {
+            console.warn("Scheduled sports journal replay paused until the D1 UTC quota reset");
+          } else {
+            if (isTransientDatabaseFailure(replayError)) {
+              await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_fallback",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
+            }
+            console.warn("Scheduled sports journal replay deferred", String(replayError));
           }
-          console.warn("Scheduled sports journal replay deferred", String(replayError));
         }
       }
       const retentionKey = "sports-scheduler:notification-retention:" + now.toISOString().slice(0, 13);
       if (now.getUTCMinutes() === 0 && !(await this.env.CACHE.get(retentionKey))) {
         await expireSportNotifications(this.env);
-        await this.env.CACHE.put(retentionKey, "1", { expirationTtl: 2 * 3600 });
+        await cachePut(this.env, retentionKey, "1", { expirationTtl: 2 * 3600 });
       }
       const initialSyncKey = "sports-scheduler:initial-fixtures-v4";
       if (!(await this.env.CACHE.get(initialSyncKey))) {
         await syncScheduledFixtures(this.env);
-        await this.env.CACHE.put(initialSyncKey, "1", { expirationTtl: 7 * 86400 });
+        await cachePut(this.env, initialSyncKey, "1", { expirationTtl: 7 * 86400 });
       }
       const nativeBootstrapKey = "m-sports:training:native-v7";
       const expandedHistoryBootstrapKey = "m-sports:training:openfootball-v3-bootstrap";
@@ -5230,8 +5269,8 @@ export class SportsScheduler extends DurableObject<Env> {
       // One-time historical bootstrap for older deployments.
       if (!(await this.env.CACHE.get(nativeBootstrapKey)) || !(await this.env.CACHE.get(expandedHistoryBootstrapKey))) {
         await runMSportsTraining(this.env, undefined, Boolean(this.env.NEON_DATABASE_URL));
-        await this.env.CACHE.put(nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
-        await this.env.CACHE.put(expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        await cachePut(this.env, nativeBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+        await cachePut(this.env, expandedHistoryBootstrapKey, "1", { expirationTtl: 365 * 86400 });
       }
       // The dedicated sport profiles change Elo calibration. Rebuild the ratings
       // once from the complete local archive so production never mixes old and new
@@ -5243,9 +5282,9 @@ export class SportsScheduler extends DurableObject<Env> {
           ? await getLatestNeonTrainingRun(this.env.NEON_DATABASE_URL)
           : await this.env.DB.prepare("SELECT status FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<{status:string}>();
         if (latestTraining?.status === "completed" || latestTraining?.status === "provisional") {
-          await this.env.CACHE.put(dedicatedModelsBootstrapKey, "1", { expirationTtl: 365 * 86400 });
+          await cachePut(this.env, dedicatedModelsBootstrapKey, "1", { expirationTtl: 365 * 86400 });
         } else {
-          await this.env.CACHE.put(dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });
+          await cachePut(this.env, dedicatedModelsRetryKey, "1", { expirationTtl: 6 * 3600 });
         }
       }
       const minute = now.getUTCMinutes();
@@ -5262,13 +5301,13 @@ export class SportsScheduler extends DurableObject<Env> {
         const learningKey = "m-sports:training:daily:" + dayKey + ":" + sport;
         if (!(await this.env.CACHE.get(learningKey))) {
           await runMSportsTraining(this.env, sport);
-          await this.env.CACHE.put(learningKey, "1", { expirationTtl: 36 * 3600 });
+          await cachePut(this.env, learningKey, "1", { expirationTtl: 36 * 3600 });
         }
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
       }
     } catch (error) {
       if (await pauseD1ForDailyReadQuota(this.env, error)) {
-        const resumeAt = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
+        const resumeAt = Math.max(d1DailyQuotaPausedUntilMemory, nextUtcMidnightWithBuffer(new Date()));
         await this.ctx.storage.put("d1-daily-read-limit-paused-until", resumeAt);
         await this.ctx.storage.setAlarm(resumeAt);
       } else {
@@ -5277,7 +5316,7 @@ export class SportsScheduler extends DurableObject<Env> {
     } finally {
       const storedPause = Number(await this.ctx.storage.get<number>("d1-daily-read-limit-paused-until") ?? 0);
       const cachedPause = Number(await this.env.CACHE.get(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => "0") || "0");
-      const pausedUntil = Math.max(storedPause, cachedPause);
+      const pausedUntil = Math.max(storedPause, cachedPause, d1DailyQuotaPausedUntilMemory);
       if (pausedUntil > Date.now()) {
         await this.ctx.storage.put("d1-daily-read-limit-paused-until", pausedUntil);
         await this.ctx.storage.setAlarm(pausedUntil);

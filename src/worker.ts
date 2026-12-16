@@ -2588,6 +2588,49 @@ export default {
       }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
+    if (url.pathname === "/api/intelligence/football-predictions" && request.method === "POST") {
+      try {
+        const body = await request.json() as { matches?: Array<{ id?: string; home?: string; away?: string; kickoff?: string }> };
+        const requested = Array.isArray(body.matches) ? body.matches.slice(0, 50) : [];
+        const matches = requested.flatMap((match, index) => {
+          const home = String(match.home ?? "").trim().slice(0, 120);
+          const away = String(match.away ?? "").trim().slice(0, 120);
+          const kickoff = String(match.kickoff ?? "");
+          const at = Date.parse(kickoff);
+          if (!home || !away || teamIdentity(home) === teamIdentity(away) || !Number.isFinite(at) ||
+            at < Date.now() - 60_000 || at > Date.now() + 45 * 86400000) return [];
+          return [{ id: String(match.id ?? index), home, away, kickoff }];
+        });
+        if (!matches.length) return Response.json({ predictions: [] }, { headers: JSON_HEADERS });
+        const activeVersion = await loadActiveFootballModelVersion(env);
+        const artifact = await loadFootballBoostingArtifact(env);
+        const history = await loadFootballHistoryForTeams(env, matches.flatMap(match => [match.home, match.away]), new Date().toISOString());
+        let ratings: Array<{ team: string; rating: number; matches: number }> = [];
+        if (env.NEON_DATABASE_URL) {
+          try { ratings = await loadNeonRatings(env.NEON_DATABASE_URL, "football", 2000); }
+          catch (error) { console.warn("Football batch prediction strength features unavailable", String(error)); }
+        }
+        const predictions = matches.map(match => {
+          const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.home));
+          const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.away));
+          const probabilities = footballBoostingProbabilities(
+            artifact, history, match.home, match.away, match.kickoff,
+            homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches
+          );
+          const prediction = buildPrediction({
+            sport: "football", status: "scheduled", home_team: match.home, away_team: match.away,
+            start_time: match.kickoff, football_model_version: activeVersion,
+            football_boosting_probabilities: probabilities
+          }, "football");
+          return prediction ? { id: match.id, home: match.home, away: match.away, kickoff: match.kickoff, prediction } : null;
+        }).filter((row): row is NonNullable<typeof row> => row !== null);
+        return Response.json({ modelVersion: activeVersion, requested: matches.length, predicted: predictions.length, predictions }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Football batch CatBoost predictions unavailable", error);
+        return Response.json({ error: "Le moteur CatBoost football est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/intelligence/match-analysis" && request.method === "GET") {
       const sport = (url.searchParams.get("sport") || "").toLowerCase();
       const home = (url.searchParams.get("home") || "").trim().slice(0, 120);

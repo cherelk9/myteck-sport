@@ -136,7 +136,7 @@ function normalizeRow(sport: SportsDataHqSport, row: CsvRow, file: PackFile, row
     away = row.away_team ?? "";
     homeScore = integer(row.home_score);
     awayScore = integer(row.away_score);
-    competition = [row.league?.toUpperCase(), row.season, row.stage].filter(Boolean).join(" · ");
+    competition = [row.league?.toUpperCase(), row.season, row.stage ?? row.game_type].filter(Boolean).join(" · ");
   }
 
   home = home.trim();

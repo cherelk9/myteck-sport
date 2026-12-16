@@ -40,7 +40,7 @@ describe("M Football Dixon-Coles goal model", () => {
     expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
   });
 
-  it("keeps the football Elo fallback three-way and normalized", () => {
+  it("keeps the football historical-strength prior three-way and normalized", () => {
     const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
     expect(probabilities).toHaveLength(3);
     expect(probabilities[1]).toBeGreaterThan(0);

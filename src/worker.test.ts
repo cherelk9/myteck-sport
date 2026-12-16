@@ -82,7 +82,9 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_team: "Home FC",
       away_team: "Away FC",
       home_form: "W-W-D-W-L",
-      away_form: "L-D-L-W-L"
+      away_form: "L-D-L-W-L",
+      football_model_version: "m-football 2.0.0",
+      football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
     expect(prediction).not.toBeNull();
     expect((prediction?.home ?? 0) + (prediction?.draw ?? 0) + (prediction?.away ?? 0)).toBe(100);
@@ -98,7 +100,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect(buildPrediction({ status: "Live", home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
     expect(buildPrediction({ status: "Scheduled", home_score: 0, away_score: 0, home_form: "WWD", away_form: "LLW" }, "football")).toBeNull();
   });
-  it("publishes an upcoming football forecast when both trained Elo ratings meet the sample minimum", () => {
+  it("publishes an upcoming football forecast only when the CatBoost model output is supplied", () => {
     const prediction = buildPrediction({
       status: "Scheduled",
       home_team: "Manchester City",
@@ -107,29 +109,27 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_elo_rating: 1600,
       away_elo_rating: 1500,
       home_elo_matches: 20,
-      away_elo_matches: 15
+      away_elo_matches: 15,
+      football_model_version: "m-football 2.0.0",
+      football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
     expect(prediction).not.toBeNull();
     expect(prediction?.modelName).toBe("M Football");
+    expect(prediction?.engine).toContain("CatBoost");
   });
 
-  it("adjusts estimates when recovery and injury context is supplied", () => {
+  it("keeps calibrated CatBoost output stable against untrained heuristic overrides", () => {
     const base = {
       status: "Scheduled",
       home_team: "Home FC",
       away_team: "Away FC",
       home_form: "W-D-L-W-D",
-      away_form: "W-D-L-W-D"
+      away_form: "W-D-L-W-D",
+      football_model_version: "m-football 2.0.0",
+      football_boosting_probabilities: [0.2, 0.3, 0.5]
     };
     const baseline = buildPrediction(base, "football");
     const contextual = buildPrediction({
-      ...base,
-      home_rest_days: 7,
-      away_rest_days: 1,
-      home_injury_impact: 0,
-      away_injury_impact: 0.8
-    }, "football");
-    const weatherAdjusted = buildPrediction({
       ...base,
       home_rest_days: 7,
       away_rest_days: 1,
@@ -139,10 +139,9 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     }, "football");
     expect(baseline).not.toBeNull();
     expect(contextual).not.toBeNull();
-    expect(weatherAdjusted).not.toBeNull();
-    expect(contextual!.home).toBeGreaterThan(baseline!.home);
-    expect(weatherAdjusted!.draw).toBeGreaterThan(contextual!.draw!);
-    expect(contextual!.explanation).toContain("récupération");
+    // Never mutate already calibrated ML probabilities with untrained heuristics.
+    expect([contextual!.home, contextual!.draw, contextual!.away])
+      .toEqual([baseline!.home, baseline!.draw, baseline!.away]);
   });
 
   it("omits a draw market for sports where a draw is not a normal result", () => {
@@ -374,14 +373,16 @@ describe("M Sports cross-sport live status normalization", () => {
 });
 
 import { buildPrediction as buildNativePrediction } from "./predictions";
-describe("M Sports native Elo prediction path", () => {
-  it("uses trained ratings without requiring the external AI or provider form feed", () => {
+describe("M Sports native CatBoost prediction path", () => {
+  it("uses trained CatBoost probabilities without requiring external AI or provider form feeds", () => {
     const result = buildNativePrediction({
       status: "Scheduled", home_team: "Home FC", away_team: "Away FC",
       home_elo_rating: 1660, away_elo_rating: 1480,
-      home_elo_matches: 18, away_elo_matches: 15
+      home_elo_matches: 18, away_elo_matches: 15,
+      football_model_version: "m-football 2.0.0",
+      football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
-    expect(result?.engine).toBe("M Football · Elo dédié");
+    expect(result?.engine).toBe("M Football · Ensemble CatBoost multi-modèles calibré");
     expect(result?.modelId).toBe("m-football");
     expect(result?.sampleSize).toBe(15);
     expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);

@@ -518,6 +518,26 @@ function footballBoostingProbabilities(
   return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
 }
 
+async function loadFootballHistoryForTeams(
+  env: Env,
+  teams: string[],
+  before: string
+): Promise<HistoricalTeamMatch[]> {
+  if (!env.NEON_DATABASE_URL || !teams.length) return [];
+  const teamKeys = [...new Set(teams.map(name => name.toLowerCase()
+    .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, "")))].filter(Boolean);
+  if (!teamKeys.length) return [];
+  const db = neon(env.NEON_DATABASE_URL);
+  const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+  const normalizedAway = "regexp_replace(regexp_replace(lower(away_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+  return await db`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+    FROM m_sports_training_fixtures
+    WHERE sport = 'football' AND starts_at < ${before}
+      AND (${db.unsafe(normalizedHome)} = ANY(${teamKeys}) OR ${db.unsafe(normalizedAway)} = ANY(${teamKeys}))
+    ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
+}
+
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
   const cacheKey = "m-sports:football:active-model-version:v1";
   const cached = await env.CACHE.get(cacheKey);
@@ -877,12 +897,24 @@ export default {
           let answer = "";
           if (namedTeams.length >= 2 && /pronostic|analyse|comparer|comparaison|contre|vs|match/i.test(question)) {
             const home = namedTeams[0], away = namedTeams[1];
-            const prediction = buildPrediction({status:"Scheduled",home_team:home.team_name,away_team:away.team_name,home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches},localSport);
+            const activeFootballModelVersion = localSport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+            const footballArtifact = localSport === "football" ? await loadFootballBoostingArtifact(env) : null;
+            const footballHistory = localSport === "football"
+              ? await loadFootballHistoryForTeams(env, [home.team_name, away.team_name], new Date().toISOString()) : [];
+            const boostingProbabilities = localSport === "football"
+              ? footballBoostingProbabilities(footballArtifact, footballHistory, home.team_name, away.team_name,
+                  new Date(Date.now() + 86400000).toISOString(), home.rating, away.rating, home.matches, away.matches)
+              : null;
+            const prediction = buildPrediction({
+              status:"Scheduled",home_team:home.team_name,away_team:away.team_name,
+              home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches,
+              football_model_version:activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities
+            },localSport);
             answer = prediction
-              ? "**" + modelProfile.name + " · Elo dédié**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
-              : "J'ai retrouvé les deux équipes dans le modèle, mais leur historique est encore trop limité pour publier des probabilités responsables.";
+              ? "**" + modelProfile.name + " · " + prediction.engine + "**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
+              : "J'ai retrouvé les deux équipes, mais le modèle de pronostics football n'a pas encore chargé un artefact CatBoost validé ou leur historique pré-match est insuffisant. Aucun pronostic Elo de remplacement n'est affiché.";
           } else if (namedTeams.length) {
-            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par "+modelProfile.name+" à partir des résultats terminés enregistrés.";
+            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · force historique "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nCes notes historiques servent de variables complémentaires ; les pronostics football sont calculés par l'ensemble CatBoost.";
           } else {
             const top = localRatingRows.slice(0,10);
             let modelStateRows: Array<{state_key:string;state_value:string}> = [];
@@ -919,7 +951,7 @@ export default {
               const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
               trainingTotal = Number(legacyCount?.total ?? 0);
             }
-            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" Elo · "+row.matches+" matchs").join("\n");
+            answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(rawValidation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(state.trained_at||"non communiqué")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" indice de force · "+row.matches+" matchs").join("\n");
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }
@@ -993,7 +1025,7 @@ export default {
             homeRating = findRating(matchData.homeTeam);
             awayRating = findRating(matchData.awayTeam);
           } catch (neonError) {
-            console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
+            console.warn("Optional Neon historical-strength feature unavailable; using D1 and recent form", String(neonError));
           }
         }
         let footballBoostingHistory: HistoricalTeamMatch[] = [];
@@ -1085,10 +1117,10 @@ export default {
         const live = isLiveMatch({status:matchData.status});
         const finished = isFinishedMatch({status:matchData.status});
         const answer = live
-          ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les notes Elo restent disponibles pour l'analyse de force, mais aucune probabilité de résultat en cours n'est inventée."
+          ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les indices de force historiques restent disponibles comme variables complémentaires, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
-            ? "### Analyse " + modelProfile.name + " · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "Elo domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), Elo extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs)." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
-            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque des notes Elo avec un historique suffisant ou au moins trois résultats récents par équipe. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
+            ? "### Analyse " + modelProfile.name + " · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "indice de force domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs), utilisé comme variable complémentaire." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
+            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque un historique pré-match suffisant pour le modèle CatBoost. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
@@ -1758,7 +1790,7 @@ export default {
         const publicPicks=enrichedPicks.map(({homeTeam:_home,awayTeam:_away,providerFixtureId:_fixtureId,fixtureProvider:_fixtureProvider,outcome:_outcome,drawExpected:_drawExpected,...p})=>p);
         const pickByFixtureId=new Map(publicPicks.map(p=>[p.id,p]));
         const marketMatches=candidates.map(f=>{const pick=pickByFixtureId.get(f.id);return {id:f.id,sport,game:f.home_team+" – "+f.away_team,homeTeam:f.home_team,awayTeam:f.away_team,gameTimeUtc:f.start_time,competition:f.competition||"Compétition non précisée",providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,modelled:predictedIds.has(f.id),modelProbabilityPct:pick?.modelProbabilityPct??null,fairOdds:pick?.fairOdds??null,confidence:pick?.confidence??"insuffisante",verdict:pick?.verdict??"Historique insuffisant pour une probabilité fiable.",marketProbabilities:pick?.marketProbabilities??null,bookmakerOdds:pick?.bookmakerOdds??null,bookmakerName:pick?.bookmakerName??null};});
-        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · modèle Elo entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),oddsPapiConfigured:Boolean(env.ODDSPAPI_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!=null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,marketMatches,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
+        const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · ensemble CatBoost multi-classes entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),oddsPapiConfigured:Boolean(env.ODDSPAPI_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!=null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,marketMatches,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
          await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
       }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
     }
@@ -2524,7 +2556,23 @@ export default {
         let homeWins=0,draws=0,awayWins=0,scoreSum=0;
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
-        const modelPredictions=future.flatMap(row=>{const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);const prediction=buildPrediction({home_team:row.home,away_team:row.away,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches},row.sport);if(!prediction)return[];return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];}).slice(0,12);
+        const insightFootballVersion=sport==="football"?await loadActiveFootballModelVersion(env):undefined;
+        const insightFootballArtifact=sport==="football"?await loadFootballBoostingArtifact(env):null;
+        const insightFootballHistory=sport==="football"
+          ? await loadFootballHistoryForTeams(env,future.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
+        const modelPredictions=future.flatMap(row=>{
+          const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
+          const boostingProbabilities=sport==="football"
+            ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
+                h?.rating,a?.rating,h?.matches,a?.matches) : null;
+          const prediction=buildPrediction({
+            home_team:row.home,away_team:row.away,
+            home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
+            football_model_version:insightFootballVersion,football_boosting_probabilities:boostingProbabilities
+          },row.sport);
+          if(!prediction)return[];
+          return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];
+        }).slice(0,12);
         const state=Object.fromEntries(modelStateRows.map(row=>[row.key,row.value]));
         let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const rawSelectedValidation=sport==="all"?null:validationBySport[sport]||null;
@@ -2588,6 +2636,13 @@ export default {
           WHERE sport = ${sport} AND (lower(team_name) = lower(${home}) OR lower(team_name) = lower(${away}))` as unknown as Array<{team:string;rating:number;matches:number}>;
         const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(home));
         const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(away));
+        const activeFootballModelVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+        const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
+        const boostingProbabilities = sport === "football"
+          ? footballBoostingProbabilities(footballArtifact,historical,home,away,before,
+              homeRating ? Number(homeRating.rating) : undefined,awayRating ? Number(awayRating.rating) : undefined,
+              homeRating ? Number(homeRating.matches) : undefined,awayRating ? Number(awayRating.matches) : undefined)
+          : null;
         const prediction = homeFeatures && awayFeatures ? buildPrediction({
           home_team: home, away_team: away, status: "scheduled", start_time: before,
           home_form: formFor(home), away_form: formFor(away),
@@ -2595,6 +2650,7 @@ export default {
           away_elo_rating: awayRating ? Number(awayRating.rating) : undefined,
           home_elo_matches: homeRating ? Number(homeRating.matches) : undefined,
           away_elo_matches: awayRating ? Number(awayRating.matches) : undefined,
+          football_model_version: activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities,
           home_performance_adjustment: teamFeatureRatingAdjustment(homeFeatures),
           away_performance_adjustment: teamFeatureRatingAdjustment(awayFeatures)
         }, sport) : null;
@@ -2607,7 +2663,8 @@ export default {
         const warnings = [];
         if (minCount < 3) warnings.push("Moins de trois résultats historiques pour au moins une équipe.");
         if (freshnessDays !== null && freshnessDays > 365) warnings.push("Les dernières données disponibles sont anciennes.");
-        if (!homeRating || !awayRating) warnings.push("Notes Elo complètes indisponibles : la forme récente sert de solution de repli.");
+        if (sport !== "football" && (!homeRating || !awayRating)) warnings.push("Notes de force historiques indisponibles : la forme récente sert de solution de repli.");
+        if (sport === "football" && !prediction) warnings.push("Le modèle CatBoost football n'a pas produit de sortie validée pour cette rencontre ; aucun pronostic Elo de substitution n'est affiché.");
         if (competition && !useCompetitionHistory) warnings.push("Historique spécifique à cette compétition trop limité ; les résultats de l’équipe toutes compétitions confondues sont utilisés.");
         return Response.json({
           sport, model: profile.name, modelVersion: profile.version, home, away, competition, startsAt: before,
@@ -2670,7 +2727,7 @@ export default {
             model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
             modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
             modelVersion: profile?.version || (allSports ? "multi" : "1.2.0"),
-            algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique"),
+            algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Ensemble CatBoost football multi-classes calibré"),
             status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
             sampleCount, trainCount, validationCount,
             accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
@@ -2688,7 +2745,7 @@ export default {
             latestRun, recentRuns, trainingDataBySport: overview.trainingDataBySport,
             contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
-            activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+            activeFactors: ["force historique pré-match (variable complémentaire)", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
             bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
@@ -2746,7 +2803,7 @@ export default {
           model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
           modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
           modelVersion: profile?.version || (allSports ? "multi" : "1.1.2"),
-          algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Elo adaptatif conservateur · apprentissage chronologique"),
+          algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Ensemble CatBoost football multi-classes calibré"),
           status: allSports ? "multisport" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
           sampleCount,
           trainCount,
@@ -2768,7 +2825,7 @@ export default {
           trainingDataBySport,
           contextualSamples: allSports ? null : Number(keyFor("contextual_samples") || 0),
           featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
-          activeFactors: ["force historique Elo", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+          activeFactors: ["force historique pré-match (variable complémentaire)", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
           bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
@@ -3594,21 +3651,28 @@ async function generateDailyAnalyses(env: Env) {
       }
       const ratingRows = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1500").bind(sport).all<{team_name:string;rating:number;matches:number}>();
       const ratingFor = (name:string) => (ratingRows.results ?? []).find(row => teamIdentity(row.team_name) === teamIdentity(name));
+      const dailyFootballVersion = sport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+      const dailyFootballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
+      const dailyFootballHistory = sport === "football"
+        ? await loadFootballHistoryForTeams(env,upcoming.flatMap(match=>{const t=feedTeams(match);return [t.home,t.away];}),new Date().toISOString()) : [];
       const reports = upcoming.map(match => {
         const teams = feedTeams(match), home = ratingFor(teams.home), away = ratingFor(teams.away);
+        const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
+        const boostingProbabilities = sport === "football"
+          ? footballBoostingProbabilities(dailyFootballArtifact,dailyFootballHistory,teams.home,teams.away,kickoff,
+              home?.rating,away?.rating,home?.matches,away?.matches) : null;
         const prediction = buildPrediction({
           ...match, sport, home_team: teams.home, away_team: teams.away,
           home_elo_rating: home?.rating, away_elo_rating: away?.rating,
-          home_elo_matches: home?.matches, away_elo_matches: away?.matches
+          home_elo_matches: home?.matches, away_elo_matches: away?.matches,
+          football_model_version:dailyFootballVersion,football_boosting_probabilities:boostingProbabilities
         }, sport);
         const competition = feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée");
-        const kickoff = feedText(match.start_time ?? match.date ?? match.dateEvent ?? match.time, "Horaire non communiqué");
-        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nHistorique Elo insuffisant pour produire une probabilité fiable. M Sports conserve la rencontre en observation.";
-        return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports Elo : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
+        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nLe modèle football CatBoost ne dispose pas encore d'un artefact validé ou d'un historique pré-match suffisant. La rencontre reste en observation ; aucun pronostic Elo de substitution n'est publié.";
+        return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports CatBoost : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
       });
       const analysis = "# Rapport M Sports · " + sport.toUpperCase() + "\nDate : " + analysisDate + "\n\n" + reports.join("\n\n") + "\n\nCes estimations proviennent du modèle interne entraîné sur les résultats historiques disponibles. Elles sont expérimentales, non garanties et ne constituent pas un conseil de pari.";
-      const model = "M Sports local Elo";
-
+      const model = sport === "football" ? "M Sports CatBoost multi-modèles" : "M Sports local";
       if (!analysis.trim()) {
         await persistDailyAnalysis(env,{id:crypto.randomUUID(),analysisDate,sport,provider:analysisProvider,matchCount:0,analysisText:"M SPORT n'a pas renvoyé d'analyse exploitable aujourd'hui.",generatedAt:new Date().toISOString()});
         continue;

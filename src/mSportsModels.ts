@@ -21,7 +21,7 @@ export type SportModelProfile = {
 export const SPORT_MODEL_REGISTRY: Record<string, SportModelProfile> = {
   football: {
     sport: "football", id: "m-football", name: "M Football",
-    algorithm: "Ensemble CatBoost multi-classes calibré + prior Elo + forme, buts, rythme et splits domicile/extérieur",
+    algorithm: "Ensemble CatBoost multi-classes calibré sur 32 variables pré-match : forme, buts, rythme, force historique et splits domicile/extérieur (indice de force en variable complémentaire uniquement)",
     version: "2.0.0", homeAdvantage: 45, kFactor: 20, minimumTeamMatches: 3, priorMatches: 8, calibrationTemperature: 1,
     drawBase: 0.32, drawCap: 0.35, drawDecay: 650
   },

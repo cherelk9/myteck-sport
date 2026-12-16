@@ -50,7 +50,11 @@ describe("sport-specific model inference", () => {
         home_elo_rating: 1540,
         away_elo_rating: 1460,
         home_elo_matches: 12,
-        away_elo_matches: 12
+        away_elo_matches: 12,
+        ...(sport === "football" ? {
+          football_model_version: "m-football 2.0.0",
+          football_boosting_probabilities: [0.25, 0.25, 0.5]
+        } : {})
       }, sport);
       expect(prediction, sport).not.toBeNull();
       expect(prediction?.modelId).toBe(profile.id);

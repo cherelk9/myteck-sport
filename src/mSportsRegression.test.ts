@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainEloModel, eloOutcomeProbabilities, legacyFootballEloProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
 import { neonPromotionDecision } from "./neonSportsLearning";
@@ -32,42 +32,29 @@ describe("M Sports training data integrity", () => {
 });
 
 describe("M Sports confidence and current-season context", () => {
-  it("never labels a prediction high-confidence from team match count alone", () => {
+  it("refuses football prediction when the CatBoost artifact is not supplied", () => {
     const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362}, "football");
-    expect(prediction).not.toBeNull();
-    expect(prediction!.confidence).toBe("modérée");
-    expect(prediction!.explanation).toContain("aucune validation indépendante");
+    expect(prediction).toBeNull();
   });
 
-  it("requires independent holdout evidence before allowing high confidence", () => {
-    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_brier_score:0.48}, "football");
+  it("requires independent holdout evidence before allowing high confidence with CatBoost", () => {
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,football_model_version:"m-football 2.0.0",football_boosting_probabilities:[0.2,0.3,0.5],model_validation_ready:true,model_validation_sample_count:150,model_validation_accuracy_pct:63,model_validation_baseline_accuracy_pct:51,model_validation_brier_score:0.48}, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.confidence).toBe("bonne");
     expect(prediction!.explanation).toContain("Validation indépendante");
   });
 
   it("includes the current season phase when a fixture date is available", () => {
-    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",date:"2026-12-20",home_elo_rating:1600,away_elo_rating:1550,home_elo_matches:20,away_elo_matches:20}, "football");
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",date:"2099-12-20",home_elo_rating:1600,away_elo_rating:1550,home_elo_matches:20,away_elo_matches:20,football_model_version:"m-football 2.0.0",football_boosting_probabilities:[0.2,0.3,0.5]}, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.explanation).toContain("Phase de saison :");
   });
 });
 
-describe("M Sports form-only prediction calibration", () => {
-  it("uses recent form once instead of counting the same form signal twice", () => {
-    const match = {
-      status: "Scheduled",
-      home_team: "Home FC",
-      away_team: "Away FC",
-      home_form: "WWWWW",
-      away_form: "LLLLL"
-    };
-    const prediction = buildPrediction(match, "football");
-    expect(prediction).not.toBeNull();
-    const expected = legacyFootballEloProbabilities(250, 0);
-    expect(Math.abs(prediction!.home - expected[0] * 100)).toBeLessThanOrEqual(1);
-    expect(Math.abs(prediction!.draw! - expected[1] * 100)).toBeLessThanOrEqual(1);
-    expect(Math.abs(prediction!.away - expected[2] * 100)).toBeLessThanOrEqual(1);
+describe("M Football no-Elo-fallback policy", () => {
+  it("does not publish a football forecast from form or Elo alone", () => {
+    const match = { status: "Scheduled", home_team: "Home FC", away_team: "Away FC", home_form: "WWWWW", away_form: "LLLLL" };
+    expect(buildPrediction(match, "football")).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningF
 import { buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm } from "./schedulerAlarmPolicy";
+import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -4836,15 +4836,6 @@ async function verifyBusinessReconciliation(env: Env): Promise<boolean> {
   return keys.every(key => Number(d1[key] ?? -1) === Number(neonRows[0][key] ?? -2));
 }
 
-function isD1DailyReadLimitError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return /D1_ERROR.*daily row read limit|exceeded D1's free tier daily row read limit|daily row read limit/i.test(message);
-}
-
-function nextUtcMidnightWithBuffer(now = new Date()): number {
-  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) + 30_000;
-}
-
 export class SportsScheduler extends DurableObject<Env> {
   async start(): Promise<number> {
     const now = Date.now();
@@ -4987,7 +4978,7 @@ export class SportsScheduler extends DurableObject<Env> {
       }
     } catch (error) {
       if (isD1DailyReadLimitError(error)) {
-        const resumeAt = nextUtcMidnightWithBuffer();
+        const resumeAt = nextUtcMidnightWithBuffer(new Date());
         await this.ctx.storage.put("d1-daily-read-limit-paused-until", resumeAt);
         await this.ctx.storage.setAlarm(resumeAt);
         console.warn("D1 daily read quota exhausted; pausing D1-dependent scheduler work until the UTC quota reset", new Date(resumeAt).toISOString());

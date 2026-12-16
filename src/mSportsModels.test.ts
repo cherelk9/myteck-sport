@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, SUPPORTED_PREDICTION_SPORTS, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 
+const VALIDATION_TEST_CONTEXT = {
+  model_validation_ready: true,
+  model_validation_sample_count: 500,
+  model_validation_accuracy_pct: 60,
+  model_validation_baseline_accuracy_pct: 50,
+  model_validation_balanced_accuracy_pct: 60,
+  model_validation_baseline_balanced_accuracy_pct: 50,
+  model_validation_brier_score: 0.5
+};
+
 describe("isolated sport model registry", () => {
   it("provides a distinct identity and calibration for every trained discipline", () => {
     const models = Object.values(SPORT_MODEL_REGISTRY);
@@ -60,7 +70,7 @@ describe("sport-specific model inference", () => {
         away_elo_rating: 1460,
         home_elo_matches: 12,
         away_elo_matches: 12,
-        model_validation_ready: true,
+        ...VALIDATION_TEST_CONTEXT,
         ...(sport === "football" ? {
           football_model_version: "m-football 2.0.0",
           football_boosting_probabilities: [0.25, 0.25, 0.5]
@@ -78,7 +88,7 @@ describe("sport-specific model inference", () => {
       status: "Scheduled", home_team: "Home", away_team: "Away",
       home_elo_rating: 1500, away_elo_rating: 1500,
       home_elo_matches: 12, away_elo_matches: 12,
-      model_validation_ready: true
+      ...VALIDATION_TEST_CONTEXT
     }, "basketball");
     expect(prediction?.modelId).toBe("m-basketball");
     expect(prediction?.modelName).toBe("M Basketball");

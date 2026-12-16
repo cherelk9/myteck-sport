@@ -514,7 +514,7 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
     return footballBoostingArtifactMemory.artifact;
   }
   const cacheKey = "m-sports:football:boosting-artifact:v2";
-  const cached = await env.CACHE.get(cacheKey);
+  const cached = await env.CACHE.get(cacheKey).catch(() => null);
   if (cached) {
     try {
       const artifact = JSON.parse(cached) as FootballBoostingArtifact;

@@ -27,8 +27,9 @@ describe("M Sports bookmaker market model", () => {
       {name:"Full Time Result",values:[{label:"Home",odd:1.36},{label:"Draw",odd:6.21},{label:"Away",odd:8.25}]}
     ],{home:58,draw:23,away:19},null,{home:"Bayern Munich",away:"Werder Bremen"});
     expect(result[0].values.every(value=>value.modelProbabilityPct!==null)).toBe(true);
+    expect(result[0].values.map(value=>value.modelProbabilityPct)).toEqual([58,23,19]);
     expect(result[0].values.reduce((sum,value)=>sum+(value.modelProbabilityPct??0),0)).toBeCloseTo(100,1);
-    expect(result[0].values[0].modelProbabilityPct).toBeGreaterThan(result[0].values[1].modelProbabilityPct!);
+    expect(result[0].values.every(value=>value.modelMethod==="M Sports · CatBoost multi-modèles calibré")).toBe(true);
   });
 
   it("does not publish estimates for half-time, corners, cards or unsupported selections", () => {

@@ -938,16 +938,25 @@ export default {
         if (env.NEON_DATABASE_URL && matchData.startTime) {
           try {
             const sql = neon(env.NEON_DATABASE_URL);
+            // Match normalized team names, not only exact provider labels.
+            // This keeps history available when one source says "Club X FC"
+            // and another says "Club X", while retaining the sport/time filters.
+            const normalizedSqlName = (column: string) =>
+              `regexp_replace(regexp_replace(lower(${column}), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')`;
+            const homeName = matchData.homeTeam.toLowerCase().replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const awayName = matchData.awayTeam.toLowerCase().replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ").replace(/[^a-z0-9]+/g, "");
+            const homeColumn = normalizedSqlName("home_team");
+            const awayColumn = normalizedSqlName("away_team");
             const [homeHistory, awayHistory] = await Promise.all([
               sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
                 FROM m_sports_training_fixtures
                 WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
-                  AND (lower(home_team) = lower(${matchData.homeTeam}) OR lower(away_team) = lower(${matchData.homeTeam}))
+                  AND (${sql.unsafe(homeColumn)} = ${homeName} OR ${sql.unsafe(awayColumn)} = ${homeName})
                 ORDER BY starts_at DESC LIMIT 150`,
               sql`SELECT sport, home_team, away_team, home_score, away_score, starts_at
                 FROM m_sports_training_fixtures
                 WHERE sport = ${matchData.sport} AND starts_at < ${matchData.startTime}
-                  AND (lower(home_team) = lower(${matchData.awayTeam}) OR lower(away_team) = lower(${matchData.awayTeam}))
+                  AND (${sql.unsafe(homeColumn)} = ${awayName} OR ${sql.unsafe(awayColumn)} = ${awayName})
                 ORDER BY starts_at DESC LIMIT 150`
             ]);
             const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];

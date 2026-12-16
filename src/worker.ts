@@ -12,7 +12,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
-import { deriveTeamMatchFeatures, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
+import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
 import { fetchSportsDataHqTrainingHistory } from "./sportsDataHq";
@@ -1012,7 +1012,9 @@ export default {
               ? footballBoostingProbabilities(footballArtifact, footballHistory, home.team_name, away.team_name,
                   new Date(Date.now() + 86400000).toISOString(), home.rating, away.rating, home.matches, away.matches)
               : null;
+            const validationContext = await loadSportPredictionValidation(env, localSport);
             const prediction = buildPrediction({
+              ...validationContext,
               status:"Scheduled",home_team:home.team_name,away_team:away.team_name,
               home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches,
               football_model_version:activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities
@@ -2690,12 +2692,16 @@ export default {
         const insightFootballHistory=sport==="football"
           ? await loadFootballHistoryForTeams(env,future.slice(0,12).flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
         const insightFootballHistoryIndex=sport==="football" ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
+        const insightSports = [...new Set(future.slice(0,12).map(row=>row.sport))];
+        const insightValidationEntries = await Promise.all(insightSports.map(async key => [key, await loadSportPredictionValidation(env, key)] as const));
+        const insightValidationBySport = new Map(insightValidationEntries);
         const modelPredictions=future.slice(0,12).flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
           const boostingProbabilities=sport==="football"
             ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
                 h?.rating,a?.rating,h?.matches,a?.matches,insightFootballHistoryIndex) : null;
           const prediction=buildPrediction({
+            ...(insightValidationBySport.get(row.sport) ?? { model_validation_ready: false }),
             home_team:row.home,away_team:row.away,
             home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:insightFootballVersion,football_boosting_probabilities:boostingProbabilities
@@ -2748,6 +2754,7 @@ export default {
           try { ratings = await loadNeonRatings(env.NEON_DATABASE_URL, "football", 2000); }
           catch (error) { console.warn("Football batch prediction strength features unavailable", String(error)); }
         }
+        const validationContext = await loadSportPredictionValidation(env, "football");
         const predictions = matches.map(match => {
           const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.home));
           const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(match.away));
@@ -2757,6 +2764,7 @@ export default {
             historyIndex
           );
           const prediction = buildPrediction({
+            ...validationContext,
             sport: "football", status: "scheduled", home_team: match.home, away_team: match.away,
             start_time: match.kickoff, football_model_version: activeVersion,
             football_boosting_probabilities: probabilities
@@ -2825,7 +2833,9 @@ export default {
               homeRating ? Number(homeRating.rating) : undefined,awayRating ? Number(awayRating.rating) : undefined,
               homeRating ? Number(homeRating.matches) : undefined,awayRating ? Number(awayRating.matches) : undefined)
           : null;
+        const validationContext = await loadSportPredictionValidation(env, sport);
         const prediction = homeFeatures && awayFeatures ? buildPrediction({
+          ...validationContext,
           home_team: home, away_team: away, status: "scheduled", start_time: before,
           home_form: formFor(home), away_form: formFor(away),
           home_elo_rating: homeRating ? Number(homeRating.rating) : undefined,

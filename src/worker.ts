@@ -2554,7 +2554,7 @@ export default {
           && Math.abs(Date.parse(String(row.startsAt)) - kickoff) <= 36 * 3600000
         ) ?? null;
         const predictionRows = predictions.filter(row => {
-          const [predictionHome, predictionAway] = String(row.game || "").split(/\\s+[–—-]\\s+/);
+          const [predictionHome, predictionAway] = String(row.game || "").split(/\s+[–—-]\s+/);
           return predictionHome && predictionAway
             && oddsTeamNamesMatch(predictionHome, home) && oddsTeamNamesMatch(predictionAway, away);
         });

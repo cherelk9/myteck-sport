@@ -1717,11 +1717,20 @@ export default {
         let footballGoalHistory: HistoricalTeamMatch[] = [];
         if (sport === "football" && env.NEON_DATABASE_URL && candidates.length) {
           try {
-            const normalizeTeamKey = (name: string) => name.toLowerCase()
-              .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
-              .replace(/[^a-z0-9]+/g, "");
-            const teamKeys = [...new Set(candidates.flatMap(f => [f.home_team, f.away_team])
-              .map(normalizeTeamKey).filter(name => name.length >= 3))].slice(0, 700);
+            const historyAliases: Record<string, string[]> = {
+              manchestercity: ["mancity"], manchesterunited: ["manutd", "manunited"],
+              barcelona: ["barca"], parissaintgermain: ["psg", "parissg"],
+              bayernmunich: ["bayern"], borussiadortmund: ["dortmund"],
+              bayerleverkusen: ["leverkusen"], juventus: ["juve"],
+              acmilan: ["milan"], intermilan: ["inter", "internazionale"],
+              tottenhamhotspur: ["tottenham"], newcastleunited: ["newcastle"],
+              sportingcp: ["sportinglisbon"], marseille: ["olympiquemarseille"],
+              lyon: ["olympiquelyonnais"]
+            };
+            const teamKeys = [...new Set(candidates.flatMap(f => [f.home_team, f.away_team]).flatMap(name => {
+              const canonical = teamIdentity(name).replace(/[^a-z0-9]+/g, "");
+              return [canonical, ...(historyAliases[canonical] ?? [])];
+            }).filter(name => name.length >= 3))].slice(0, 700);
             if (teamKeys.length) {
               const db = neon(env.NEON_DATABASE_URL);
               const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
@@ -1736,8 +1745,11 @@ export default {
             if (!isTransientDatabaseFailure(historyError)) console.warn("Football venue-goal history unavailable for upcoming predictions", String(historyError));
           }
         }
+        const footballHistoryIndex = buildFootballBoostingHistoryIndex(footballGoalHistory);
+        const teamFeatureIndex = buildTeamMatchFeatureIndex(footballGoalHistory);
         const venueFeature = (name: string, venue: "home" | "away", kickoff: string) =>
-          footballGoalHistory.length ? deriveTeamMatchFeatures(footballGoalHistory, name, venue, kickoff) : null;
+          footballGoalHistory.length ? deriveTeamMatchFeaturesFromIndex(teamFeatureIndex, name, venue, kickoff) : null;
+        const validationContext = await loadSportPredictionValidation(env, sport);
         const shrinkVenueRate = (average: number, count: number, prior: number) =>
           (average * count + prior * 5) / (count + 5);
         const activeFootballModelVersion = sport === "football"
@@ -1749,9 +1761,10 @@ export default {
           const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
           const boostingProbabilities = sport === "football"
             ? footballBoostingProbabilities(footballArtifact, footballGoalHistory, f.home_team, f.away_team, f.start_time,
-                h?.rating, a?.rating, h?.matches, a?.matches)
+                h?.rating, a?.rating, h?.matches, a?.matches, footballHistoryIndex)
             : null;
           const prediction=buildPrediction({
+            ...validationContext,
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:activeFootballModelVersion,
             football_boosting_probabilities:boostingProbabilities,

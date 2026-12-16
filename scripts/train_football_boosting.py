@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import psycopg
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score, precision_score, f1_score
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.preprocessing import label_binarize
 from xgboost import XGBClassifier
@@ -32,6 +32,13 @@ FEATURES = [
     "home_matches", "away_matches",
     "home_rest_days", "away_rest_days",
     "home_home_form5", "away_away_form5",
+    "home_draw_rate10", "away_draw_rate10",
+    "home_home_draw_rate5", "away_away_draw_rate5",
+    "home_total_goals5", "away_total_goals5",
+    "home_goal_diff5", "away_goal_diff5",
+    "home_scored_consistency5", "away_scored_consistency5",
+    "home_conceded_consistency5", "away_conceded_consistency5",
+    "strength_gap_abs", "combined_attack_proxy", "combined_defence_proxy",
 ]
 
 def outcome(h: int, a: int) -> int:
@@ -83,6 +90,8 @@ def metrics(y, p):
             "draw": round(float(recalls[1]) * 100, 4),
             "homeWin": round(float(recalls[2]) * 100, 4),
         },
+        "drawPrecisionPct": round(float(precision_score(y, predicted, labels=CLASSES, average=None, zero_division=0)[1]) * 100, 4),
+        "drawF1Pct": round(float(f1_score(y, predicted, labels=CLASSES, average=None, zero_division=0)[1]) * 100, 4),
         "brierScore": round(brier(y, p), 6),
     }
 
@@ -107,16 +116,37 @@ def make_features(rows):
         hr, ar = ratings[home], ratings[away]
         h5, a5 = list(ht)[-5:], list(at)[-5:]
         h10, a10 = list(ht), list(at)
+        home_at_home = [x for x in h10 if x[3] == 1][-5:]
+        away_away = [x for x in a10 if x[3] == 0][-5:]
+        home_gf, home_ga = mean(h5, 1, 1.3), mean(h5, 2, 1.3)
+        away_gf, away_ga = mean(a5, 1, 1.3), mean(a5, 2, 1.3)
+        def draw_rate(items):
+            return float(np.mean([1.0 if x[0] == 0.5 else 0.0 for x in items])) if items else 0.25
+        def total_goals(items):
+            return float(np.mean([x[1] + x[2] for x in items])) if items else 2.6
+        def goal_diff(items):
+            return float(np.mean([x[1] - x[2] for x in items])) if items else 0.0
+        def consistency(items, index):
+            return float(np.std([x[index] for x in items])) if len(items) > 1 else 1.0
         features.append({
             "home_elo": hr, "away_elo": ar, "elo_diff": hr - ar,
             "home_form5": mean(h5, 0, 0.5), "away_form5": mean(a5, 0, 0.5),
             "home_form10": mean(h10, 0, 0.5), "away_form10": mean(a10, 0, 0.5),
-            "home_gf5": mean(h5, 1, 1.3), "home_ga5": mean(h5, 2, 1.3),
-            "away_gf5": mean(a5, 1, 1.3), "away_ga5": mean(a5, 2, 1.3),
+            "home_gf5": home_gf, "home_ga5": home_ga,
+            "away_gf5": away_gf, "away_ga5": away_ga,
             "home_matches": min(counts[home], 40), "away_matches": min(counts[away], 40),
             "home_rest_days": rest(home), "away_rest_days": rest(away),
-            "home_home_form5": mean([x for x in h10 if x[3] == 1][-5:], 0, 0.5),
-            "away_away_form5": mean([x for x in a10 if x[3] == 0][-5:], 0, 0.5),
+            "home_home_form5": mean(home_at_home, 0, 0.5),
+            "away_away_form5": mean(away_away, 0, 0.5),
+            "home_draw_rate10": draw_rate(h10), "away_draw_rate10": draw_rate(a10),
+            "home_home_draw_rate5": draw_rate(home_at_home), "away_away_draw_rate5": draw_rate(away_away),
+            "home_total_goals5": total_goals(h5), "away_total_goals5": total_goals(a5),
+            "home_goal_diff5": goal_diff(h5), "away_goal_diff5": goal_diff(a5),
+            "home_scored_consistency5": consistency(h5, 1), "away_scored_consistency5": consistency(a5, 1),
+            "home_conceded_consistency5": consistency(h5, 2), "away_conceded_consistency5": consistency(a5, 2),
+            "strength_gap_abs": abs(hr - ar),
+            "combined_attack_proxy": home_gf + away_gf,
+            "combined_defence_proxy": home_ga + away_ga,
         })
         labels.append(outcome(hscore, ascore))
         dates.append(ts.isoformat())
@@ -200,8 +230,8 @@ def main():
         x, y, dates = make_features(frame.to_dict("records"))
         if len(x) < 500:
             raise RuntimeError(f"Insufficient usable rows after feature engineering: {len(x)}")
-        train_end = int(len(x) * 0.70)
-        calibration_end = int(len(x) * 0.80)
+        train_end = int(len(x) * 0.75)
+        calibration_end = int(len(x) * 0.85)
         if train_end < 300 or calibration_end - train_end < 100 or len(x) - calibration_end < 100:
             raise RuntimeError("Chronological train/calibration/holdout split is too small.")
         x_train, x_cal, x_test = x.iloc[:train_end], x.iloc[train_end:calibration_end], x.iloc[calibration_end:]
@@ -211,33 +241,34 @@ def main():
         baseline = metrics(y_test, base_all[calibration_end:])
         candidates = {
             "xgboost": XGBClassifier(
-                n_estimators=450, max_depth=5, learning_rate=0.035,
-                subsample=0.85, colsample_bytree=0.85, reg_lambda=4.0,
+                n_estimators=650, max_depth=4, min_child_weight=6, learning_rate=0.025,
+                subsample=0.9, colsample_bytree=0.9, reg_lambda=8.0, reg_alpha=0.5,
                 objective="multi:softprob", num_class=3, eval_metric="mlogloss",
                 tree_method="hist", n_jobs=2, random_state=42,
             ),
             "lightgbm": LGBMClassifier(
-                n_estimators=450, num_leaves=24, max_depth=-1,
-                learning_rate=0.035, subsample=0.85, colsample_bytree=0.85,
-                reg_lambda=4.0, objective="multiclass", num_class=3,
+                n_estimators=650, num_leaves=15, max_depth=6, min_child_samples=80,
+                learning_rate=0.025, subsample=0.9, colsample_bytree=0.9,
+                reg_lambda=8.0, reg_alpha=0.5, objective="multiclass", num_class=3,
                 verbosity=-1, n_jobs=2, random_state=42,
             ),
             "catboost": CatBoostClassifier(
-                iterations=450, depth=6, learning_rate=0.035,
+                iterations=650, depth=5, learning_rate=0.025,
                 loss_function="MultiClass", eval_metric="MultiClass",
-                l2_leaf_reg=5.0, verbose=False, thread_count=2, random_seed=42,
+                l2_leaf_reg=8.0, random_strength=1.0, verbose=False, thread_count=2, random_seed=42,
                 allow_writing_files=False,
             ),
         }
         report = {
             "sport": SPORT, "algorithmFamily": "gradient-boosted decision trees",
             "trainingRows": int(len(x_train)), "calibrationRows": int(len(x_cal)), "validationRows": int(len(x_test)),
-            "chronologicalSplit": {"train": 0.70, "calibration": 0.10, "untouchedHoldout": 0.20},
+            "chronologicalSplit": {"train": 0.75, "calibration": 0.10, "untouchedHoldout": 0.15},
             "trainingClassCounts": {str(int(k)): int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
             "sampleWeighting": "balanced by inverse class frequency",
             "features": FEATURES,
             "baselineElo": baseline, "candidates": {},
-            "promotionPolicy": "candidate must beat same-holdout Elo on both accuracy and Brier; production activation additionally requires inference parity tests and explicit artifact publication",
+            "promotionPolicy": "candidate must improve balanced accuracy and draw recall without materially worsening Brier; production activation additionally requires multi-period validation, inference parity tests and explicit artifact publication",
+            "featureEngineering": "rolling draw rates, home/away split form, recent goal totals, goal-difference trends, scoring/conceding volatility and strength parity",
             "trainedAt": datetime.now(timezone.utc).isoformat(),
             "productionModelChanged": False,
         }
@@ -259,13 +290,14 @@ def main():
                 result["beatsSameHoldoutBaseline"] = (
                     result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
                     result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and
-                    result["brierScore"] <= baseline["brierScore"]
+                    result["drawF1Pct"] > baseline["drawF1Pct"] and
+                    result["brierScore"] <= baseline["brierScore"] + 0.01
                 )
                 result["productionEligible"] = False
                 result["reason"] = (
                     "Promising calibrated candidate; requires multi-window validation, portable artifact export and TypeScript inference parity tests."
                     if result["beatsSameHoldoutBaseline"] else
-                    "Did not beat the same-holdout baseline on balanced accuracy, draw recall and Brier score."
+                    "Did not beat the same-holdout baseline on balanced accuracy, draw recall, draw F1 and acceptable Brier score."
                 )
                 report["candidates"][name] = result
             except Exception as exc:

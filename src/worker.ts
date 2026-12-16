@@ -13,6 +13,7 @@ import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredic
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -141,8 +142,7 @@ const ODDS_PAPI_SPORT_IDS: Record<string, number> = { football:10, basketball:11
 function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, away: string, startsAt: string): boolean {
   const first=normalizeOddsName(fixture.participant1Name ?? fixture.participant1ShortName), second=normalizeOddsName(fixture.participant2Name ?? fixture.participant2ShortName);
   const h=normalizeOddsName(home), a=normalizeOddsName(away);
-  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
-  if(!same(first,h)||!same(second,a)) return false;
+  if(!oddsTeamNamesMatch(first,h)||!oddsTeamNamesMatch(second,a)) return false;
   const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
@@ -151,10 +151,9 @@ function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away
   const teams=row.teams&&typeof row.teams==="object"?row.teams as Record<string,unknown>:{};
   const homeRow=teams.home&&typeof teams.home==="object"?teams.home as Record<string,unknown>:{};
   const awayRow=teams.away&&typeof teams.away==="object"?teams.away as Record<string,unknown>:{};
-  const same=(x:string,y:string)=>x.length>2&&y.length>2&&(x===y||x.includes(y)||y.includes(x));
-  const actualHome=normalizeOddsName(String(homeRow.name??""));
-  const actualAway=normalizeOddsName(String(awayRow.name??""));
-  if(!same(actualHome,normalizeOddsName(home))||!same(actualAway,normalizeOddsName(away))) return false;
+  const actualHome=String(homeRow.name??"");
+  const actualAway=String(awayRow.name??"");
+  if(!oddsTeamNamesMatch(actualHome,home)||!oddsTeamNamesMatch(actualAway,away)) return false;
   const actual=Date.parse(String(fixture.date??"")), expected=Date.parse(startsAt);
   return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
 }
@@ -301,8 +300,7 @@ function oddsApiEventMatches(event: Record<string, unknown>, home: string, away:
   const eventAway = normalizeOddsName(event.away_team);
   const expectedHome = normalizeOddsName(home);
   const expectedAway = normalizeOddsName(away);
-  const sameTeam = (left: string, right: string) => left.length > 2 && right.length > 2 && (left === right || left.includes(right) || right.includes(left));
-  if (!sameTeam(eventHome, expectedHome) || !sameTeam(eventAway, expectedAway)) return false;
+  if (!oddsTeamNamesMatch(eventHome, expectedHome) || !oddsTeamNamesMatch(eventAway, expectedAway)) return false;
   if (startsAt) {
     const eventTime = Date.parse(String(event.commence_time ?? ""));
     const expectedTime = Date.parse(startsAt);

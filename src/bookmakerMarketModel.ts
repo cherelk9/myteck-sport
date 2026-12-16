@@ -119,7 +119,15 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
       ...market,
       modelStatus: historicalRates ? "historical-team-goals" : rates ? "poisson-fit-1x2" : "insufficient-model-data",
       values: market.values.map(value => {
-        const probability = rates ? marketProbability(market.name,value.label,rates,teams.home,teams.away) : null;
+        const marketKey = market.name.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"");
+        const selectionKey = value.label.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").trim();
+        const isFullTimeResult = /1x2|full time result|match result|match winner|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(marketKey);
+        const directCatBoostProbability = isFullTimeResult && input
+          ? (["1","home","home win","home team","w1"].includes(selectionKey) || (teams.home && selectionKey === teams.home.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"")) ? input.home / 100
+            : ["x","draw","tie","match nul","egalite"].includes(selectionKey) ? (input.draw === null ? null : input.draw / 100)
+            : ["2","away","away win","away team","w2"].includes(selectionKey) || (teams.away && selectionKey === teams.away.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"")) ? input.away / 100 : null)
+          : null;
+        const probability = directCatBoostProbability ?? (rates ? marketProbability(market.name,value.label,rates,teams.home,teams.away) : null);
         const supported = probability !== null && Number.isFinite(probability) && probability >= 0 && probability <= 1;
         const marketProbabilityPct = impliedTotal>0&&Number.isFinite(value.odd)&&value.odd>1 ? Number(((1/value.odd)/impliedTotal*100).toFixed(2)) : null;
         const modelProbabilityPct = supported ? Number((probability!*100).toFixed(2)) : null;
@@ -127,7 +135,7 @@ export function analyzeOddsMarkets<T extends { name: string; values: Array<{labe
           ...value, modelProbabilityPct, marketProbabilityPct,
           valueEdgePct: supported&&marketProbabilityPct!==null ? Number((modelProbabilityPct!-marketProbabilityPct).toFixed(2)) : null,
           expectedValuePct: supported ? Number(((probability!*value.odd-1)*100).toFixed(2)) : null,
-          modelMethod: supported ? modelMethod : null
+          modelMethod: supported ? (directCatBoostProbability !== null ? "M Sports · CatBoost multi-modèles calibré" : modelMethod) : null
         };
       })
     };

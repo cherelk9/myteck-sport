@@ -190,8 +190,7 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
     endpoint.searchParams.set("from", from);
     endpoint.searchParams.set("to", to);
     endpoint.searchParams.set("statusId", "0");
-     endpoint.searchParams.set("hasOdds", "true");
-     endpoint.searchParams.set("language", "fr");
+      endpoint.searchParams.set("language", "fr");
     endpoint.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
     const response = await fetchWithTimeout(endpoint.toString(), { headers: { Accept: "application/json" } }, 6000);
     if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
@@ -1896,7 +1895,9 @@ export default {
         const activeFootballModelVersion = sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
         const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
-        const predictionCandidates = candidates.slice(0, predictionCandidateLimit(sport));
+        // Spread the bounded prediction batch across the real kickoff schedule instead of
+        // permanently prioritizing top-tier competitions and starving lower divisions.
+        const predictionCandidates = [...candidates].sort((left,right)=>left.start_time.localeCompare(right.start_time) || competitionPriority(left)-competitionPriority(right)).slice(0, predictionCandidateLimit(sport));
         const picks=predictionCandidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
@@ -3284,6 +3285,8 @@ export default {
               const refreshRequested = url.searchParams.get("refresh") === "1";
               if (refreshRequested) {
                 const sportsToSettle = sport === "all" ? Object.keys(SPORT_MODEL_REGISTRY) : [sport];
+                // Refresh provider scoreboards first; then persist and reconcile the confirmed scores.
+                await syncScheduledFixtures(env, sportsToSettle, true);
                 for (const sportToSettle of sportsToSettle) {
                   await settleNeonPredictionFeedback(env.NEON_DATABASE_URL, sportToSettle);
                 }
@@ -4534,8 +4537,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
     // The source cache still protects the upstream APIs; this marker only throttles sync attempts.
     await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 90 }).catch(() => undefined);
     if (forceRefresh) {
-      if (sport === "football") await env.CACHE.delete("api-sports:football:range:" + date + ":" + date).catch(() => undefined);
-      else if (API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);
+      if (sport !== "football" && API_SPORTS_GAMES[sport]) await env.CACHE.delete("api-sports:" + sport + ":date:" + date).catch(() => undefined);
     }
     let provider = "Sources sportives";
     try {
@@ -4549,6 +4551,8 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       // subrequest budget while making major-club searches useful for one week.
       const horizonDays = sport === "football" ? 7 : sport === "basketball" ? 3 : 1;
       const horizonEnd = new Date(Date.parse(date + "T00:00:00Z") + (horizonDays - 1) * 86400000).toISOString().slice(0, 10);
+      // Include recently completed fixtures so score refreshes can settle today's and yesterday's predictions.
+      const footballHistoryStart = new Date(Date.parse(date + "T00:00:00Z") - 2 * 86400000).toISOString().slice(0, 10);
       if ((sport === "football" || sport === "basketball") && env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
         const scheduleDates = Array.from({ length: horizonDays }, (_, index) =>
           new Date(Date.parse(date + "T00:00:00Z") + index * 86400000).toISOString().slice(0, 10)
@@ -4579,15 +4583,17 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       // API-Sports supports a bounded from/to range for football. Other sports
       // use the provider's daily endpoint, cached per date.
       if (sport === "football" && env.API_SPORTS_KEY) {
-        try { apiSportsEvents = await fetchApiSportsFootball(env, date, horizonEnd); }
+        try { apiSportsEvents = await fetchApiSportsFootball(env, footballHistoryStart, horizonEnd, false, forceRefresh); }
         catch (error) { console.warn("API-SPORTS football schedule sync failed", error); }
       } else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
         try { apiSportsEvents = await fetchApiSportsGames(env, sport, date, horizonEnd); }
         catch (error) { console.warn("API-SPORTS game schedule sync failed", sport, error); }
       }
       if (ESPN_FEEDS[sport]) {
-        const espnRange = horizonDays > 1 ? date + "-" + horizonEnd : date;
-        try { espnEvents = await fetchEspnMatches(sport, espnRange, false, sport === "football"); }
+        const espnRangeStart = sport === "football" ? footballHistoryStart : date;
+        const espnRange = horizonDays > 1 ? espnRangeStart + "-" + horizonEnd : date;
+        // Use the complete configured ESPN football competition list, not the smaller training-only subset.
+        try { espnEvents = await fetchEspnMatches(sport, espnRange, false, false); }
         catch (error) { console.warn("ESPN schedule sync failed", sport, error); }
       }
 
@@ -5149,10 +5155,10 @@ async function runMSportsTraining(env: Env, syncSport?: string, refreshHistory =
   await runNeonMSportsTraining(env, syncSport, refreshHistory);
 }
 
-async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false): Promise<FeedMatch[]> {
+async function fetchApiSportsFootball(env: Env, from: string, to: string, liveOnly = false, forceRefresh = false): Promise<FeedMatch[]> {
   if (!env.API_SPORTS_KEY) return [];
   const cacheKey = liveOnly ? "api-sports:football:live" : "api-sports:football:range:" + from + ":" + to;
-  const cached = await env.CACHE.get(cacheKey);
+  const cached = forceRefresh ? null : await env.CACHE.get(cacheKey);
   if (cached) { try { return JSON.parse(cached) as FeedMatch[]; } catch { /* refresh invalid cache */ } }
   const endpoint = new URL("https://v3.football.api-sports.io/fixtures");
   if (liveOnly) endpoint.searchParams.set("live", "all");

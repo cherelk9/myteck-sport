@@ -518,6 +518,26 @@ function footballBoostingProbabilities(
   return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
 }
 
+async function loadFootballHistoryForTeams(
+  env: Env,
+  teams: string[],
+  before: string
+): Promise<HistoricalTeamMatch[]> {
+  if (!env.NEON_DATABASE_URL || !teams.length) return [];
+  const teamKeys = [...new Set(teams.map(name => name.toLowerCase()
+    .replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ")
+    .replace(/[^a-z0-9]+/g, ""))].filter(Boolean);
+  if (!teamKeys.length) return [];
+  const db = neon(env.NEON_DATABASE_URL);
+  const normalizedHome = "regexp_replace(regexp_replace(lower(home_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+  const normalizedAway = "regexp_replace(regexp_replace(lower(away_team), '\\m(association football club|football club|afc|fc|cf)\\M', '', 'g'), '[^a-z0-9]+', '', 'g')";
+  return await db`SELECT sport, home_team, away_team, home_score, away_score, starts_at
+    FROM m_sports_training_fixtures
+    WHERE sport = 'football' AND starts_at < ${before}
+      AND (${db.unsafe(normalizedHome)} = ANY(${teamKeys}) OR ${db.unsafe(normalizedAway)} = ANY(${teamKeys}))
+    ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
+}
+
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
   const cacheKey = "m-sports:football:active-model-version:v1";
   const cached = await env.CACHE.get(cacheKey);

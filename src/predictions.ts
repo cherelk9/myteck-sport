@@ -10,6 +10,8 @@ function num(m:Match,...ks:string[]):number|undefined{for(const k of ks){const v
 function pct(a:number[]):number[]{const s=a.reduce((x,y)=>x+y,0),raw=a.map(x=>x/s*100),out=raw.map(Math.floor);let left=100-out.reduce((x,y)=>x+y,0);const order=raw.map((v,i)=>({i,rest:v-Math.floor(v)})).sort((x,y)=>y.rest-x.rest);for(let n=0;n<left;n++)out[order[n%order.length].i]++;return out;}
 export function buildPrediction(m:Match,sport:string):Prediction|null{
  const profile=getSportModelProfile(sport);if(!profile)return null;
+ // Never publish probabilities from a model version without a matching, reliable holdout.
+ if(m.model_validation_ready===false)return null;
  if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
  const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;
  if(["home_score","homeScore","intHomeScore","score_home","away_score","awayScore","intAwayScore","score_away"].some(k=>m[k]!==undefined&&m[k]!==null&&m[k]!==""))return null;

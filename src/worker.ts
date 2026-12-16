@@ -2390,6 +2390,93 @@ export default {
       }catch(error){console.error("M Sports model insights unavailable",error);return Response.json({error:"Les statistiques du modèle sont momentanément indisponibles."},{status:503,headers:JSON_HEADERS});}
     }
 
+    if (url.pathname === "/api/intelligence/match-analysis" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "").toLowerCase();
+      const home = (url.searchParams.get("home") || "").trim().slice(0, 120);
+      const away = (url.searchParams.get("away") || "").trim().slice(0, 120);
+      const startsAt = url.searchParams.get("startsAt") || new Date(Date.now() + 86400000).toISOString();
+      const competition = (url.searchParams.get("competition") || "").trim().slice(0, 160);
+      const profile = getSportModelProfile(sport);
+      const kickoff = Date.parse(startsAt);
+      if (!profile || !home || !away || teamIdentity(home) === teamIdentity(away) || !Number.isFinite(kickoff)) {
+        return Response.json({ error: "Discipline, deux équipes distinctes et date de rencontre valides sont obligatoires." }, { status: 400, headers: JSON_HEADERS });
+      }
+      if (!env.NEON_DATABASE_URL) return Response.json({ error: "L’archive historique Neon n’est pas connectée : aucune analyse fiable ne peut être calculée." }, { status: 503, headers: JSON_HEADERS });
+      try {
+        const sql = neon(env.NEON_DATABASE_URL);
+        const before = new Date(kickoff).toISOString();
+        const cutoff = new Date(kickoff - 4 * 365 * 86400000).toISOString();
+        const rows = await sql`SELECT fixture_key AS id, sport, competition, home_team AS "homeTeam", away_team AS "awayTeam",
+          starts_at AS "startsAt", home_score AS "homeScore", away_score AS "awayScore"
+          FROM m_sports_training_fixtures
+          WHERE sport = ${sport} AND starts_at < ${before} AND starts_at >= ${cutoff}
+            AND (lower(home_team) = lower(${home}) OR lower(away_team) = lower(${home})
+              OR lower(home_team) = lower(${away}) OR lower(away_team) = lower(${away})
+              OR lower(home_team) LIKE '%' || lower(${home}) || '%' OR lower(away_team) LIKE '%' || lower(${home}) || '%'
+              OR lower(home_team) LIKE '%' || lower(${away}) || '%' OR lower(away_team) LIKE '%' || lower(${away}) || '%')
+          ORDER BY starts_at DESC LIMIT 2500` as unknown as Array<{id:string;sport:string;competition:string;homeTeam:string;awayTeam:string;startsAt:string;homeScore:number;awayScore:number}>;
+        const valid = rows.filter(row => Number.isFinite(Date.parse(row.startsAt)) && Number.isInteger(Number(row.homeScore)) &&
+          Number.isInteger(Number(row.awayScore)) && Number(row.homeScore) >= 0 && Number(row.awayScore) >= 0);
+        const competitionRows = competition ? valid.filter(row => (row.competition || "").toLowerCase() === competition.toLowerCase()) : [];
+        const competitionHomeCount = competitionRows.filter(row => teamIdentity(row.homeTeam) === teamIdentity(home) || teamIdentity(row.awayTeam) === teamIdentity(home)).length;
+        const competitionAwayCount = competitionRows.filter(row => teamIdentity(row.homeTeam) === teamIdentity(away) || teamIdentity(row.awayTeam) === teamIdentity(away)).length;
+        const useCompetitionHistory = Boolean(competition && competitionHomeCount >= 3 && competitionAwayCount >= 3);
+        const selectedRows = useCompetitionHistory ? competitionRows : valid;
+        const historical: HistoricalTeamMatch[] = selectedRows.map(row => ({ sport: row.sport, home_team: row.homeTeam, away_team: row.awayTeam,
+          home_score: Number(row.homeScore), away_score: Number(row.awayScore), starts_at: row.startsAt }));
+        const homeHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(home) || teamIdentity(row.away_team) === teamIdentity(home));
+        const awayHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(away) || teamIdentity(row.away_team) === teamIdentity(away));
+        const homeFeatures = deriveTeamMatchFeatures(historical, home, "home", before);
+        const awayFeatures = deriveTeamMatchFeatures(historical, away, "away", before);
+        const formFor = (team: string) => historical.filter(row => teamIdentity(row.home_team) === teamIdentity(team) || teamIdentity(row.away_team) === teamIdentity(team))
+          .sort((a,b) => Date.parse(b.starts_at)-Date.parse(a.starts_at)).slice(0,5).reverse().map(row => {
+            const isHome = teamIdentity(row.home_team) === teamIdentity(team);
+            const scored = isHome ? row.home_score : row.away_score, conceded = isHome ? row.away_score : row.home_score;
+            return scored > conceded ? "W" : scored === conceded ? "D" : "L";
+          }).join("");
+        const ratings = await sql`SELECT team_name AS team, rating, matches FROM m_sports_team_ratings
+          WHERE sport = ${sport} AND (lower(team_name) = lower(${home}) OR lower(team_name) = lower(${away}))` as unknown as Array<{team:string;rating:number;matches:number}>;
+        const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(home));
+        const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(away));
+        const prediction = homeFeatures && awayFeatures ? buildPrediction({
+          home_team: home, away_team: away, status: "scheduled", start_time: before,
+          home_form: formFor(home), away_form: formFor(away),
+          home_elo_rating: homeRating ? Number(homeRating.rating) : undefined,
+          away_elo_rating: awayRating ? Number(awayRating.rating) : undefined,
+          home_elo_matches: homeRating ? Number(homeRating.matches) : undefined,
+          away_elo_matches: awayRating ? Number(awayRating.matches) : undefined,
+          home_performance_adjustment: teamFeatureRatingAdjustment(homeFeatures),
+          away_performance_adjustment: teamFeatureRatingAdjustment(awayFeatures)
+        }, sport) : null;
+        const homeCount = homeHistory.length, awayCount = awayHistory.length;
+        const minCount = Math.min(homeCount, awayCount);
+        const newest = [...homeHistory, ...awayHistory].map(row => Date.parse(row.starts_at)).filter(Number.isFinite).sort((a,b)=>b-a)[0];
+        const freshnessDays = newest ? Math.max(0, Math.floor((kickoff-newest)/86400000)) : null;
+        const quality = minCount >= 20 && freshnessDays !== null && freshnessDays <= 180 ? "high"
+          : minCount >= 8 && freshnessDays !== null && freshnessDays <= 365 ? "medium" : minCount >= 3 ? "limited" : "insufficient";
+        const warnings = [];
+        if (minCount < 3) warnings.push("Moins de trois résultats historiques pour au moins une équipe.");
+        if (freshnessDays !== null && freshnessDays > 365) warnings.push("Les dernières données disponibles sont anciennes.");
+        if (!homeRating || !awayRating) warnings.push("Notes Elo complètes indisponibles : la forme récente sert de solution de repli.");
+        if (competition && !useCompetitionHistory) warnings.push("Historique spécifique à cette compétition trop limité ; les résultats de l’équipe toutes compétitions confondues sont utilisés.");
+        return Response.json({
+          sport, model: profile.name, modelVersion: profile.version, home, away, competition, startsAt: before,
+          dataQuality: { level: quality, homeMatches: homeCount, awayMatches: awayCount, matchesUsed: valid.length,
+            freshnessDays, homeRatingMatches: homeRating ? Number(homeRating.matches) : 0, awayRatingMatches: awayRating ? Number(awayRating.matches) : 0, warnings },
+          teams: { home: homeFeatures, away: awayFeatures },
+          scenarios: prediction ? { homeWinPct: prediction.home, drawPct: prediction.draw, awayWinPct: prediction.away,
+            favorite: prediction.favorite, confidence: prediction.confidence, explanation: prediction.explanation,
+            engine: prediction.engine, modelId: prediction.modelId } : null,
+          notice: prediction ? "Probabilités issues du modèle dédié et de l’historique disponible. Elles ne garantissent pas le résultat."
+            : "Historique insuffisant pour produire des probabilités. Le Laboratoire s’abstient plutôt que d’inventer un pronostic.",
+          source: "Neon · m_sports_training_fixtures"
+        }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("M Sports match intelligence unavailable", error);
+        return Response.json({ error: "Impossible de consulter l’archive historique pour cette analyse." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/intelligence/status" && request.method === "GET") {
       const requestedSport = (url.searchParams.get("sport") || "").toLowerCase();
       if (requestedSport && requestedSport !== "all" && !getSportModelProfile(requestedSport)) {

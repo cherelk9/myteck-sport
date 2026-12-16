@@ -425,6 +425,19 @@ export default function App() {
   const [mSportsStatus, setMSportsStatus] = useState<{model?:string;algorithm?:string;status?:string;sampleCount?:number;trainCount?:number;validationCount?:number;accuracyPct?:number|null;baselineAccuracyPct?:number|null;balancedAccuracyPct?:number|null;validationBySport?:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;classRecallPct?:Record<string,number|null>;brierScore:number}>;brierScore?:number|null;teamCount?:number;finishedFixtureCount?:number;trainedAt?:string|null;lastAttemptAt?:string|null;lastError?:string|null;note?:string;contextualSamples?:number;featureCoverage?:{recentFormPct?:number;restDaysPct?:number;congestionPct?:number;seasonPhasePct?:number};activeFactors?:string[];awaitingFactors?:string[];bookmakerOdds?:{provider?:string;configured?:boolean;freePlan?:boolean;dailyRequestLimit?:number;note?:string};weatherProvider?:{provider?:string;apiKeyRequired?:boolean};providers?:Array<{provider:string;lastSuccessAt?:string;status?:string;errorMessage?:string}>;openFootballFixtureCount?:number;trainingFixtureCount?:number;recentRuns?:Array<{id:string;startedAt:string;completedAt?:string|null;source:string;sampleCount:number;trainCount:number;validationCount:number;accuracyPct:number|null;brierScore:number|null;status:string;errorMessage?:string|null}>;trainingDataBySport?:Array<{sport:string;sampleCount:number;teams:number;firstMatchAt:string;lastMatchAt:string}>}|null>(null);
   const [trainingNow, setTrainingNow] = useState(false);
   const [trainingMessage, setTrainingMessage] = useState("");
+  const [labSport, setLabSport] = useState("football");
+  const [labHome, setLabHome] = useState("");
+  const [labAway, setLabAway] = useState("");
+  const [labCompetition, setLabCompetition] = useState("");
+  const [labStartsAt, setLabStartsAt] = useState(dateKey(1) + "T18:00");
+  const [labLoading, setLabLoading] = useState(false);
+  const [labError, setLabError] = useState("");
+  const [labResult, setLabResult] = useState<{
+    model:string; modelVersion:string; dataQuality:{level:string;homeMatches:number;awayMatches:number;matchesUsed:number;freshnessDays:number|null;warnings:string[]};
+    teams:{home:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;homeWinRate:number|null;awayWinRate:number|null}|null;away:{matchesUsed:number;recentForm5:number;recentForm10:number;goalsFor5:number;goalsAgainst5:number;homeWinRate:number|null;awayWinRate:number|null}|null};
+    scenarios:{homeWinPct:number;drawPct:number|null;awayWinPct:number;favorite:string;confidence:string;explanation:string;engine:string}|null;notice:string
+  }|null>(null);
+
   const [pushState, setPushState] = useState("Activer");
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
@@ -2382,6 +2395,43 @@ export default function App() {
       })()}
       {activePage === "laboratory" && <section className="daily-analysis-page section intelligence-page">
         <div className="daily-analysis-hero"><div className="eyebrow">M SPORTS · LABORATOIRE</div><h1>Laboratoire <span>M Sports</span></h1><p>M Sports combine la force historique des équipes avec leur forme récente, leur récupération, la densité du calendrier et la phase de saison. Les facteurs externes ne sont utilisés que lorsqu'une source fiable les fournit.</p></div>
+        <section className="m-model-insights-panel lab-match-panel">
+          <div className="m-model-insights-heading"><div><div className="eyebrow">CENTRE D’INTELLIGENCE DES MATCHS</div><h2>Analyser une rencontre</h2><p>Compare les historiques, la forme et les performances domicile/extérieur. Les probabilités sont masquées si l’échantillon est insuffisant.</p></div><span className="m-model-live-tag">8 MODÈLES INDÉPENDANTS</span></div>
+          <form className="news-search news-search-expanded lab-match-form" onSubmit={async event=>{
+            event.preventDefault();setLabLoading(true);setLabError("");setLabResult(null);
+            try{
+              const params=new URLSearchParams({sport:labSport,home:labHome.trim(),away:labAway.trim(),competition:labCompetition.trim(),startsAt:new Date(labStartsAt).toISOString()});
+              const response=await fetch("/api/intelligence/match-analysis?"+params.toString(),{cache:"no-store"});
+              const payload=await response.json() as typeof labResult & {error?:string};
+              if(!response.ok)throw new Error(payload.error||"Analyse indisponible.");
+              setLabResult(payload as NonNullable<typeof labResult>);
+            }catch(error){setLabError(error instanceof Error?error.message:"Impossible d’analyser cette rencontre.");}
+            finally{setLabLoading(false);}
+          }}>
+            <label>Discipline<select value={labSport} onChange={event=>{setLabSport(event.target.value);setLabResult(null);}}>{SPORT_CATALOG.filter(item=>["football","basketball","tennis","baseball","cricket","hockey","rugby","motorsport"].includes(item.slug)).map(item=><option key={item.slug} value={item.slug}>{item.name}</option>)}</select></label>
+            <label>Équipe / participant à domicile<input required value={labHome} onChange={event=>setLabHome(event.target.value)} maxLength={120} placeholder="Ex. Manchester City"/></label>
+            <label>Équipe / participant extérieur<input required value={labAway} onChange={event=>setLabAway(event.target.value)} maxLength={120} placeholder="Ex. Arsenal"/></label>
+            <label>Compétition (facultatif)<input value={labCompetition} onChange={event=>setLabCompetition(event.target.value)} maxLength={160} placeholder="Ex. Premier League"/></label>
+            <label>Date prévue<input type="datetime-local" required value={labStartsAt} onChange={event=>setLabStartsAt(event.target.value)}/></label>
+            <button type="submit" disabled={labLoading||!online||!labHome.trim()||!labAway.trim()}>{labLoading?"Analyse des archives…":"Analyser avec M Sports ↗"}</button>
+          </form>
+          {!online&&<p className="empty-state">Connecte-toi à Internet pour consulter l’archive historique.</p>}
+          {labError&&<p className="ai-error" role="alert">{labError}</p>}
+          {labResult&&<>
+            <div className="intelligence-metrics lab-quality-grid">
+              <article><small>QUALITÉ DES DONNÉES</small><b>{labResult.dataQuality.level==="high"?"Élevée":labResult.dataQuality.level==="medium"?"Bonne":labResult.dataQuality.level==="limited"?"Limitée":"Insuffisante"}</b></article>
+              <article><small>HISTORIQUE DOMICILE</small><b>{labResult.dataQuality.homeMatches}</b></article>
+              <article><small>HISTORIQUE EXTÉRIEUR</small><b>{labResult.dataQuality.awayMatches}</b></article>
+              <article><small>FRAÎCHEUR</small><b>{labResult.dataQuality.freshnessDays===null?"—":labResult.dataQuality.freshnessDays+" j"}</b></article>
+            </div>
+            <div className="m-model-insight-grid lab-team-grid">
+              {[{name:labHome,features:labResult.teams.home,venue:"Domicile"},{name:labAway,features:labResult.teams.away,venue:"Extérieur"}].map((team,index)=><article className="m-model-insight-card" key={index}><div className="m-model-card-title"><b>{team.name}</b><small>{team.venue} · {team.features?.matchesUsed??0} matchs</small></div><p>Forme 5 derniers : {team.features?Math.round(team.features.recentForm5*100)+" %":"—"} · Forme 10 derniers : {team.features?Math.round(team.features.recentForm10*100)+" %":"—"}</p><p>Marqués / encaissés (5 derniers) : {team.features?.goalsFor5.toFixed(2)??"—"} / {team.features?.goalsAgainst5.toFixed(2)??"—"}</p><p>Réussite {team.venue.toLowerCase()} : {(index===0?team.features?.homeWinRate:team.features?.awayWinRate)==null?"Non mesurée":Math.round((index===0?team.features?.homeWinRate??0:team.features?.awayWinRate??0)*100)+" %"}</p></article>)}
+            </div>
+            {labResult.scenarios?<article className="m-model-insight-card m-model-prediction-output"><div className="m-model-card-title"><b>Scénarios probabilistes · {labResult.model}</b><small>{labResult.scenarios.engine} · version {labResult.modelVersion}</small></div><div className="m-model-outcome-bars">{[["Victoire domicile",labResult.scenarios.homeWinPct],...(labResult.scenarios.drawPct===null?[]:[["Match nul",labResult.scenarios.drawPct] as [string,number]]),["Victoire extérieur",labResult.scenarios.awayWinPct]].map(([label,value])=><div key={String(label)}><span>{label}</span><b>{Number(value).toFixed(1)} %</b><i><em style={{width:Number(value)+"%"}}/></i></div>)}</div><p>{labResult.scenarios.explanation}</p></article>:<div className="empty-state">{labResult.notice}</div>}
+            {labResult.dataQuality.warnings.length>0&&<div className="empty-state"><b>Limites détectées</b>{labResult.dataQuality.warnings.map((warning,index)=><p key={index}>{warning}</p>)}</div>}
+            <p className="analysis-data-note">{labResult.notice} · Source : archive historique Neon. Les scénarios ne constituent pas une garantie de résultat.</p>
+          </>}
+        </section>
         <div className="training-action-bar">
           <div><b>Actualiser l’apprentissage</b><small>Relance le calcul à partir des résultats historiques déjà enregistrés, sans solliciter davantage les API sportives.</small>{trainingMessage&&<span role="status">{trainingMessage}</span>}</div>
           <button type="button" disabled={trainingNow||!online||authStatus!=="authenticated"} onClick={async()=>{setTrainingNow(true);setTrainingMessage("");try{const response=await fetch("/api/intelligence/train",{method:"POST",headers:{"Content-Type":"application/json"}});const payload=await response.json() as {training?:{status?:string;sampleCount?:number};error?:string};if(!response.ok)throw new Error(payload.error||"Entraînement impossible.");const stateResponse=await fetch("/api/intelligence/status",{cache:"no-store"});if(stateResponse.ok)setMSportsStatus(await stateResponse.json() as NonNullable<typeof mSportsStatus>);setTrainingMessage(payload.training?.status==="completed"?"Entraînement terminé · "+(payload.training.sampleCount??0).toLocaleString("fr-FR")+" résultats analysés.":"Cycle terminé : "+(payload.training?.status||"statut à vérifier")+". Consulte les métriques ci-dessous.");}catch(error){setTrainingMessage(error instanceof Error?error.message:"Impossible de lancer l’entraînement.");}finally{setTrainingNow(false);}}}>{trainingNow?"Entraînement en cours…":"↻ Relancer l’entraînement"}</button>

@@ -2408,3 +2408,20 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
 .bookmaker-team-search{display:grid;gap:7px;max-width:520px;margin:4px 0 12px;color:var(--muted);font-size:10px;font-weight:750}
 .bookmaker-team-search input{width:100%;min-width:0;min-height:42px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface,#fff);color:var(--ink);font:inherit;font-size:12px;outline:none}
 .bookmaker-team-search input:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+
+/* Laboratoire · centre d’intelligence des matchs */
+.lab-match-panel{margin:18px 0 24px;padding:clamp(16px,3vw,26px);border:1px solid var(--line);border-radius:22px;background:var(--surface,#fff);box-shadow:0 12px 36px rgba(20,40,35,.045)}
+.lab-match-panel .m-model-insights-heading{align-items:flex-start;gap:14px;margin-bottom:18px}
+.lab-match-panel .m-model-insights-heading h2{margin:5px 0 7px;font-size:clamp(20px,3vw,27px)}
+.lab-match-panel .m-model-insights-heading p{max-width:720px;line-height:1.55}
+.lab-match-form{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px!important;margin:0 0 18px!important;padding:0!important}
+.lab-match-form label{display:grid;gap:7px;min-width:0;color:var(--muted);font-size:11px;font-weight:750}
+.lab-match-form input,.lab-match-form select{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface,#fff);color:var(--ink);font:inherit;font-size:13px;outline:none}
+.lab-match-form input:focus,.lab-match-form select:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.lab-match-form button{align-self:end;min-height:44px;padding:10px 16px;border:0;border-radius:12px;background:var(--accent);color:white;font:inherit;font-weight:800;cursor:pointer}
+.lab-match-form button:disabled{opacity:.55;cursor:not-allowed}
+.lab-quality-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important;margin:16px 0!important}
+.lab-team-grid{margin:12px 0 16px!important}
+.lab-match-panel .m-model-insight-card{min-width:0}
+.lab-match-panel .m-model-insight-card p{line-height:1.55;overflow-wrap:anywhere}
+@media(max-width:640px){.lab-match-form{grid-template-columns:1fr!important}.lab-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.lab-match-panel{padding:15px;border-radius:17px}.lab-match-panel .m-model-insights-heading{display:grid}.lab-match-panel .m-model-live-tag{justify-self:start}}

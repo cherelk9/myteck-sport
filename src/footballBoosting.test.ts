@@ -13,7 +13,7 @@ describe("CatBoost football inference", () => {
         oblivious_trees: [{
           splits: [{ float_feature_index: 0, border: 0.5 }],
           // CatBoost multiclass JSON stores one contiguous block of leaves per class.
-          leaf_values: [0, 0, 2, 0, 0, 0]
+          leaf_values: [0, 2, 0, 0, 0, 0]
         }]
       }],
       classLogitBias: [0, 0, 0],

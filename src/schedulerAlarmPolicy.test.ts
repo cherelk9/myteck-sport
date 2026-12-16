@@ -30,3 +30,12 @@ describe("D1 daily read-quota circuit breaker", () => {
     expect(nextUtcMidnightWithBuffer(new Date("2026-12-31T23:59:59.000Z"))).toBe(Date.parse("2027-01-01T00:00:30.000Z"));
   });
 });
+
+
+describe("KV daily write-quota detection", () => {
+  it("recognizes the KV daily write cap without matching unrelated errors", async () => {
+    const { isKVDailyWriteLimitError } = await import("./schedulerAlarmPolicy");
+    expect(isKVDailyWriteLimitError(new Error("KV put() limit exceeded for the day."))).toBe(true);
+    expect(isKVDailyWriteLimitError(new Error("KV namespace not found"))).toBe(false);
+  });
+});

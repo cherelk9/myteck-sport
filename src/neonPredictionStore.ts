@@ -130,8 +130,16 @@ export async function listNeonAiPredictionHistory(
       AND p.result_status = 'pending'
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
-      AND lower(p.game) LIKE '%' || lower(h.name) || '%'
-      AND lower(p.game) LIKE '%' || lower(a.name) || '%'
+      AND (
+        lower(p.game) LIKE '%' || lower(h.name) || '%'
+        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(lower(h.name), '[^a-z0-9]+', '', 'g') || '%'
+      )
+      AND (
+        lower(p.game) LIKE '%' || lower(a.name) || '%'
+        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(lower(a.name), '[^a-z0-9]+', '', 'g') || '%'
+      )
       AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed')
         OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
       AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL

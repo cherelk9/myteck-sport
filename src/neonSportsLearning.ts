@@ -474,12 +474,19 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
     FROM m_sports_training_fixtures f
     WHERE p.sport = ${sport}
       AND p.provider = 'M Sports local'
-      AND p.model_version = ${activeModelVersion}
       AND p.result_status = 'pending'
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
-      AND p.game ILIKE '%' || f.home_team || '%'
-      AND p.game ILIKE '%' || f.away_team || '%'
+      AND (
+        p.game ILIKE '%' || f.home_team || '%'
+        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(lower(f.home_team), '[^a-z0-9]+', '', 'g') || '%'
+      )
+      AND (
+        p.game ILIKE '%' || f.away_team || '%'
+        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(lower(f.away_team), '[^a-z0-9]+', '', 'g') || '%'
+      )
       AND f.sport = p.sport
     RETURNING p.id`;
   const rows = await sql`SELECT model_probability_pct, prediction_result

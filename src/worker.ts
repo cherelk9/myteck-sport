@@ -1172,9 +1172,15 @@ export default {
                 console.warn("M Sports training count using D1 after Neon outage", String(error));
               }
             }
-            if (!trainingTotal) {
-              const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
-              trainingTotal = Number(legacyCount?.total ?? 0);
+            if (!trainingTotal && !(await isD1DailyQuotaPaused(env))) {
+              try {
+                const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
+                trainingTotal = Number(legacyCount?.total ?? 0);
+              } catch (error) {
+                if (!isD1DailyReadLimitError(error)) throw error;
+                await pauseD1ForDailyReadQuota(env, error);
+                console.warn("M Sports training count D1 fallback paused", String(error));
+              }
             }
             answer = "**" + modelProfile.name + " · état du modèle dédié**\n\nVersion : "+modelProfile.version+"\nAlgorithme : "+modelProfile.algorithm+"\nRencontres d’apprentissage archivées : "+trainingTotal+"\nRencontres de validation indépendante : "+(validation?.sampleCount ?? 0)+"\nPrécision mesurée : "+(validation?validation.accuracyPct+" %":"non publiée (version active non validée ou minimum "+VALIDATION_MINIMUM_SAMPLE_COUNT+" matchs)")+"\nRéférence simple : "+(validation?validation.baselineAccuracyPct+" %":"non mesurée")+"\nPrécision équilibrée : "+(validation?validation.balancedAccuracyPct+" %":"non mesurée")+"\nBrier Score : "+(validation?validation.brierScore:"non mesuré")+"\nDernier entraînement : "+(modelVersionMatches?(state["trained_at_"+localSport]||state.trained_at||"non communiqué"):"validation de la version active à compléter")+"\n\nTop équipes "+localSport+" selon les notes de "+modelProfile.name+" :\n"+top.map((row,index)=>(index+1)+". "+row.team_name+" · "+row.rating.toFixed(1)+" indice de force · "+row.matches+" matchs").join("\n");
           }

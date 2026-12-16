@@ -118,7 +118,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     expect(prediction?.engine).toContain("CatBoost");
   });
 
-  it("adjusts estimates when recovery and injury context is supplied", () => {
+  it("keeps calibrated CatBoost output stable against untrained heuristic overrides", () => {
     const base = {
       status: "Scheduled",
       home_team: "Home FC",

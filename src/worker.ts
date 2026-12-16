@@ -897,12 +897,24 @@ export default {
           let answer = "";
           if (namedTeams.length >= 2 && /pronostic|analyse|comparer|comparaison|contre|vs|match/i.test(question)) {
             const home = namedTeams[0], away = namedTeams[1];
-            const prediction = buildPrediction({status:"Scheduled",home_team:home.team_name,away_team:away.team_name,home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches},localSport);
+            const activeFootballModelVersion = localSport === "football" ? await loadActiveFootballModelVersion(env) : undefined;
+            const footballArtifact = localSport === "football" ? await loadFootballBoostingArtifact(env) : null;
+            const footballHistory = localSport === "football"
+              ? await loadFootballHistoryForTeams(env, [home.team_name, away.team_name], new Date().toISOString()) : [];
+            const boostingProbabilities = localSport === "football"
+              ? footballBoostingProbabilities(footballArtifact, footballHistory, home.team_name, away.team_name,
+                  new Date(Date.now() + 86400000).toISOString(), home.rating, away.rating, home.matches, away.matches)
+              : null;
+            const prediction = buildPrediction({
+              status:"Scheduled",home_team:home.team_name,away_team:away.team_name,
+              home_elo_rating:home.rating,away_elo_rating:away.rating,home_elo_matches:home.matches,away_elo_matches:away.matches,
+              football_model_version:activeFootballModelVersion,football_boosting_probabilities:boostingProbabilities
+            },localSport);
             answer = prediction
-              ? "**" + modelProfile.name + " · Elo dédié**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
-              : "J'ai retrouvé les deux équipes dans le modèle, mais leur historique est encore trop limité pour publier des probabilités responsables.";
+              ? "**" + modelProfile.name + " · " + prediction.engine + "**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
+              : "J'ai retrouvé les deux équipes, mais le modèle de pronostics football n'a pas encore chargé un artefact CatBoost validé ou leur historique pré-match est insuffisant. Aucun pronostic Elo de remplacement n'est affiché.";
           } else if (namedTeams.length) {
-            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · Elo "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nSource : notes calculées par "+modelProfile.name+" à partir des résultats terminés enregistrés.";
+            answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · force historique "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nCes notes historiques servent de variables complémentaires ; les pronostics football sont calculés par l'ensemble CatBoost.";
           } else {
             const top = localRatingRows.slice(0,10);
             let modelStateRows: Array<{state_key:string;state_value:string}> = [];

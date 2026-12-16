@@ -4,7 +4,7 @@ import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, i
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
 import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
-import { buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
+import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
@@ -513,7 +513,7 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
     return footballBoostingArtifactMemory.artifact;
   }
   const cacheKey = "m-sports:football:boosting-artifact:v2";
-  const cached = await env.CACHE.get(cacheKey);
+  const cached = await env.CACHE.get(cacheKey).catch(() => null);
   if (cached) {
     try {
       const artifact = JSON.parse(cached) as FootballBoostingArtifact;
@@ -932,7 +932,7 @@ export default {
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
       const modelHealthCacheKey = "api:model-health:v5";
-      const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey);
+      const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey).catch(() => null);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
         let state: Record<string, string>;

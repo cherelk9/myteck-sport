@@ -105,15 +105,23 @@ export function footballDixonColesProbabilities(ratingDifference: number): numbe
   const strengthScale = Math.log(1.35) / 400;
   const homeLambda = Math.max(0.2, Math.min(3.8, 1.48 * Math.exp(boundedDifference * strengthScale)));
   const awayLambda = Math.max(0.2, Math.min(3.8, 1.16 * Math.exp(-boundedDifference * strengthScale)));
+  return footballScorelineProbabilities(homeLambda, awayLambda);
+}
+
+/** Scoreline-to-result aggregation with a Dixon-Coles low-score correction. */
+export function footballScorelineProbabilities(homeLambda: number, awayLambda: number): number[] {
+  if (![homeLambda, awayLambda].every(value => Number.isFinite(value) && value > 0)) return [];
+  const homeRate = Math.max(0.2, Math.min(3.8, homeLambda));
+  const awayRate = Math.max(0.2, Math.min(3.8, awayLambda));
   const rho = -0.08;
   let homeWin = 0, draw = 0, awayWin = 0, total = 0;
   for (let homeGoals = 0; homeGoals <= 10; homeGoals += 1) {
-    const homeProbability = poissonProbability(homeGoals, homeLambda);
+    const homeProbability = poissonProbability(homeGoals, homeRate);
     for (let awayGoals = 0; awayGoals <= 10; awayGoals += 1) {
-      let probability = homeProbability * poissonProbability(awayGoals, awayLambda);
-      if (homeGoals === 0 && awayGoals === 0) probability *= 1 - homeLambda * awayLambda * rho;
-      else if (homeGoals === 0 && awayGoals === 1) probability *= 1 + homeLambda * rho;
-      else if (homeGoals === 1 && awayGoals === 0) probability *= 1 + awayLambda * rho;
+      let probability = homeProbability * poissonProbability(awayGoals, awayRate);
+      if (homeGoals === 0 && awayGoals === 0) probability *= 1 - homeRate * awayRate * rho;
+      else if (homeGoals === 0 && awayGoals === 1) probability *= 1 + homeRate * rho;
+      else if (homeGoals === 1 && awayGoals === 0) probability *= 1 + awayRate * rho;
       else if (homeGoals === 1 && awayGoals === 1) probability *= 1 - rho;
       if (homeGoals > awayGoals) homeWin += probability;
       else if (homeGoals === awayGoals) draw += probability;
@@ -123,6 +131,26 @@ export function footballDixonColesProbabilities(ratingDifference: number): numbe
   }
   if (!Number.isFinite(total) || total <= 0) return [];
   return [homeWin / total, draw / total, awayWin / total];
+}
+
+/** Blend venue-specific attack/defence rates with Elo strength for football 1X2. */
+export function footballGoalRateProbabilities(
+  homeRating: number, awayRating: number,
+  homeGoalsFor: number, homeGoalsAgainst: number,
+  awayGoalsFor: number, awayGoalsAgainst: number
+): number[] {
+  const values = [homeRating, awayRating, homeGoalsFor, homeGoalsAgainst, awayGoalsFor, awayGoalsAgainst];
+  if (values.some(value => !Number.isFinite(value) || value < 0)) return [];
+  const profile = getSportModelProfile("football");
+  if (!profile) return [];
+  const difference = Math.max(-350, Math.min(350, homeRating + profile.homeAdvantage - awayRating));
+  const homeBase = 1.45, awayBase = 1.15;
+  const homeAttackDefence = Math.sqrt(Math.max(0.15, homeGoalsFor) / homeBase * Math.max(0.15, awayGoalsAgainst) / homeBase);
+  const awayAttackDefence = Math.sqrt(Math.max(0.15, awayGoalsFor) / awayBase * Math.max(0.15, homeGoalsAgainst) / awayBase);
+  const strengthFactor = Math.exp(difference * 0.00035);
+  const homeLambda = Math.max(0.2, Math.min(3.8, homeBase * homeAttackDefence * strengthFactor));
+  const awayLambda = Math.max(0.2, Math.min(3.8, awayBase * awayAttackDefence / strengthFactor));
+  return footballScorelineProbabilities(homeLambda, awayLambda);
 }
 
 export function eloOutcomeProbabilities(homeRating: number, awayRating: number, sport: string): number[] {
@@ -163,10 +191,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
-  const prior = new Map<string, Array<{ at: number; result: number }>>();
+  const prior = new Map<string, Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
-  const form = (rows: Array<{ at: number; result: number }>): number | undefined => {
+  const form = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>): number | undefined => {
     const recent = rows.slice(-5);
     if (!recent.length) return undefined;
     let weighted = 0;
@@ -174,11 +202,11 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     recent.forEach((row, index) => { const weight = index + 1; weighted += row.result * weight; total += weight; });
     return total ? weighted / total : undefined;
   };
-  const restDays = (rows: Array<{ at: number; result: number }>, at: number): number | undefined => {
+  const restDays = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>, at: number): number | undefined => {
     const last = rows[rows.length - 1];
     return last ? Math.max(0, Math.min(30, (at - last.at) / 86400000)) : undefined;
   };
-  const matchesLast7 = (rows: Array<{ at: number; result: number }>, at: number): number | undefined => {
+  const matchesLast7 = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>, at: number): number | undefined => {
     if (!rows.length) return undefined;
     return rows.filter(row => at - row.at >= 0 && at - row.at <= 7 * 86400000).length;
   };
@@ -235,10 +263,24 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     names.set(homeKey, names.get(homeKey) ?? fixture.home);
     names.set(awayKey, names.get(awayKey) ?? fixture.away);
     const profile = getSportModelProfile(fixture.sport)!;
-    const probs = calibrateProbabilities(eloOutcomeProbabilities(
-      bayesianShrinkRating(homeRating + adjustment, counts.get(homeKey) ?? 0, profile.priorMatches),
-      bayesianShrinkRating(awayRating, counts.get(awayKey) ?? 0, profile.priorMatches), fixture.sport
-    ), profile.calibrationTemperature);
+    const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
+    const adjustedAwayRating = bayesianShrinkRating(awayRating, counts.get(awayKey) ?? 0, profile.priorMatches);
+    const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
+      venue: boolean, field: "scored" | "conceded", baseline: number): number => {
+      const selected = rows.filter(row => row.home === venue).slice(-10);
+      const priorMatches = 5;
+      return (selected.reduce((sum, row) => sum + row[field], 0) + baseline * priorMatches) / (selected.length + priorMatches);
+    };
+    const rawProbabilities = fixture.sport === "football"
+      ? footballGoalRateProbabilities(
+          adjustedHomeRating, adjustedAwayRating,
+          venueAverage(homeHistory, true, "scored", 1.45),
+          venueAverage(homeHistory, true, "conceded", 1.15),
+          venueAverage(awayHistory, false, "scored", 1.15),
+          venueAverage(awayHistory, false, "conceded", 1.45)
+        )
+      : eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
+    const probs = calibrateProbabilities(rawProbabilities, profile.calibrationTemperature);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2
       : fixture.homeScore > fixture.awayScore ? 0 : 1;
@@ -276,10 +318,10 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     counts.set(awayKey, (counts.get(awayKey) ?? 0) + 1);
     const homeRows = prior.get(homeKey) ?? [];
     const awayRows = prior.get(awayKey) ?? [];
-    homeRows.push({ at, result: actualHome });
-    awayRows.push({ at, result: 1 - actualHome });
-    if (homeRows.length > 12) homeRows.shift();
-    if (awayRows.length > 12) awayRows.shift();
+    homeRows.push({ at, result: actualHome, scored: fixture.homeScore, conceded: fixture.awayScore, home: true });
+    awayRows.push({ at, result: 1 - actualHome, scored: fixture.awayScore, conceded: fixture.homeScore, home: false });
+    if (homeRows.length > 30) homeRows.shift();
+    if (awayRows.length > 30) awayRows.shift();
     prior.set(homeKey, homeRows);
     prior.set(awayKey, awayRows);
   });

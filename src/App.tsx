@@ -13,7 +13,7 @@ import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
 const sportKeys: Record<string, string> = Object.fromEntries(SPORT_CATALOG.map((sport) => [sport.name, sport.slug]));
-const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
+const DAILY_AI_SPORTS = SUPPORTED_PREDICTION_SPORTS;
 // AI prediction selectors only offer disciplines with a registered model.
 // Every catalogue discipline remains visible in the general match tracker.
 const LOCAL_PREDICTION_SPORTS = SUPPORTED_PREDICTION_SPORTS;

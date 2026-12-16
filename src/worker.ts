@@ -3015,7 +3015,7 @@ export default {
             latestRun, recentRuns, trainingDataBySport: overview.trainingDataBySport,
             contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
-            activeFactors: ["force historique pré-match (variable complémentaire)", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+            activeFactors: ["prior de force historique Elo pondéré, sans fallback", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
             bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."

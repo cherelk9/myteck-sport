@@ -2662,9 +2662,10 @@ export default {
           }
         }
         if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
+          try {
           const oddsSportKey = theOddsApiSportKey(sport, competition);
           const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
-          let cachedOdds = await env.CACHE.get(oddsKey);
+          let cachedOdds = forceOddsRefresh ? null : await env.CACHE.get(oddsKey);
           if (!cachedOdds) {
             // "upcoming" only returns the next eight events across all sports.
             // Query the actual league feed whenever the competition is known.
@@ -2690,6 +2691,10 @@ export default {
             provider = "The Odds API";
             providerDiagnostics.push({provider:"The Odds API",status:bookmakers.length?"available":"empty",detail:bookmakers.length?undefined:"Aucun événement correspondant ou aucun marché h2h."});
           } else providerDiagnostics.push({provider:"The Odds API",status:"empty",detail:"Aucun événement correspondant dans le flux de la compétition."});
+          } catch (theOddsApiError) {
+            providerDiagnostics.push({provider:"The Odds API",status:"error",detail:String(theOddsApiError).slice(0,180)});
+            console.warn("The Odds API unavailable; continuing to public fallback", String(theOddsApiError));
+          }
         }
 
         // Final no-account fallback: FixtureOdds public demo (limited 1xBet stat markets).

@@ -177,11 +177,9 @@ export function footballGoalRateProbabilities(
 
 /** Legacy published football classifier, retained until a candidate passes promotion. */
 export function legacyFootballEloProbabilities(homeRating: number, awayRating: number): number[] {
-  const profile = getSportModelProfile("football");
-  if (!profile) return [];
-  const difference = homeRating + profile.homeAdvantage - awayRating;
+  const difference = homeRating + 45 - awayRating;
   const home = expectedScore(difference);
-  const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
+  const draw = Math.min(0.35, 0.32 * Math.exp(-Math.abs(difference) / 650));
   return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
 }
 
@@ -190,7 +188,6 @@ export function eloOutcomeProbabilities(homeRating: number, awayRating: number, 
   if (!profile) return [];
   // The same sport-owned probability model is used by training and production inference.
   const difference = homeRating + profile.homeAdvantage - awayRating;
-  if (sport === "football") return footballDixonColesProbabilities(homeRating - awayRating);
   const home = expectedScore(difference);
   if (profile.drawBase <= 0) return [home, 1 - home];
   const draw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
@@ -323,15 +320,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
       const priorMatches = 5;
       return (selected.reduce((sum, row) => sum + row[field], 0) + baseline * priorMatches) / (selected.length + priorMatches);
     };
-    const rawProbabilities = fixture.sport === "football"
-      ? footballGoalRateProbabilities(
-          adjustedHomeRating, adjustedAwayRating,
-          venueAverage(homeHistory, true, "scored", 1.45),
-          venueAverage(homeHistory, true, "conceded", 1.15),
-          venueAverage(awayHistory, false, "scored", 1.15),
-          venueAverage(awayHistory, false, "conceded", 1.45)
-        )
-      : eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
+    const rawProbabilities = eloOutcomeProbabilities(adjustedHomeRating, adjustedAwayRating, fixture.sport);
     const probs = calibrateProbabilities(rawProbabilities, profile.calibrationTemperature);
     const actual = (getSportModelProfile(fixture.sport)?.drawBase ?? 0) > 0
       ? fixture.homeScore > fixture.awayScore ? 0 : fixture.homeScore === fixture.awayScore ? 1 : 2

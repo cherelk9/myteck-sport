@@ -3095,28 +3095,42 @@ export default {
             : env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures").first<{total:number}>(),
           loadTrainingCoverage()
         ]);
-        const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, row.value]));
+        const state = Object.fromEntries((stateRows.results ?? []).map(row => [row.key, decodeNeonModelStateValue(row.value)]));
         const keyFor = (key: string) => selectedSport ? state[key + "_" + selectedSport] : state[key];
-        const validationBySport = (() => { try { return JSON.parse(state.validation_by_sport || "{}"); } catch { return {}; } })();
-        const sampleCount = allSports ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
-        const trainCount = allSports ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
-        const validationCount = allSports ? null : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
-        const accuracyValue = allSports ? null : keyFor("accuracy_pct");
-        const brierValue = allSports ? null : keyFor("brier_score");
-        const trainedAt = allSports ? null : keyFor("trained_at") || latestRun?.completedAt || null;
+        const validationBySport = (() => {
+          try {
+            const parsed = JSON.parse(state.validation_by_sport || "{}") as Record<string, unknown>;
+            for (const [sportKey, sportProfile] of Object.entries(SPORT_MODEL_REGISTRY)) {
+              if (state["model_version_" + sportKey] !== sportProfile.id + " " + sportProfile.version) delete parsed[sportKey];
+            }
+            return parsed;
+          } catch { return {}; }
+        })();
+        const versionMatches = allSports || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
+        const selectedValidation = !allSports && selectedSport
+          ? validationBySport[selectedSport] as {sampleCount?:number;accuracyPct?:number;baselineAccuracyPct?:number;balancedAccuracyPct?:number;brierScore?:number}|undefined
+          : undefined;
+        const sampleCount = allSports || !versionMatches ? null : Number(selectedValidation?.sampleCount || keyFor("sample_count") || latestRun?.sampleCount || 0);
+        const trainCount = allSports || !versionMatches ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
+        const validationCount = allSports || !versionMatches ? 0 : Number(selectedValidation?.sampleCount || keyFor("validation_count") || latestRun?.validationCount || 0);
+        const accuracyValue = allSports || !versionMatches ? null : selectedValidation?.accuracyPct ?? keyFor("accuracy_pct");
+        const brierValue = allSports || !versionMatches ? null : selectedValidation?.brierScore ?? keyFor("brier_score");
+        const trainedAt = allSports || !versionMatches ? null : keyFor("trained_at") || latestRun?.completedAt || null;
         const statusBody = {
           sport: allSports ? "all" : selectedSport || "football",
           model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
           modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
           modelVersion: profile?.version || (allSports ? "multi" : "1.1.2"),
+          activeModelVersion: allSports ? null : state["model_version_" + selectedSport] || null,
+          versionMatches: allSports ? null : versionMatches,
           algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Ensemble CatBoost football multi-classes calibré"),
-          status: allSports ? "multisport" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
+          status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
           sampleCount,
           trainCount,
           validationCount,
           accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
-          baselineAccuracyPct: allSports || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
-          balancedAccuracyPct: allSports || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
+          baselineAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.baselineAccuracyPct ?? keyFor("baseline_accuracy_pct") ?? 0),
+          balancedAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.balancedAccuracyPct ?? keyFor("balanced_accuracy_pct") ?? 0),
           validationBySport,
           brierScore: brierValue ? Number(brierValue) : allSports ? null : latestRun?.brierScore ?? null,
           teamCount: teamCount?.total ?? 0,
@@ -3129,15 +3143,15 @@ export default {
           latestRun: latestRun || null,
           recentRuns: recentRuns.results ?? [],
           trainingDataBySport,
-          contextualSamples: allSports ? null : Number(keyFor("contextual_samples") || 0),
-          featureCoverage: (() => { try { return JSON.parse(allSports ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
+          contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
+          featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
           activeFactors: ["force historique pré-match (variable complémentaire)", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
           awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
           bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
           note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
         };
         const statusBodyJson = JSON.stringify(statusBody);
-        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: 1800 }).catch(() => undefined);
+        await env.CACHE.put(statusCacheKey, statusBodyJson, { expirationTtl: 300 }).catch(() => undefined);
         return new Response(statusBodyJson, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M Sports model status unavailable", error);

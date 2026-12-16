@@ -20,3 +20,9 @@ export function isD1DailyReadLimitError(error: unknown): boolean {
 export function nextUtcMidnightWithBuffer(now: Date): number {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) + 30_000;
 }
+
+/** Detect Cloudflare KV's hard daily write cap so the cache can fail open. */
+export function isKVDailyWriteLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return message.toLowerCase().includes("kv put() limit exceeded for the day") || /daily write limit/i.test(message);
+}

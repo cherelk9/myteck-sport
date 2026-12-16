@@ -15,7 +15,9 @@ describe("isolated sport model registry", () => {
     expect(getSportModelProfile("football")?.drawBase).toBeGreaterThan(0);
     expect(getSportModelProfile("rugby")?.drawBase).toBeGreaterThan(0);
     expect(getSportModelProfile("hockey")?.drawBase).toBeGreaterThan(0);
-    expect(getSportModelProfile("cricket")?.drawBase).toBeGreaterThan(0);
+    expect(getSportModelProfile("cricket")?.drawBase).toBe(0);
+    expect(getSportModelProfile("cricket")?.version).toBe("1.1.0");
+    expect(getSportModelProfile("cricket")?.priorMatches).toBe(0);
     for (const sport of ["basketball", "tennis", "baseball", "motorsport"]) {
       expect(getSportModelProfile(sport)?.drawBase).toBe(0);
     }

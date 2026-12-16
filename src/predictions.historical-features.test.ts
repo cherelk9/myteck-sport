@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildPrediction } from "./predictions";
 
-describe("M Sports historical-form prediction integration", () => {
+describe("M Football production inference", () => {
   const base = {
     status: "Scheduled",
     home_team: "Manchester City",
@@ -11,72 +11,44 @@ describe("M Sports historical-form prediction integration", () => {
     away_elo_rating: 1550,
     home_elo_matches: 80,
     away_elo_matches: 80,
-    home_historical_form_available: true,
-    away_historical_form_available: true,
-    home_performance_adjustment: 12,
-    away_performance_adjustment: -4
+    football_model_version: "m-football 2.0.0",
+    // CatBoost artifact output order is [away, draw, home].
+    football_boosting_probabilities: [0.2, 0.3, 0.5]
   };
 
-  it("does not count provider recent form a second time when historical features are present", () => {
+  it("uses the calibrated CatBoost 1X2 probabilities without Elo or weather recalibration", () => {
+    const prediction = buildPrediction({
+      ...base,
+      weather: { precipitationMm: 90, windKph: 100, temperatureC: -5, humidityPct: 100 }
+    }, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction).toMatchObject({ home: 50, draw: 30, away: 20, modelVersion: "2.0.0" });
+    expect(prediction!.engine).toContain("CatBoost");
+  });
+
+  it("refuses to silently fall back to Elo when the CatBoost artifact is missing", () => {
+    expect(buildPrediction({ ...base, football_boosting_probabilities: undefined }, "football")).toBeNull();
+    expect(buildPrediction({ ...base, football_model_version: "m-football 1.1.2" }, "football")).toBeNull();
+  });
+
+  it("does not let legacy form or rating changes override the CatBoost output", () => {
     const first = buildPrediction({ ...base, home_form: "WWWWW", away_form: "LLLLL" }, "football");
-    const second = buildPrediction({ ...base, home_form: "LLLLL", away_form: "WWWWW" }, "football");
+    const second = buildPrediction({
+      ...base, home_form: "LLLLL", away_form: "WWWWW",
+      home_elo_rating: 1900, away_elo_rating: 1200
+    }, "football");
     expect(first).not.toBeNull();
     expect(second).not.toBeNull();
-    expect(first?.home).toBe(second?.home);
-    expect(first?.draw).toBe(second?.draw);
-    expect(first?.away).toBe(second?.away);
+    expect([first!.home, first!.draw, first!.away]).toEqual([second!.home, second!.draw, second!.away]);
   });
 
-  it("applies bounded historical performance adjustments to the Elo estimate", () => {
-    const neutral = buildPrediction({
-      ...base,
-      home_performance_adjustment: 0,
-      away_performance_adjustment: 0
-    }, "football");
-    const adjusted = buildPrediction(base, "football");
-    expect(neutral).not.toBeNull();
-    expect(adjusted).not.toBeNull();
-    expect(adjusted!.home).toBeGreaterThan(neutral!.home);
-  });
-
-  it("uses the new football algorithm only after its model version is promoted", () => {
-    const withVenueRates = {
-      ...base,
-      home_venue_goals_for_10: 1.8,
-      home_venue_goals_against_10: 0.9,
-      away_venue_goals_for_10: 1.1,
-      away_venue_goals_against_10: 1.4
-    };
-    const publishedFallback = buildPrediction(withVenueRates, "football");
-    const promotedCandidate = buildPrediction({
-      ...withVenueRates,
-      football_model_version: "m-football 1.7.0"
-    }, "football");
-    expect(publishedFallback?.modelVersion).toBe("1.1.2");
-    expect(promotedCandidate?.modelVersion).toBe("1.7.0");
-  });
-
-  it("keeps the legacy provider-form path when historical features are unavailable", () => {
-    const strongHome = buildPrediction({
-      ...base,
-      home_historical_form_available: false,
-      away_historical_form_available: false,
-      home_form: "WWWWW",
-      away_form: "LLLLL",
-      home_performance_adjustment: 0,
-      away_performance_adjustment: 0
-    }, "football");
-    const strongAway = buildPrediction({
-      ...base,
-      home_historical_form_available: false,
-      away_historical_form_available: false,
-      home_form: "LLLLL",
-      away_form: "WWWWW",
-      home_performance_adjustment: 0,
-      away_performance_adjustment: 0
-    }, "football");
-    expect(strongHome).not.toBeNull();
-    expect(strongAway).not.toBeNull();
-    expect(strongHome!.home).toBeGreaterThan(strongAway!.home);
+  it("keeps non-football sport models independent from the football CatBoost requirement", () => {
+    const prediction = buildPrediction({
+      status: "Scheduled", home_team: "Home", away_team: "Away",
+      home_elo_rating: 1540, away_elo_rating: 1460,
+      home_elo_matches: 12, away_elo_matches: 12
+    }, "basketball");
+    expect(prediction).not.toBeNull();
+    expect(prediction!.draw).toBeNull();
   });
 });

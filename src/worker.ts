@@ -2411,11 +2411,18 @@ export default {
           FROM m_sports_training_fixtures
           WHERE sport = ${sport} AND starts_at < ${before} AND starts_at >= ${cutoff}
             AND (lower(home_team) = lower(${home}) OR lower(away_team) = lower(${home})
-              OR lower(home_team) = lower(${away}) OR lower(away_team) = lower(${away}))
+              OR lower(home_team) = lower(${away}) OR lower(away_team) = lower(${away})
+              OR lower(home_team) LIKE '%' || lower(${home}) || '%' OR lower(away_team) LIKE '%' || lower(${home}) || '%'
+              OR lower(home_team) LIKE '%' || lower(${away}) || '%' OR lower(away_team) LIKE '%' || lower(${away}) || '%')
           ORDER BY starts_at DESC LIMIT 2500` as unknown as Array<{id:string;sport:string;competition:string;homeTeam:string;awayTeam:string;startsAt:string;homeScore:number;awayScore:number}>;
         const valid = rows.filter(row => Number.isFinite(Date.parse(row.startsAt)) && Number.isInteger(Number(row.homeScore)) &&
           Number.isInteger(Number(row.awayScore)) && Number(row.homeScore) >= 0 && Number(row.awayScore) >= 0);
-        const historical: HistoricalTeamMatch[] = valid.map(row => ({ sport: row.sport, home_team: row.homeTeam, away_team: row.awayTeam,
+        const competitionRows = competition ? valid.filter(row => (row.competition || "").toLowerCase() === competition.toLowerCase()) : [];
+        const competitionHomeCount = competitionRows.filter(row => teamIdentity(row.homeTeam) === teamIdentity(home) || teamIdentity(row.awayTeam) === teamIdentity(home)).length;
+        const competitionAwayCount = competitionRows.filter(row => teamIdentity(row.homeTeam) === teamIdentity(away) || teamIdentity(row.awayTeam) === teamIdentity(away)).length;
+        const useCompetitionHistory = Boolean(competition && competitionHomeCount >= 3 && competitionAwayCount >= 3);
+        const selectedRows = useCompetitionHistory ? competitionRows : valid;
+        const historical: HistoricalTeamMatch[] = selectedRows.map(row => ({ sport: row.sport, home_team: row.homeTeam, away_team: row.awayTeam,
           home_score: Number(row.homeScore), away_score: Number(row.awayScore), starts_at: row.startsAt }));
         const homeHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(home) || teamIdentity(row.away_team) === teamIdentity(home));
         const awayHistory = historical.filter(row => teamIdentity(row.home_team) === teamIdentity(away) || teamIdentity(row.away_team) === teamIdentity(away));
@@ -2451,7 +2458,7 @@ export default {
         if (minCount < 3) warnings.push("Moins de trois résultats historiques pour au moins une équipe.");
         if (freshnessDays !== null && freshnessDays > 365) warnings.push("Les dernières données disponibles sont anciennes.");
         if (!homeRating || !awayRating) warnings.push("Notes Elo complètes indisponibles : la forme récente sert de solution de repli.");
-        if (competition && !valid.some(row => row.competition?.toLowerCase() === competition.toLowerCase())) warnings.push("Historique spécifique à cette compétition non trouvé ; les résultats de l’équipe toutes compétitions confondues sont utilisés.");
+        if (competition && !useCompetitionHistory) warnings.push("Historique spécifique à cette compétition trop limité ; les résultats de l’équipe toutes compétitions confondues sont utilisés.");
         return Response.json({
           sport, model: profile.name, modelVersion: profile.version, home, away, competition, startsAt: before,
           dataQuality: { level: quality, homeMatches: homeCount, awayMatches: awayCount, matchesUsed: valid.length,

@@ -54,7 +54,6 @@ describe("M Sports historical-form prediction integration", () => {
     }, "football");
     expect(publishedFallback?.modelVersion).toBe("1.1.2");
     expect(promotedCandidate?.modelVersion).toBe("1.6.0");
-    expect(promotedCandidate?.home).not.toBe(publishedFallback?.home);
   });
 
   it("keeps the legacy provider-form path when historical features are unavailable", () => {

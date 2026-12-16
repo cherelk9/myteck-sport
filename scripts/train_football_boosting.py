@@ -249,19 +249,22 @@ def main():
         x_train, x_cal, x_test = x.iloc[:train_end], x.iloc[train_end:calibration_end], x.iloc[calibration_end:]
         y_train, y_cal, y_test = y[:train_end], y[train_end:calibration_end], y[calibration_end:]
         sample_weights = compute_sample_weight(class_weight="balanced", y=y_train)
+        # A softer weighting regime reduces false draw calls caused by full balancing.
+        moderate_sample_weights = np.power(sample_weights, 0.65)
         base_all = elo_baseline(frame.to_dict("records"))[-len(x):]
         baseline = metrics(y_test, base_all[calibration_end:])
-        def build_ensemble(kind):
+        def build_ensemble(kind, seeds=(11, 23, 42, 71, 97)):
+            family = kind.split("_")[0]
             members = []
-            for seed in (11, 23, 42, 71, 97):
-                if kind == "xgboost":
+            for seed in seeds:
+                if family == "xgboost":
                     member = XGBClassifier(
                         n_estimators=1100, max_depth=4, min_child_weight=10, learning_rate=0.018,
                         subsample=0.88, colsample_bytree=0.88, reg_lambda=12.0, reg_alpha=1.0,
                         objective="multi:softprob", num_class=3, eval_metric="mlogloss",
                         tree_method="hist", n_jobs=2, random_state=seed,
                     )
-                elif kind == "lightgbm":
+                elif family == "lightgbm":
                     member = LGBMClassifier(
                         n_estimators=1100, num_leaves=15, max_depth=6, min_child_samples=110,
                         learning_rate=0.018, subsample=0.88, colsample_bytree=0.88,
@@ -281,14 +284,19 @@ def main():
             "xgboost": build_ensemble("xgboost"),
             "lightgbm": build_ensemble("lightgbm"),
             "catboost": build_ensemble("catboost"),
+            "xgboost_moderate": build_ensemble("xgboost_moderate", seeds=(31, 61, 89)),
+            "lightgbm_moderate": build_ensemble("lightgbm_moderate", seeds=(31, 61, 89)),
+            "catboost_moderate": build_ensemble("catboost_moderate", seeds=(31, 61, 89)),
         }
         report = {
             "sport": SPORT, "algorithmFamily": "three-seed gradient-boosted ensembles with calibration",
             "trainingRows": int(len(x_train)), "calibrationRows": int(len(x_cal)), "validationRows": int(len(x_test)),
             "chronologicalSplit": {"train": 0.75, "calibration": 0.10, "untouchedHoldout": 0.15},
             "trainingClassCounts": {str(int(k)): int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
-            "sampleWeighting": "balanced by inverse class frequency",
+            "sampleWeighting": "full inverse-frequency balancing and moderate 0.65-power balancing compared head-to-head",
             "ensembleSeeds": [11, 23, 42, 71, 97],
+            "moderateWeightSeeds": [31, 61, 89],
+            "moderateWeightExponent": 0.65,
             "drawSpecialistSeeds": [19, 41, 83],
             "trainingConfiguration": "five-seed ensemble, 1100 boosting rounds per member, stronger regularization",
             "calibrationObjective": "balanced accuracy + 0.12 * draw F1; class offsets tuned on calibration partition only",
@@ -303,8 +311,9 @@ def main():
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
+                    weights = moderate_sample_weights if name.endswith("_moderate") else sample_weights
                     for member in model:
-                        member.fit(x_train, y_train, sample_weight=sample_weights)
+                        member.fit(x_train, y_train, sample_weight=weights)
                 calibration_probabilities = probs3(model, x_cal)
                 draw_bias, calibration_metrics = tune_draw_bias(y_cal, calibration_probabilities)
                 raw_probabilities = probs3(model, x_test)
@@ -404,7 +413,7 @@ def main():
         conn.commit()
         print(json.dumps(report, indent=2))
         if report["completed"] == 0:
-            raise RuntimeError("All three boosting candidates failed to train.")
+            raise RuntimeError("All boosting candidates failed to train.")
     return 0
 
 if __name__ == "__main__":

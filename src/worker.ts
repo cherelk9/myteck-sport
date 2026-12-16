@@ -2847,14 +2847,40 @@ export default {
             } catch { return {}; }
           })();
           const versionMatches = allSports || state["model_version_" + selectedSport] === profile?.id + " " + profile?.version;
-          const latestRun = overview.latestRun;
-          const recentRuns = overview.recentRuns;
-          const sampleCount = allSports || !versionMatches ? null : Number(keyFor("sample_count") || latestRun?.sampleCount || 0);
-          const trainCount = allSports || !versionMatches ? null : Number(keyFor("train_count") || latestRun?.trainCount || 0);
-          const validationCount = allSports || !versionMatches ? 0 : Number(keyFor("validation_count") || latestRun?.validationCount || 0);
-          const accuracyValue = allSports || !versionMatches ? null : keyFor("accuracy_pct");
-          const brierValue = allSports || !versionMatches ? null : keyFor("brier_score");
-          const trainedAt = allSports || !versionMatches ? null : keyFor("trained_at") || latestRun?.completedAt || null;
+          const selectedValidation = !allSports && selectedSport
+            ? validationBySport[selectedSport] as { sampleCount?: number; accuracyPct?: number; baselineAccuracyPct?: number; balancedAccuracyPct?: number; brierScore?: number } | undefined
+            : undefined;
+          let footballCandidate: Record<string, unknown> | null = null;
+          if (selectedSport === "football") {
+            try {
+              const parsed = JSON.parse(state.candidate_boosting_football_catboost_elo_blend || "{}");
+              if (parsed && typeof parsed === "object") footballCandidate = parsed as Record<string, unknown>;
+            } catch { footballCandidate = null; }
+          }
+          const candidateTrainRows = Number(footballCandidate?.trainingRows ?? 0);
+          const candidateCalibrationRows = Number(footballCandidate?.calibrationRows ?? 0);
+          const candidateValidationRows = Number(footballCandidate?.validationRows ?? selectedValidation?.sampleCount ?? 0);
+          const candidateSampleRows = candidateTrainRows + candidateCalibrationRows + candidateValidationRows;
+          const baseLatestRun = overview.latestRun;
+          const latestRun = footballCandidate ? {
+            id: "catboost-" + String(footballCandidate.trainedAt || keyFor("trained_at") || "active"),
+            source: "CatBoost + prior Elo · archive Neon",
+            startedAt: footballCandidate.trainedAt || keyFor("trained_at") || null,
+            completedAt: footballCandidate.trainedAt || keyFor("trained_at") || null,
+            sampleCount: candidateSampleRows || candidateValidationRows,
+            trainCount: candidateTrainRows,
+            validationCount: candidateValidationRows,
+            accuracyPct: Number(footballCandidate.accuracyPct ?? selectedValidation?.accuracyPct ?? 0),
+            brierScore: Number(footballCandidate.brierScore ?? selectedValidation?.brierScore ?? 0),
+            status: footballCandidate.productionEligible === true ? "completed" : "not_promoted"
+          } : baseLatestRun;
+          const recentRuns = footballCandidate ? [latestRun] : overview.recentRuns;
+          const sampleCount = allSports || !versionMatches ? null : candidateSampleRows || Number(selectedValidation?.sampleCount || keyFor("sample_count") || latestRun?.sampleCount || 0);
+          const trainCount = allSports || !versionMatches ? null : candidateTrainRows || Number(keyFor("train_count") || latestRun?.trainCount || 0);
+          const validationCount = allSports || !versionMatches ? 0 : Number(selectedValidation?.sampleCount || candidateValidationRows || keyFor("validation_count") || latestRun?.validationCount || 0);
+          const accuracyValue = allSports || !versionMatches ? null : selectedValidation?.accuracyPct ?? keyFor("accuracy_pct");
+          const brierValue = allSports || !versionMatches ? null : selectedValidation?.brierScore ?? keyFor("brier_score");
+          const trainedAt = allSports || !versionMatches ? null : footballCandidate?.trainedAt || keyFor("trained_at") || latestRun?.completedAt || null;
           const statusBody = {
             sport: allSports ? "all" : selectedSport || "football",
             model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
@@ -2864,8 +2890,8 @@ export default {
             status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
             sampleCount, trainCount, validationCount,
             accuracyPct: accuracyValue ? Number(accuracyValue) : allSports ? null : latestRun?.accuracyPct ?? null,
-            baselineAccuracyPct: allSports || !versionMatches || !keyFor("baseline_accuracy_pct") ? null : Number(keyFor("baseline_accuracy_pct")),
-            balancedAccuracyPct: allSports || !versionMatches || !keyFor("balanced_accuracy_pct") ? null : Number(keyFor("balanced_accuracy_pct")),
+            baselineAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.baselineAccuracyPct ?? keyFor("baseline_accuracy_pct") ?? 0),
+            balancedAccuracyPct: allSports || !versionMatches ? null : Number(selectedValidation?.balancedAccuracyPct ?? keyFor("balanced_accuracy_pct") ?? 0),
             validationBySport,
             brierScore: brierValue ? Number(brierValue) : allSports ? null : latestRun?.brierScore ?? null,
             teamCount: overview.teamCount,

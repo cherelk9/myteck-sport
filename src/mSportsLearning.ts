@@ -328,6 +328,23 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayFeatureAdjustment = fixture.sport === "football" ? footballTeamFeatureAdjustment(awayHistory, false) : 0;
     const adjustedHomeRating = bayesianShrinkRating(homeRating + adjustment + homeFeatureAdjustment, counts.get(homeKey) ?? 0, profile.priorMatches);
     const adjustedAwayRating = bayesianShrinkRating(awayRating + awayFeatureAdjustment, counts.get(awayKey) ?? 0, profile.priorMatches);
+    const publishedHomeRating = fixture.sport === "football" ? getPublished(homeKey) : 0;
+    const publishedAwayRating = fixture.sport === "football" ? getPublished(awayKey) : 0;
+    const publishedPredictionHome = fixture.sport === "football"
+      ? bayesianShrinkRating(publishedHomeRating + adjustment + homeFeatureAdjustment, publishedCounts.get(homeKey) ?? 0, profile.priorMatches) : 0;
+    const publishedPredictionAway = fixture.sport === "football"
+      ? bayesianShrinkRating(publishedAwayRating + awayFeatureAdjustment, publishedCounts.get(awayKey) ?? 0, profile.priorMatches) : 0;
+    const publishedProbabilities = fixture.sport === "football"
+      ? calibrateProbabilities(legacyFootballEloProbabilities(publishedPredictionHome, publishedPredictionAway), profile.calibrationTemperature)
+      : [];
+    const publishedUpdateAdjustment = fixture.sport === "football"
+      ? contextualRatingAdjustment({
+          homeRecentForm: homeForm, awayRecentForm: awayForm,
+          homeRestDays: homeRest, awayRestDays: awayRest,
+          homeMatchesLast7Days: homeLoad, awayMatchesLast7Days: awayLoad,
+          seasonProgress: progress ?? undefined
+        })
+      : 0;
     const venueAverage = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>,
       venue: boolean, field: "scored" | "conceded", baseline: number): number => {
       const selected = rows.filter(row => row.home === venue).slice(-10);

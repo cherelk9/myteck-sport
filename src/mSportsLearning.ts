@@ -171,7 +171,7 @@ export function footballConditionalEloProbabilities(
   const baseDraw = Math.min(profile.drawCap, profile.drawBase * Math.exp(-Math.abs(difference) / profile.drawDecay));
   // Use the score model only to condition draw likelihood. Elo retains the
   // home/away win split, avoiding the home bias of a raw Poisson 1X2 classifier.
-  const draw = Math.max(0.15, Math.min(0.42, baseDraw + (goalProbabilities[1] - 0.27) * 0.65));
+  const draw = Math.max(0.15, Math.min(0.42, baseDraw + (goalProbabilities[1] - 0.27) * 0.9));
   return [home * (1 - draw), draw, (1 - home) * (1 - draw)];
 }
 

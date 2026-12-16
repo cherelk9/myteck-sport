@@ -789,6 +789,7 @@ export default {
             state = await loadNeonModelState(env.NEON_DATABASE_URL);
           } catch (neonError) {
             console.warn("Public model health falling back to D1 metadata; Neon unavailable", neonError);
+            if (await isD1DailyQuotaPaused(env)) throw neonError;
             state = Object.fromEntries(((await env.DB.prepare("SELECT state_key, state_value FROM m_sports_model_state").all<{state_key:string;state_value:string}>()).results ?? []).map(row => [row.state_key, decodeNeonModelStateValue(row.state_value)]));
           }
         } else {
@@ -850,7 +851,9 @@ export default {
           }
         }
         let legacySports: Array<{id:string;name:string;slug:string}> = [];
-        try {
+        if (await isD1DailyQuotaPaused(env)) {
+          console.warn("D1 sports catalogue read paused until quota reset");
+        } else try {
           const legacy = await env.DB.prepare("SELECT id, name, slug FROM sports WHERE is_active = 1 ORDER BY name").all<{id:string;name:string;slug:string}>();
           legacySports = legacy.results ?? [];
         } catch (error) {
@@ -1895,7 +1898,7 @@ export default {
               ? await sql`SELECT analysis_date AS date,sport,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} AND sport=${sport}`
               : await sql`SELECT analysis_date AS date,sport,provider,match_count AS "matchCount",analysis_text AS analysis,generated_at AS "generatedAt" FROM sport_daily_analyses WHERE analysis_date=${date} ORDER BY sport`;
             return rows as unknown as Array<Record<string,unknown>>;
-          }, d1Read, error => console.warn("Daily analyses read routed to D1", String(error)));
+          }, async () => { if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active."); return d1Read(); }, error => console.warn("Daily analyses read routed to D1", String(error)));
           analyses = routed.value;
         } else {
           analyses = await d1Read();
@@ -2877,6 +2880,7 @@ export default {
             console.warn("M Sports status using D1 after Neon read failure", String(error));
           }
         }
+        if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active; serving last successful model status if available.");
         const loadTrainingCoverage = async () => {
           const cacheKey = "m-sports:data-coverage:v2";
           const cached = await env.CACHE.get(cacheKey);

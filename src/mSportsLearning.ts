@@ -22,7 +22,11 @@ export type EloTrainingResult = {
   baselineAccuracyPct: number | null;
   balancedAccuracyPct: number | null;
   brierScore: number | null;
-  validationBySport: Record<string, { sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number; classRecallPct: Record<string, number | null>; brierScore: number }>;
+  validationBySport: Record<string, {
+    sampleCount: number; accuracyPct: number; baselineAccuracyPct: number; balancedAccuracyPct: number;
+    classRecallPct: Record<string, number | null>; brierScore: number;
+    publishedBaseline?: { sampleCount: number; accuracyPct: number; balancedAccuracyPct: number; classRecallPct: Record<string, number | null>; brierScore: number };
+  }>;
   trainedAt: string;
   contextualSamples: number;
   featureCoverage: { recentFormPct: number; restDaysPct: number; congestionPct: number; seasonPhasePct: number };
@@ -240,10 +244,15 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const split = Math.max(1, Math.floor(ordered.length * 0.8));
   const ratings = new Map<string, number>();
   const counts = new Map<string, number>();
+  // A separate walk-forward copy of the published 1.1.2 rating updates gives
+  // an apples-to-apples baseline on the exact same outer validation fixtures.
+  const publishedRatings = new Map<string, number>();
+  const publishedCounts = new Map<string, number>();
   const names = new Map<string, string>();
   const prior = new Map<string, Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>>();
   const key = (sport: string, team: string) => sport + "|" + teamIdentity(team);
   const get = (sport: string, team: string) => ratings.get(key(sport, team)) ?? START_RATING;
+  const getPublished = (teamKey: string) => publishedRatings.get(teamKey) ?? START_RATING;
   const form = (rows: Array<{ at: number; result: number; scored: number; conceded: number; home: boolean }>): number | undefined => {
     const recent = rows.slice(-5);
     if (!recent.length) return undefined;
@@ -279,6 +288,7 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
   const baselineChoice = new Map<string, number>();
   for (const [sport, counts] of baselineCounts) baselineChoice.set(sport, counts.indexOf(Math.max(...counts)));
   const sportValidation = new Map<string, { count: number; correct: number; baselineCorrect: number; brier: number; classCounts: number[]; classCorrect: number[] }>();
+  const publishedFootballValidation = { count: 0, correct: 0, brier: 0, classCounts: [0, 0, 0], classCorrect: [0, 0, 0] };
   let contextualSamples = 0;
   let formSamples = 0;
   let restSamples = 0;

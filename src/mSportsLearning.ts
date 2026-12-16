@@ -360,8 +360,8 @@ export function trainEloModel(fixtures: LearningFixture[]): EloTrainingResult {
     const awayRows = prior.get(awayKey) ?? [];
     homeRows.push({ at, result: actualHome, scored: fixture.homeScore, conceded: fixture.awayScore, home: true });
     awayRows.push({ at, result: 1 - actualHome, scored: fixture.awayScore, conceded: fixture.homeScore, home: false });
-    if (homeRows.length > 30) homeRows.shift();
-    if (awayRows.length > 30) awayRows.shift();
+    if (homeRows.length > 60) homeRows.shift();
+    if (awayRows.length > 60) awayRows.shift();
     prior.set(homeKey, homeRows);
     prior.set(awayKey, awayRows);
   });

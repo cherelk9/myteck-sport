@@ -103,7 +103,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       status: "Scheduled",
       home_team: "Manchester City",
       away_team: "Bradford City",
-      start_time: "2026-12-15T20:00:00.000Z",
+      start_time: "2099-12-15T20:00:00.000Z",
       home_elo_rating: 1600,
       away_elo_rating: 1500,
       home_elo_matches: 20,

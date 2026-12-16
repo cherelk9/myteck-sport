@@ -473,26 +473,51 @@ async function configuredAccountCount(env: Env): Promise<number> {
   return count;
 }
 
+let footballBoostingArtifactMemory: { artifact: FootballBoostingArtifact | null; expiresAt: number } | null = null;
+
 async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
-  const cacheKey = "m-sports:football:boosting-artifact:v1";
+  const now = Date.now();
+  if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
+    return footballBoostingArtifactMemory.artifact;
+  }
+  const cacheKey = "m-sports:football:boosting-artifact:v2";
   const cached = await env.CACHE.get(cacheKey);
   if (cached) {
-    try { return JSON.parse(cached) as FootballBoostingArtifact; } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
+    try {
+      const artifact = JSON.parse(cached) as FootballBoostingArtifact;
+      if (artifact.schemaVersion === 1 && artifact.modelFamily === "catboost-oblivious-ensemble" &&
+        Array.isArray(artifact.models) && Array.isArray(artifact.featureNames)) {
+        footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+        return artifact;
+      }
+      await env.CACHE.delete(cacheKey).catch(() => undefined);
+    } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
   }
-  if (!env.NEON_DATABASE_URL) return null;
+  if (!env.NEON_DATABASE_URL) {
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+    return null;
+  }
   try {
     const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
       WHERE state_key = 'football_boosting_artifact_v1' LIMIT 1`;
     const raw = String(rows[0]?.state_value ?? "");
-    if (!raw) return null;
+    if (!raw) {
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      return null;
+    }
     const artifact = JSON.parse(raw) as FootballBoostingArtifact;
     if (artifact.schemaVersion !== 1 || artifact.modelFamily !== "catboost-oblivious-ensemble" ||
-      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) return null;
-    await env.CACHE.put(cacheKey, raw, { expirationTtl: 900 }).catch(error =>
+      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) {
+      footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
+      return null;
+    }
+    footballBoostingArtifactMemory = { artifact, expiresAt: now + 60_000 };
+    await env.CACHE.put(cacheKey, raw, { expirationTtl: 300 }).catch(error =>
       console.warn("Football model artifact could not be cached; using Neon copy", String(error))
     );
     return artifact;
   } catch (error) {
+    footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 15_000 };
     console.warn("Promoted CatBoost football artifact unavailable", String(error));
     return null;
   }

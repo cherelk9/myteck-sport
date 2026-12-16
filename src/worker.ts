@@ -4091,18 +4091,28 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   const currentSeason = new Date().getUTCMonth() >= 6
     ? currentYear + "-" + String(currentYear + 1).slice(-2)
     : (currentYear - 1) + "-" + String(currentYear).slice(-2);
-  // Historical seasons are already stored in Neon. Refresh only the active
-  // season and seven high-coverage competitions to stay inside the Worker
-  // subrequest budget; never scan every archived season on one alarm.
-  const leagues = ["en.1", "de.1", "es.1", "it.1", "fr.1", "pt.1", "uefa.cl"];
+  // Expand beyond top flights: OpenFootball publishes several national
+  // second/third tiers and regional competitions as CC0 JSON. Keep this list
+  // bounded so a single Worker alarm stays within its subrequest budget.
+  // Missing season files are normal and are skipped without failing training.
+  const leagues = [
+    "en.1", "en.2", "en.3", "en.4",
+    "de.1", "de.2", "de.3",
+    "es.1", "es.2",
+    "it.1", "it.2",
+    "fr.1", "fr.2",
+    "pt.1", "nl.1", "sco.1", "be.1", "tr.1",
+    "uefa.cl", "uefa.el", "uefa.conf",
+    "br.1", "ar.1", "us.1", "mx.1", "jp.1", "cn.1"
+  ];
   const fixtures: NeonHistoricalFixture[] = [];
   const cacheTtls = getOpenFootballCacheTtls(currentSeason, currentSeason);
-  const seasonKey = "m-sports:neon-openfootball:imported:v2:" + currentSeason;
+  const seasonKey = "m-sports:neon-openfootball:imported:v3:" + currentSeason;
   if (await env.CACHE.get(seasonKey)) return fixtures;
   let successfulFiles = 0;
   for (const league of leagues) {
     try {
-      const dataKey = "m-sports:neon-openfootball:data:v2:" + currentSeason + ":" + league;
+      const dataKey = "m-sports:neon-openfootball:data:v3:" + currentSeason + ":" + league;
       let payload: unknown = null;
       const cached = await env.CACHE.get(dataKey);
       if (cached) { try { payload = JSON.parse(cached); } catch { payload = null; } }

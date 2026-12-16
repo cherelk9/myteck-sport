@@ -1662,7 +1662,7 @@ export default {
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
-      const staleCacheKey="m-sports:picks:last-success:v1:"+sport+":"+encodeURIComponent(leagueRaw);
+      const staleCacheKey="m-sports:picks:last-success:v1:"+sport+":"+(getSportModelProfile(sport)?.version||"unknown")+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {

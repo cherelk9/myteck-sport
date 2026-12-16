@@ -525,7 +525,7 @@ async function loadFootballHistoryForTeams(
 ): Promise<HistoricalTeamMatch[]> {
   if (!env.NEON_DATABASE_URL || !teams.length) return [];
   const teamKeys = [...new Set(teams.map(name => name.toLowerCase()
-    .replace(/\\b(association football club|football club|afc|fc|cf)\\b/g, " ")
+    .replace(/\b(association football club|football club|afc|fc|cf)\b/g, " ")
     .replace(/[^a-z0-9]+/g, ""))].filter(Boolean);
   if (!teamKeys.length) return [];
   const db = neon(env.NEON_DATABASE_URL);

@@ -222,6 +222,9 @@ def main():
                  AND starts_at IS NOT NULL
                ORDER BY fixture_key, starts_at ASC"""
         ).fetchall()
+        # Release the Neon read transaction before long CPU-bound model training.
+        # Otherwise Neon may terminate the idle-in-transaction session mid-fit.
+        conn.commit()
         cols = ["fixture_key", "home_team", "away_team", "starts_at", "home_score", "away_score"]
         frame = pd.DataFrame(rows, columns=cols).sort_values("starts_at", kind="stable").reset_index(drop=True)
         if len(frame) < 500:

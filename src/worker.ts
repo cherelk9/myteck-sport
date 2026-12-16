@@ -3467,7 +3467,7 @@ export default {
             const payload = await upstream.json() as { events?: unknown[] | null };
             dayEvents = Array.isArray(payload.events) ? payload.events : [];
             scheduleSource = dayEvents.length ? "TheSportsDB · jusqu'à 3 événements (offre gratuite)" : "TheSportsDB · aucun événement retourné";
-            await cachePut(env, scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: dayEvents.length ? 3600 : 180 }).catch(() => undefined);
+            await cachePut(env, scheduleCacheKey, JSON.stringify({ events: dayEvents }), { expirationTtl: 3600 }).catch(() => undefined);
           }
         } catch {
           scheduleSource = "TheSportsDB indisponible";

@@ -76,3 +76,21 @@ describe("M Sports historical match features", () => {
     expect(away?.homeWinRate).toBeNull();
   });
 });
+
+
+describe("indexed team-match features", () => {
+  it("matches single-team feature extraction and excludes fixtures after kickoff", async () => {
+    const { buildTeamMatchFeatureIndex, deriveTeamMatchFeaturesFromIndex } = await import("./mSportsMatchFeatures");
+    const fixtures: HistoricalTeamMatch[] = [
+      { sport: "football", home_team: "Manchester City FC", away_team: "Arsenal FC", home_score: 2, away_score: 1, starts_at: "2026-11-01T15:00:00Z" },
+      { sport: "football", home_team: "Liverpool FC", away_team: "Manchester City", home_score: 0, away_score: 1, starts_at: "2026-11-08T15:00:00Z" },
+      { sport: "football", home_team: "Arsenal", away_team: "Manchester City", home_score: 1, away_score: 1, starts_at: "2026-11-10T15:00:00Z" },
+      { sport: "football", home_team: "Manchester City", away_team: "Chelsea", home_score: 9, away_score: 0, starts_at: "2026-12-20T15:00:00Z" }
+    ];
+    const index = buildTeamMatchFeatureIndex(fixtures);
+    const before = "2026-12-10T15:00:00Z";
+    expect(deriveTeamMatchFeaturesFromIndex(index, "Man City", "home", before))
+      .toEqual(deriveTeamMatchFeatures(fixtures, "Manchester City FC", "home", before));
+    expect(deriveTeamMatchFeaturesFromIndex(index, "Manchester City", "home", before)?.matchesUsed).toBe(3);
+  });
+});

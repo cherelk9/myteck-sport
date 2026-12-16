@@ -19,6 +19,10 @@ const DAILY_AI_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const LOCAL_PREDICTION_SPORTS = new Set(SPORT_CATALOG.map((sport) => sport.slug));
 const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
+type FootballPrediction = { home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
+function footballPredictionKey(home:string,away:string,kickoff:string):string {
+  return ["football",teamIdentity(home),teamIdentity(away),String(kickoff).slice(0,16)].join("|");
+}
 type MatchResponse = { matches?: Match[]; events?: Match[]; data?: Match[]; fetchedAt?: string; provider?: string; attribution?: string; error?: string; notice?: string; fallbackRange?: boolean };
 type Saved = { payload: MatchResponse; savedAt: number };
 type SportNotification = { id: string; title: string; message: string; href: string; kind: "goal" | "live" | "fixture" | "news" | "analysis" | "prediction"; createdAt: number; read: boolean };
@@ -497,6 +501,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
   const [modelRatings, setModelRatings] = useState<Record<string,{rating:number;matches:number}>>({});
+  const [footballPredictions, setFootballPredictions] = useState<Record<string,FootballPrediction>>({});
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [selectedSport, setSelectedSport] = useState("football");
   const [aiAnswer, setAiAnswer] = useState("");
@@ -1479,6 +1484,48 @@ export default function App() {
     const competitionMatch = sportCompetition === "Toutes" || competition.includes(sportCompetition.toLocaleLowerCase());
     return (!query.trim() || haystack.includes(query.trim().toLocaleLowerCase()) || teamMatch) && (!liveOnly || (isLive && !isFinishedMatch(match))) && (activePage !== "sport" || (genderMatch && ageMatch && competitionMatch));
   }).sort((a,b)=>matchStartTimestamp(b.match)-matchStartTimestamp(a.match)), [shown, query, liveOnly, activePage, sportGender, sportAge, sportCompetition]);
+
+  useEffect(() => {
+    if (!online) return;
+    const targets = new Map<string,{id:string;home:string;away:string;kickoff:string}>();
+    const add = (home:string,away:string,kickoff:string) => {
+      if (!home || !away || !kickoff || !Number.isFinite(Date.parse(kickoff)) || Date.parse(kickoff) < Date.now() - 60_000) return;
+      const id = footballPredictionKey(home,away,kickoff);
+      targets.set(id,{id,home,away,kickoff});
+    };
+    for (const item of upcomingMatches) {
+      if (item.sport !== "football") continue;
+      const teams = matchTeams(item.match);
+      add(teams.home,teams.away,upcomingKickoff(item.match));
+    }
+    for (const item of filteredShown) {
+      const sport = sportKeys[item.sportLabel as Exclude<Sport,"Tous">] || "football";
+      if (sport !== "football" || isLiveMatch(item.match) || isFinishedMatch(item.match)) continue;
+      const teams = matchTeams(item.match);
+      add(teams.home,teams.away,upcomingKickoff(item.match));
+    }
+    const matches = [...targets.values()].slice(0,50);
+    if (!matches.length) return;
+    const controller = new AbortController();
+    setFootballPredictions(previous => {
+      const next = { ...previous };
+      for (const match of matches) delete next[match.id];
+      return next;
+    });
+    void fetch("/api/intelligence/football-predictions",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({matches}),signal:controller.signal,cache:"no-store"
+    }).then(async response => {
+      const payload = await response.json() as {predictions?:Array<{id:string;prediction:FootballPrediction}>;error?:string};
+      if (!response.ok) throw new Error(payload.error || "Pronostics CatBoost indisponibles.");
+      const next:Record<string,FootballPrediction> = {};
+      for (const row of payload.predictions ?? []) if (row?.id && row.prediction) next[row.id] = row.prediction;
+      if (!controller.signal.aborted) setFootballPredictions(previous=>({...previous,...next}));
+    }).catch(error => {
+      if (!controller.signal.aborted) console.warn("Football CatBoost predictions unavailable",error);
+    });
+    return () => controller.abort();
+  }, [online,upcomingMatches,filteredShown]);
 
   const filteredMarketMatches = useMemo(() => {
     const normalizedQuery = normalizeClubSearch(marketTeamQuery.trim());

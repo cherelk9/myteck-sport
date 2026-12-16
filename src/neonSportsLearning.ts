@@ -195,6 +195,11 @@ export async function trainAndPublishNeonSportModel(
         ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`,
       sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
         VALUES (${"last_attempt_at_" + sport}, ${startedAt}, ${completedAt})
+        ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`,
+      // Keep rejected candidate metrics for diagnosis without changing the
+      // published model's validation record or active ratings.
+      sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
+        VALUES (${"candidate_validation_" + sport}, ${JSON.stringify(trained.validationBySport[sport] ?? {})}, ${completedAt})
         ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`
     ]);
     return summary;

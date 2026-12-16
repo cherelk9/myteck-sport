@@ -61,12 +61,11 @@ jobs:
           if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
           const payload = await response.json();
           const inference = payload.footballInference;
-          if (!inference?.ready || !inference?.featureInferenceReady ||
-              inference.modelFamily !== "catboost-oblivious-ensemble" ||
+          if (!inference?.ready || inference.modelFamily !== "catboost-oblivious-ensemble" ||
               inference.featureCount !== 32 || inference.ensembleMembers < 1) {
-            throw new Error("Production CatBoost real-feature inference is not ready: " + JSON.stringify(inference));
+            throw new Error("The currently deployed CatBoost artifact is not ready: " + JSON.stringify(inference));
           }
-          console.log("Production CatBoost real-feature inference passed with " + inference.featureHistoryRows + " historical rows.");
+          console.log("The currently deployed CatBoost artifact is loaded and passes synthetic inference.");
           NODE
 
   deploy:

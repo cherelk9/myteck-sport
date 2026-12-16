@@ -2537,6 +2537,7 @@ export default {
               confidence, verdict, model_version AS "modelVersion", created_at AS "createdAt"
             FROM ai_predictions
             WHERE sport = ${sport} AND provider = 'M Sports local'
+              AND (sport <> 'football' OR model_version = '2.0.0')
               AND game_time_utc >= ${dayStart} AND game_time_utc < ${dayEnd}
             ORDER BY created_at DESC LIMIT 100` as unknown as Array<Record<string, unknown>>,
           sql`SELECT fixture_key AS id, competition, home_team AS home, away_team AS away,
@@ -3410,7 +3411,7 @@ export default {
               console.warn("Neon prediction picks read unavailable; using D1 fallback", String(error));
             }
           }
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (sport <> 'football' OR model_version = '2.0.0') AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
           return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
         }

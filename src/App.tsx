@@ -2808,7 +2808,7 @@ export default function App() {
               const modelAway = modelRatings[predictionSport + "|" + teamIdentity(teams.away)];
               const prediction = predictionSport==="football"
                 ? (footballPredictions[footballPredictionKey(teams.home,teams.away,upcomingKickoff(match))]??null)
-                : buildPrediction({ ...match, home_elo_rating: modelHome?.rating, away_elo_rating: modelAway?.rating, home_elo_matches: modelHome?.matches, away_elo_matches: modelAway?.matches }, predictionSport);
+                : buildPrediction({ ...predictionValidationContext(mSportsStatus?.validationBySport?.[predictionSport]), ...match, home_elo_rating: modelHome?.rating, away_elo_rating: modelAway?.rating, home_elo_matches: modelHome?.matches, away_elo_matches: modelAway?.matches }, predictionSport);
               return prediction ? <div className="prediction-card" aria-label="Pronostic indicatif M SPORT">
                 <div className="prediction-heading"><span>✳ {prediction.engine} · PRONOSTIC</span><b>Fiabilité des données : {prediction.confidence}</b></div>
                 <div className="prediction-probabilities">

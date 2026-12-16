@@ -302,6 +302,59 @@ def main():
                 report["candidates"][name] = result
             except Exception as exc:
                 report["candidates"][name] = {"status": "failed", "error": str(exc)[:1000]}
+        # Dedicated binary draw specialist: learns draw-vs-non-draw separately,
+        # then redistributes only the non-draw probability between away/home.
+        try:
+            draw_labels = (y_train == 1).astype(int)
+            draw_weights = compute_sample_weight(class_weight="balanced", y=draw_labels)
+            draw_model = LGBMClassifier(
+                n_estimators=800, num_leaves=15, max_depth=6, min_child_samples=60,
+                learning_rate=0.02, subsample=0.9, colsample_bytree=0.9,
+                reg_lambda=10.0, reg_alpha=0.75, objective="binary",
+                verbosity=-1, n_jobs=2, random_state=73,
+            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                draw_model.fit(x_train, draw_labels, sample_weight=draw_weights)
+            def combine_draw_probability(base_probabilities, draw_probability):
+                draw_probability = np.clip(np.asarray(draw_probability, dtype=float), 1e-6, 1 - 1e-6)
+                non_draw = np.clip(base_probabilities[:, 0] + base_probabilities[:, 2], 1e-8, None)
+                away_share = base_probabilities[:, 0] / non_draw
+                home_share = base_probabilities[:, 2] / non_draw
+                return np.column_stack((away_share * (1 - draw_probability),
+                                        draw_probability,
+                                        home_share * (1 - draw_probability)))
+            base_cal = np.mean([
+                probs3(m, x_cal) for m in candidates.values()
+            ], axis=0)
+            base_test = np.mean([
+                probs3(m, x_test) for m in candidates.values()
+            ], axis=0)
+            draw_cal = draw_model.predict_proba(x_cal)[:, 1]
+            draw_test = draw_model.predict_proba(x_test)[:, 1]
+            specialist_cal = combine_draw_probability(base_cal, draw_cal)
+            specialist_test = combine_draw_probability(base_test, draw_test)
+            specialist_bias, specialist_cal_metrics = tune_draw_bias(y_cal, specialist_cal)
+            specialist_result = metrics(y_test, apply_class_bias(specialist_test, specialist_bias))
+            specialist_result["status"] = "evaluated"
+            specialist_result["drawLogitBias"] = round(float(specialist_bias[1]), 4)
+            specialist_result["calibrationMetrics"] = specialist_cal_metrics
+            specialist_result["drawDetector"] = "LightGBM binary draw-vs-non-draw, combined with three-model away/home ensemble"
+            specialist_result["beatsSameHoldoutBaseline"] = (
+                specialist_result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
+                specialist_result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and
+                specialist_result["drawF1Pct"] > baseline["drawF1Pct"] and
+                specialist_result["brierScore"] <= baseline["brierScore"] + 0.01
+            )
+            specialist_result["productionEligible"] = False
+            specialist_result["reason"] = (
+                "Promising draw-specialist ensemble; requires multi-period validation, artifact export and TypeScript inference parity tests."
+                if specialist_result["beatsSameHoldoutBaseline"] else
+                "Did not meet all holdout promotion criteria."
+            )
+            report["candidates"]["draw_specialist_ensemble"] = specialist_result
+        except Exception as exc:
+            report["candidates"]["draw_specialist_ensemble"] = {"status": "failed", "error": str(exc)[:1000]}
         report["completed"] = sum(1 for v in report["candidates"].values() if v.get("status") == "evaluated")
         report["bestCandidate"] = max(
             (k for k, v in report["candidates"].items() if v.get("status") == "evaluated"),

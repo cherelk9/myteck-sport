@@ -1,3 +1,4 @@
+// Global bookmaker team-name matching is shared across odds providers.
 import { DurableObject } from "cloudflare:workers";
 import { neon } from "@neondatabase/serverless";
 import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";

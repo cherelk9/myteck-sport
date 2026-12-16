@@ -596,6 +596,62 @@ function footballBoostingProbabilities(
   return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
 }
 
+async function checkFootballFeatureInference(
+  env: Env,
+  artifact: FootballBoostingArtifact | null
+): Promise<{ ready: boolean; historyRows: number }> {
+  if (!env.NEON_DATABASE_URL || !artifact) return { ready: false, historyRows: 0 };
+  try {
+    const sql = neon(env.NEON_DATABASE_URL);
+    const teams = await sql`WITH team_rows AS (
+        SELECT home_team AS team FROM m_sports_training_fixtures WHERE sport = 'football'
+        UNION ALL
+        SELECT away_team AS team FROM m_sports_training_fixtures WHERE sport = 'football'
+      )
+      SELECT team, COUNT(*)::integer AS matches
+      FROM team_rows
+      GROUP BY team
+      ORDER BY matches DESC
+      LIMIT 2` as Array<{ team: string; matches: number }>;
+    if (teams.length < 2 || teamIdentity(teams[0].team) === teamIdentity(teams[1].team)) {
+      return { ready: false, historyRows: 0 };
+    }
+    const home = teams[0].team;
+    const away = teams[1].team;
+    const kickoff = new Date(Date.now() + 86400000).toISOString();
+    const history = await loadFootballHistoryForTeams(env, [home, away], new Date().toISOString());
+    const historyIndex = buildFootballBoostingHistoryIndex(history);
+    let ratings: Array<{ team: string; rating: number; matches: number }> = [];
+    try { ratings = await loadNeonRatings(env.NEON_DATABASE_URL, "football", 2000); }
+    catch (error) { console.warn("CatBoost feature smoke test could not load Elo priors", String(error)); }
+    const homeRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(home));
+    const awayRating = ratings.find(row => teamIdentity(row.team) === teamIdentity(away));
+    const probabilities = footballBoostingProbabilities(
+      artifact, history, home, away, kickoff,
+      homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches,
+      historyIndex
+    );
+    const activeVersion = await loadActiveFootballModelVersion(env);
+    const validation = await loadSportPredictionValidation(env, "football");
+    const prediction = probabilities ? buildPrediction({
+      ...validation,
+      sport: "football", status: "scheduled", home_team: home, away_team: away,
+      start_time: kickoff, football_model_version: activeVersion,
+      football_boosting_probabilities: probabilities,
+      home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
+      home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
+    }, "football") : null;
+    const probabilityTotal = prediction ? prediction.home + (prediction.draw ?? 0) + prediction.away : 0;
+    return {
+      ready: Boolean(prediction && prediction.modelVersion === "2.0.0" &&
+        prediction.engine.includes("CatBoost") && Math.abs(probabilityTotal - 100) <= 0.2),
+      historyRows: history.length
+    };
+  } catch (error) {
+    console.warn("CatBoost real-feature inference smoke test failed", String(error));
+    return { ready: false, historyRows: 0 };
+  }
+}
 async function loadFootballHistoryForTeams(
   env: Env,
   teams: string[],
@@ -930,7 +986,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v5";
+      const modelHealthCacheKey = "api:model-health:v6";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey).catch(() => null);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -978,14 +1034,17 @@ export default {
           footballSmokeProbabilities.every(value => Number.isFinite(value) && value >= 0) &&
           Math.abs(footballProbabilityTotal - 1) <= 1e-5
         );
+        const footballFeatureInference = await checkFootballFeatureInference(env, footballArtifact);
         const footballInference = {
           ready: footballInferenceReady,
+          featureInferenceReady: footballFeatureInference.ready,
+          featureHistoryRows: footballFeatureInference.historyRows,
           modelFamily: footballArtifact?.modelFamily ?? null,
           trainedAt: footballArtifact?.trainedAt ?? null,
           featureCount: footballArtifact?.featureNames?.length ?? 0,
           ensembleMembers: footballArtifact?.models?.length ?? 0
         };
-        const modelHealthStatus = footballInferenceReady ? "ok" : "degraded";
+        const modelHealthStatus = footballInferenceReady && footballFeatureInference.ready ? "ok" : "degraded";
         const modelHealthCacheSeconds = footballInferenceReady ? 300 : 30;
         const body = JSON.stringify({status:modelHealthStatus,models,footballInference,generatedAt:new Date().toISOString()});
         await cachePut(env, modelHealthCacheKey, body, { expirationTtl: modelHealthCacheSeconds }).catch(() => undefined);

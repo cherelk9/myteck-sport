@@ -4480,7 +4480,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
             }
           }));
           oddsPapiEvents = schedules.flat();
-          if (providerFailed && !forceRefresh) {
+          if (providerFailed) {
             // A provider outage/invalid key must not trigger seven retries every
             // five minutes. ESPN and API-Sports remain available as independent feeds.
             const backoffUntil = Date.now() + 30 * 60 * 1000;

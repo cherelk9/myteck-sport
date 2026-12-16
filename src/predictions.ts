@@ -1,6 +1,6 @@
 import {recentForm} from "./analysis";
 import {contextualRatingAdjustment,seasonProgress,weatherDrawAdjustment,type MatchContext} from "./mSportsContext";
-import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities,footballConditionalEloProbabilities,legacyFootballEloProbabilities} from "./mSportsLearning";
+import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities} from "./mSportsLearning";
 import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
 import { getSportModelProfile } from "./mSportsModels";
 export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
@@ -33,15 +33,9 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const homeVenueGoalsAgainst=num(m,"home_venue_goals_against_10","homeVenueGoalsAgainst10");
  const awayVenueGoalsFor=num(m,"away_venue_goals_for_10","awayVenueGoalsFor10");
  const awayVenueGoalsAgainst=num(m,"away_venue_goals_against_10","awayVenueGoalsAgainst10");
- const hasVenueGoalRates=sport==="football"&&[homeVenueGoalsFor,homeVenueGoalsAgainst,awayVenueGoalsFor,awayVenueGoalsAgainst].every(value=>value!==undefined);
- const footballModelPromoted=footballBoostingReady;
  const rawOutcomes=footballBoostingReady
   ? [suppliedBoosting[2],suppliedBoosting[1],suppliedBoosting[0]]
-  : sport==="football"&&!footballModelPromoted
-   ? legacyFootballEloProbabilities(modelHomeRating,modelAwayRating)
-   : sport==="football"&&hasVenueGoalRates
-    ? footballConditionalEloProbabilities(modelHomeRating,modelAwayRating,homeVenueGoalsFor!,homeVenueGoalsAgainst!,awayVenueGoalsFor!,awayVenueGoalsAgainst!)
-    : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
+  : eloOutcomeProbabilities(modelHomeRating,modelAwayRating,sport);
  const baseOutcomes=footballBoostingReady?rawOutcomes:calibrateProbabilities(rawOutcomes,profile.calibrationTemperature);
  let calibratedOutcomes=baseOutcomes;
  if(!footballBoostingReady&&baseOutcomes.length===3){

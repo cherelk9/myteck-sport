@@ -200,13 +200,17 @@ def elo_baseline(rows):
     return np.asarray(output)
 
 def persist(conn, key, value):
+    # Keep scalar strings plain; JSON-encoding them adds literal quotes and
+    # breaks exact model-version/status comparisons in the Worker.
+    serialized = value if isinstance(value, str) else json.dumps(
+        value, separators=(",", ":"), allow_nan=False
+    )
     conn.execute(
         """INSERT INTO m_sports_model_state(state_key,state_value,updated_at)
            VALUES (%s,%s,%s)
            ON CONFLICT(state_key) DO UPDATE SET
              state_value=EXCLUDED.state_value, updated_at=EXCLUDED.updated_at""",
-        (key, json.dumps(value, separators=(",", ":"), allow_nan=False),
-         datetime.now(timezone.utc).isoformat()),
+        (key, serialized, datetime.now(timezone.utc).isoformat()),
     )
 
 def main():

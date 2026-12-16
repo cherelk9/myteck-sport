@@ -42,6 +42,7 @@ interface Env {
 let d1DailyQuotaPausedUntilMemory = 0;
 let kvDailyWritePausedUntilMemory = 0;
 let kvDailyWriteWarningAt = 0;
+const oddsPapiScheduleBackoffUntil = new Map<string, number>();
 
 /** Treat KV as an expendable cache: once its free daily write budget is exhausted,
  * stop retrying writes in this isolate while keeping the application on Neon.
@@ -195,7 +196,9 @@ async function fetchOddsPapiSchedule(env: Env, sport: string, date: string, forc
     if (!response.ok) throw new Error("OddsPapi schedule HTTP " + response.status);
     const payload = await response.json() as unknown;
     raw = JSON.stringify(Array.isArray(payload) ? payload : []);
-    await cachePut(env, cacheKey, raw, { expirationTtl: 600 }).catch(() => undefined);
+    // Fixture schedules are stable; a one-hour cache prevents repeated free-tier
+    // provider calls while live scores and odds are refreshed through their own feeds.
+    await cachePut(env, cacheKey, raw, { expirationTtl: 3600 }).catch(() => undefined);
   }
   const rows = JSON.parse(raw) as Array<Record<string, unknown>>;
   return rows.flatMap(row => {
@@ -4463,14 +4466,28 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
         const scheduleDates = Array.from({ length: horizonDays }, (_, index) =>
           new Date(Date.parse(date + "T00:00:00Z") + index * 86400000).toISOString().slice(0, 10)
         );
-        const schedules = await Promise.all(scheduleDates.map(async scheduleDate => {
-          try { return await fetchOddsPapiSchedule(env, sport, scheduleDate, forceRefresh); }
-          catch (error) {
-            console.warn("OddsPapi fixture schedule sync failed", sport, scheduleDate, error);
-            return [];
+        const backoffKey = "oddspapi:schedule-backoff:v1:" + sport;
+        const memoryBackoffUntil = oddsPapiScheduleBackoffUntil.get(sport) ?? 0;
+        const storedBackoffUntil = Number(await env.CACHE.get(backoffKey).catch(() => "0") || "0");
+        if (forceRefresh || Math.max(memoryBackoffUntil, storedBackoffUntil) <= Date.now()) {
+          let providerFailed = false;
+          const schedules = await Promise.all(scheduleDates.map(async scheduleDate => {
+            try { return await fetchOddsPapiSchedule(env, sport, scheduleDate, forceRefresh); }
+            catch (error) {
+              providerFailed = true;
+              console.warn("OddsPapi fixture schedule sync failed", sport, scheduleDate, String(error));
+              return [];
+            }
+          }));
+          oddsPapiEvents = schedules.flat();
+          if (providerFailed && !forceRefresh) {
+            // A provider outage/invalid key must not trigger seven retries every
+            // five minutes. ESPN and API-Sports remain available as independent feeds.
+            const backoffUntil = Date.now() + 30 * 60 * 1000;
+            oddsPapiScheduleBackoffUntil.set(sport, backoffUntil);
+            await cachePut(env, backoffKey, String(backoffUntil), { expirationTtl: 30 * 60 }).catch(() => undefined);
           }
-        }));
-        oddsPapiEvents = schedules.flat();
+        }
       }
       // API-Sports supports a bounded from/to range for football. Other sports
       // use the provider's daily endpoint, cached per date.

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import psycopg
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score
+from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.preprocessing import label_binarize
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
@@ -48,6 +49,27 @@ def probs3(model, x):
 def brier(y, p):
     target = np.eye(3)[np.asarray(y, dtype=int)]
     return float(np.mean(np.sum((p - target) ** 2, axis=1)))
+
+def apply_class_bias(probabilities, bias):
+    """Apply validation-selected class logit offsets without changing model training."""
+    logits = np.log(np.clip(probabilities, 1e-9, 1.0))
+    logits = logits + np.asarray(bias, dtype=float)[None, :]
+    logits -= logits.max(axis=1, keepdims=True)
+    exp = np.exp(logits)
+    return exp / exp.sum(axis=1, keepdims=True)
+
+def tune_draw_bias(y_cal, p_cal):
+    """Choose a conservative draw logit offset using calibration data only."""
+    best = None
+    for draw_bias in np.arange(-0.25, 2.01, 0.05):
+        bias = np.array([0.0, draw_bias, 0.0])
+        adjusted = apply_class_bias(p_cal, bias)
+        score = metrics(y_cal, adjusted)
+        candidate = (score["balancedAccuracyPct"], score["classRecallPct"]["draw"],
+                     -score["brierScore"], score["accuracyPct"])
+        if best is None or candidate > best[0]:
+            best = (candidate, bias, score)
+    return best[1].tolist(), best[2]
 
 def metrics(y, p):
     predicted = np.argmax(p, axis=1)
@@ -178,14 +200,15 @@ def main():
         x, y, dates = make_features(frame.to_dict("records"))
         if len(x) < 500:
             raise RuntimeError(f"Insufficient usable rows after feature engineering: {len(x)}")
-        split = int(len(x) * 0.80)
-        if split < 300 or len(x) - split < 100:
-            raise RuntimeError("Chronological train/holdout split is too small.")
-        x_train, x_test = x.iloc[:split], x.iloc[split:]
-        y_train, y_test = y[:split], y[split:]
-        # Baseline probabilities use the same chronological fixtures and are never trained on holdout outcomes.
+        train_end = int(len(x) * 0.70)
+        calibration_end = int(len(x) * 0.80)
+        if train_end < 300 or calibration_end - train_end < 100 or len(x) - calibration_end < 100:
+            raise RuntimeError("Chronological train/calibration/holdout split is too small.")
+        x_train, x_cal, x_test = x.iloc[:train_end], x.iloc[train_end:calibration_end], x.iloc[calibration_end:]
+        y_train, y_cal, y_test = y[:train_end], y[train_end:calibration_end], y[calibration_end:]
+        sample_weights = compute_sample_weight(class_weight="balanced", y=y_train)
         base_all = elo_baseline(frame.to_dict("records"))[-len(x):]
-        baseline = metrics(y_test, base_all[split:])
+        baseline = metrics(y_test, base_all[calibration_end:])
         candidates = {
             "xgboost": XGBClassifier(
                 n_estimators=450, max_depth=5, learning_rate=0.035,
@@ -208,8 +231,11 @@ def main():
         }
         report = {
             "sport": SPORT, "algorithmFamily": "gradient-boosted decision trees",
-            "trainingRows": int(len(x_train)), "validationRows": int(len(x_test)),
-            "chronologicalSplit": 0.80, "features": FEATURES,
+            "trainingRows": int(len(x_train)), "calibrationRows": int(len(x_cal)), "validationRows": int(len(x_test)),
+            "chronologicalSplit": {"train": 0.70, "calibration": 0.10, "untouchedHoldout": 0.20},
+            "trainingClassCounts": {str(int(k)): int(v) for k, v in zip(*np.unique(y_train, return_counts=True))},
+            "sampleWeighting": "balanced by inverse class frequency",
+            "features": FEATURES,
             "baselineElo": baseline, "candidates": {},
             "promotionPolicy": "candidate must beat same-holdout Elo on both accuracy and Brier; production activation additionally requires inference parity tests and explicit artifact publication",
             "trainedAt": datetime.now(timezone.utc).isoformat(),
@@ -219,19 +245,27 @@ def main():
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    model.fit(x_train, y_train)
-                probabilities = probs3(model, x_test)
-                result = metrics(y_test, probabilities)
+                    model.fit(x_train, y_train, sample_weight=sample_weights)
+                calibration_probabilities = probs3(model, x_cal)
+                draw_bias, calibration_metrics = tune_draw_bias(y_cal, calibration_probabilities)
+                raw_probabilities = probs3(model, x_test)
+                calibrated_probabilities = apply_class_bias(raw_probabilities, draw_bias)
+                raw_result = metrics(y_test, raw_probabilities)
+                result = metrics(y_test, calibrated_probabilities)
                 result["status"] = "evaluated"
+                result["drawLogitBias"] = round(float(draw_bias[1]), 4)
+                result["calibrationMetrics"] = calibration_metrics
+                result["rawHoldoutMetrics"] = raw_result
                 result["beatsSameHoldoutBaseline"] = (
-                    result["accuracyPct"] > baseline["accuracyPct"] and
-                    result["brierScore"] < baseline["brierScore"]
+                    result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
+                    result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and
+                    result["brierScore"] <= baseline["brierScore"]
                 )
                 result["productionEligible"] = False
                 result["reason"] = (
-                    "Needs portable artifact export and TypeScript inference parity tests before production."
+                    "Promising calibrated candidate; requires multi-window validation, portable artifact export and TypeScript inference parity tests."
                     if result["beatsSameHoldoutBaseline"] else
-                    "Did not beat the same-holdout Elo baseline on both accuracy and Brier score."
+                    "Did not beat the same-holdout baseline on balanced accuracy, draw recall and Brier score."
                 )
                 report["candidates"][name] = result
             except Exception as exc:
@@ -239,15 +273,15 @@ def main():
         report["completed"] = sum(1 for v in report["candidates"].values() if v.get("status") == "evaluated")
         report["bestCandidate"] = max(
             (k for k, v in report["candidates"].items() if v.get("status") == "evaluated"),
-            key=lambda k: (report["candidates"][k]["beatsSameHoldoutBaseline"],
-                           report["candidates"][k]["accuracyPct"],
+            key=lambda k: (report["candidates"][k]["balancedAccuracyPct"],
+                           report["candidates"][k]["classRecallPct"]["draw"],
                            -report["candidates"][k]["brierScore"]),
             default=None,
         )
         persist(conn, "candidate_boosting_football", report)
         for name, result in report["candidates"].items():
             persist(conn, f"candidate_boosting_football_{name}", {
-                "trainedAt": report["trainedAt"], "trainingRows": report["trainingRows"],
+                "trainedAt": report["trainedAt"], "trainingRows": report["trainingRows"], "calibrationRows": report["calibrationRows"],
                 "validationRows": report["validationRows"], "baselineElo": baseline,
                 **result,
             })

@@ -2,6 +2,11 @@ name: Train football boosting candidates (Neon only)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/train_football_boosting.py'
+      - '.github/workflows/train-football-boosting.yml'
 
 permissions:
   contents: read

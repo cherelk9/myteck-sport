@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trainEloModel, eloOutcomeProbabilities, legacyFootballEloProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { trainEloModel, eloOutcomeProbabilities, marginOfVictoryMultiplier, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { buildPrediction } from "./predictions";
 import { SPORT_MODEL_REGISTRY } from "./mSportsModels";
 import { neonPromotionDecision } from "./neonSportsLearning";

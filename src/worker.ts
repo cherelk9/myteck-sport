@@ -484,20 +484,19 @@ export default {
     if (url.pathname === "/api/intelligence/train" && request.method === "POST") {
       const email = await authenticatedEmail(request, env);
       if (!email) return Response.json({ error: "Connexion requise pour lancer l'entraînement." }, { status: 401, headers: JSON_HEADERS });
-      const lockKey = "m-sports:manual-training:lock";
-      if (await env.CACHE.get(lockKey)) return Response.json({ error: "Un entraînement est déjà en cours. Consulte le laboratoire dans quelques instants." }, { status: 409, headers: JSON_HEADERS });
-      await env.CACHE.put(lockKey, "1", { expirationTtl: 15 * 60 });
+      if (!env.NEON_DATABASE_URL) return Response.json({ error: "La file d’apprentissage Neon n’est pas disponible." }, { status: 503, headers: JSON_HEADERS });
+      const trainingSports = Object.keys(SPORT_MODEL_REGISTRY);
       try {
-        await runMSportsTraining(env, undefined, false);
-        const latest = env.NEON_DATABASE_URL
-          ? await getLatestNeonTrainingRun(env.NEON_DATABASE_URL)
-          : await env.DB.prepare("SELECT id, started_at AS startedAt, completed_at AS completedAt, sample_count AS sampleCount, train_count AS trainCount, validation_count AS validationCount, accuracy_pct AS accuracyPct, brier_score AS brierScore, status, error_message AS errorMessage FROM m_sports_training_runs ORDER BY started_at DESC LIMIT 1").first<Record<string, unknown>>();
-        return Response.json({ training: latest ?? null, message: "Entraînement terminé sur les résultats historiques enregistrés. Les métriques de validation permettent de mesurer l'évolution." }, { headers: JSON_HEADERS });
+        const sql = neon(env.NEON_DATABASE_URL);
+        for (const sport of trainingSports) {
+          await sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
+            VALUES (${"training_requested_" + sport}, ${sport}, NOW())
+            ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value, updated_at = EXCLUDED.updated_at`;
+        }
+        return Response.json({ queued: true, sports: trainingSports, message: "Les huit entraînements ont été mis en file. Le planificateur les traite un par un ; chaque modèle doit réussir sa validation indépendante avant toute promotion." }, { headers: JSON_HEADERS });
       } catch (error) {
-        console.error("Manual M Sports training failed", error);
-        return Response.json({ error: "L'entraînement n'a pas pu être terminé." }, { status: 503, headers: JSON_HEADERS });
-      } finally {
-        await env.CACHE.delete(lockKey).catch(() => undefined);
+        console.error("Could not queue all M Sports training jobs", error);
+        return Response.json({ error: "Impossible de mettre les huit entraînements en file." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 
@@ -4550,16 +4549,23 @@ export class SportsScheduler extends DurableObject<Env> {
         // Neon is the source of truth for model training requests. This queue is
         // intentionally independent of D1 so a D1 outage cannot block learning.
         if (this.env.NEON_DATABASE_URL) {
-          const requestedRows = await neon(this.env.NEON_DATABASE_URL)`SELECT state_value
-            FROM m_sports_model_state WHERE state_key = 'training_requested_football' LIMIT 1`;
+          const requestedRows = await neon(this.env.NEON_DATABASE_URL)`SELECT state_key, state_value
+            FROM m_sports_model_state
+            WHERE state_key LIKE 'training_requested_%' AND state_value <> ''
+            ORDER BY CASE state_value
+              WHEN 'football' THEN 1 WHEN 'basketball' THEN 2 WHEN 'tennis' THEN 3
+              WHEN 'baseball' THEN 4 WHEN 'cricket' THEN 5 WHEN 'hockey' THEN 6
+              WHEN 'rugby' THEN 7 WHEN 'motorsport' THEN 8 ELSE 99 END
+            LIMIT 1`;
+          const requestedKey = String(requestedRows[0]?.state_key ?? "");
           const requestedSport = String(requestedRows[0]?.state_value ?? "").trim().toLowerCase();
           const retryKey = requestedSport ? "m-sports:training:neon-request-retry:" + requestedSport : "";
-          if (trainingSports.includes(requestedSport) && !(await this.env.CACHE.get(retryKey))) {
+          if (requestedKey === "training_requested_" + requestedSport && trainingSports.includes(requestedSport) && !(await this.env.CACHE.get(retryKey))) {
             try {
               await runMSportsTraining(this.env, requestedSport, true);
               await neon(this.env.NEON_DATABASE_URL)`UPDATE m_sports_model_state
                 SET state_value = '', updated_at = ${new Date().toISOString()}
-                WHERE state_key = 'training_requested_football' AND state_value = ${requestedSport}`;
+                WHERE state_key = ${requestedKey} AND state_value = ${requestedSport}`;
               await this.env.CACHE.delete(retryKey).catch(() => undefined);
               console.log("Completed queued Neon-only M Sports training", requestedSport);
             } catch (trainingError) {

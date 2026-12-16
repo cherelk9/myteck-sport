@@ -1475,7 +1475,9 @@ export default {
           }
         }
         let legacyCompetitions: Array<{id:string;name:string;country:string|null;fixture_count:number}> = [];
-        try {
+        if (await isD1DailyQuotaPaused(env)) {
+          console.warn("D1 competition directory read paused until quota reset", sport);
+        } else try {
           const legacy = await env.DB.prepare("SELECT c.id, c.name, c.country, COUNT(f.id) AS fixture_count FROM competitions c LEFT JOIN fixtures f ON f.competition_id = c.id AND f.sport_id = c.sport_id WHERE c.sport_id = ? GROUP BY c.id, c.name, c.country ORDER BY CASE WHEN COUNT(f.id) > 0 THEN 0 ELSE 1 END, c.name LIMIT 1000").bind(sport).all<{id:string;name:string;country:string|null;fixture_count:number}>();
           legacyCompetitions = legacy.results ?? [];
         } catch (error) {
@@ -1539,7 +1541,7 @@ export default {
       const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
-        if (env.NEON_DATABASE_URL) {
+        if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {
           try {
             const replay = await replayPendingSportsJournal(env.NEON_DATABASE_URL, env.DB as unknown as D1FailoverDatabase, 100);
             if (replay.applied || replay.conflicts) console.log("M Sports fallback journal replay", replay);
@@ -1922,7 +1924,7 @@ export default {
             const neonTombstones = await sql`SELECT event_key FROM notification_tombstones`;
             const hiddenKeys = new Set(neonTombstones.map(row => String(row.event_key)));
             return notifications.filter(row => !hiddenKeys.has(String(row.eventKey))).slice(0,50);
-          }, d1Read, error => console.warn("Notifications read routed to D1", String(error)));
+          }, async () => { if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota pause is active."); return d1Read(); }, error => console.warn("Notifications read routed to D1", String(error)));
           return Response.json({ notifications: routed.value }, { headers: JSON_HEADERS });
         }
         return Response.json({ notifications: await d1Read() }, { headers: JSON_HEADERS });
@@ -3330,7 +3332,7 @@ export default {
             console.warn("Neon match snapshot unavailable", sport, String(error));
           }
         }
-        if (!storedRows.length) {
+        if (!storedRows.length && !(await isD1DailyQuotaPaused(env))) {
           try {
             const stored = await env.DB.prepare(
               "SELECT f.id, f.starts_at, f.status, f.home_score, f.away_score, f.provider, f.provider_fixture_id, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id = ? AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 100"
@@ -4144,7 +4146,9 @@ async function persistProviderFixtures(env: Env, sport: string, provider: string
         }
         await sql.transaction(queries);
       }
-      try {
+      if (await isD1DailyQuotaPaused(env)) {
+        console.warn("D1 provider fixture mirror paused; Neon remains authoritative", sport, provider);
+      } else try {
         for (let index=0;index<statements.length;index+=80) await env.DB.batch(statements.slice(index,index+80));
       } catch (mirrorError) {
         if (!(await pauseD1ForDailyReadQuota(env, mirrorError))) throw mirrorError;

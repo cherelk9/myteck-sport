@@ -132,7 +132,7 @@ function predictOne(model: CatBoostJsonModel, features: number[]): number[] | nu
       const value = Array.isArray(leaves[0])
         ? Number((leaves as number[][])[leafIndex]?.[klass])
         : leaves.length === leafCount * 3
-          ? Number((leaves as number[])[klass * leafCount + leafIndex])
+          ? Number((leaves as number[])[leafIndex * 3 + klass])
           : Number((leaves as number[])[leafIndex * 3 + klass]);
       if (!Number.isFinite(value)) return null;
       scores[klass] += value;

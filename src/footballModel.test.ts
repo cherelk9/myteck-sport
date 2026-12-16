@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import {
+  eloOutcomeProbabilities,
+  footballGoalRateProbabilities,
+  footballScorelineProbabilities
+} from "./mSportsLearning";
+
+describe("M Football Dixon-Coles goal model", () => {
+  it("produces a normalized three-way distribution from score rates", () => {
+    const probabilities = footballScorelineProbabilities(1.35, 1.05);
+    expect(probabilities).toHaveLength(3);
+    expect(probabilities.every(value => value > 0 && Number.isFinite(value))).toBe(true);
+    expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+  });
+
+  it("allows a draw to be the most likely result in a low-scoring balanced fixture", () => {
+    const probabilities = footballScorelineProbabilities(0.65, 0.65);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+  });
+
+  it("uses venue-specific scoring and conceding rates alongside Elo strength", () => {
+    const balanced = footballGoalRateProbabilities(1500, 1500, 0.7, 0.6, 0.7, 0.6);
+    const attackHeavy = footballGoalRateProbabilities(1500, 1500, 2.1, 1.8, 1.7, 1.9);
+    expect(balanced).toHaveLength(3);
+    expect(balanced.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+    expect(balanced[1]).toBeGreaterThan(attackHeavy[1]);
+  });
+
+  it("can select a low-scoring draw when both teams have weak venue attack rates", () => {
+    const probabilities = footballGoalRateProbabilities(1500, 1500, 0.45, 0.45, 0.45, 0.45);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[2]);
+  });
+
+  it("keeps the football Elo fallback three-way and normalized", () => {
+    const probabilities = eloOutcomeProbabilities(1500, 1500, "football");
+    expect(probabilities).toHaveLength(3);
+    expect(probabilities[1]).toBeGreaterThan(0);
+    expect(probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
+  });
+});

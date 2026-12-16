@@ -127,13 +127,21 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_rest_days: 7,
       away_rest_days: 1,
       home_injury_impact: 0,
+      away_injury_impact: 0.8
+    }, "football");
+    const weatherAdjusted = buildPrediction({
+      ...base,
+      home_rest_days: 7,
+      away_rest_days: 1,
+      home_injury_impact: 0,
       away_injury_impact: 0.8,
       weather: { precipitationMm: 14, windKph: 45 }
     }, "football");
     expect(baseline).not.toBeNull();
     expect(contextual).not.toBeNull();
+    expect(weatherAdjusted).not.toBeNull();
     expect(contextual!.home).toBeGreaterThan(baseline!.home);
-    expect(contextual!.draw).toBeGreaterThan(baseline!.draw!);
+    expect(weatherAdjusted!.draw).toBeGreaterThan(contextual!.draw!);
     expect(contextual!.explanation).toContain("récupération");
   });
 

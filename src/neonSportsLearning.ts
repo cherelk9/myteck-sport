@@ -315,6 +315,10 @@ export async function trainAndPublishNeonSportModel(
         rating = EXCLUDED.rating, matches = EXCLUDED.matches, updated_at = EXCLUDED.updated_at`);
   }
   for (const [key, value] of state) {
+    // The football boosting trainer owns every per-football model metadata key.
+    // This Elo replay may refresh shared team-rating rows, but cannot overwrite
+    // CatBoost version, training date, sample counts, validation, or status.
+    if (sport === "football" && key.endsWith("_football")) continue;
     statements.push(sql`INSERT INTO m_sports_model_state (state_key, state_value, updated_at)
       VALUES (${key}, ${value}, ${completedAt})
       ON CONFLICT (state_key) DO UPDATE SET state_value = EXCLUDED.state_value,

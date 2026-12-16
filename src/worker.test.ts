@@ -120,7 +120,8 @@ describe("M SPORT automatic upcoming-match predictions", () => {
       home_elo_matches: 20,
       away_elo_matches: 15,
       football_model_version: "m-football 2.0.0",
-      football_boosting_probabilities: [0.2, 0.3, 0.5]
+      football_boosting_probabilities: [0.2, 0.3, 0.5],
+      ...VALIDATED_MODEL_CONTEXT
     }, "football");
     expect(prediction).not.toBeNull();
     expect(prediction?.modelName).toBe("M Football");

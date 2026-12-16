@@ -2501,6 +2501,103 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/match-center" && request.method === "GET") {
+      const sport = (url.searchParams.get("sport") || "football").toLowerCase();
+      const home = (url.searchParams.get("home") || "").trim().slice(0, 120);
+      const away = (url.searchParams.get("away") || "").trim().slice(0, 120);
+      const startsAt = url.searchParams.get("startsAt") || "";
+      const kickoff = Date.parse(startsAt);
+      if (!SPORTS[sport] || !home || !away || teamIdentity(home) === teamIdentity(away) || !Number.isFinite(kickoff)) {
+        return Response.json({ error: "Sport, deux clubs distincts et horaire valide sont obligatoires." }, { status: 400, headers: JSON_HEADERS });
+      }
+      if (!env.NEON_DATABASE_URL) return Response.json({ error: "Le centre de rencontres partagé est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+      try {
+        const sql = neon(env.NEON_DATABASE_URL);
+        const dayStart = new Date(kickoff - 36 * 3600000).toISOString();
+        const dayEnd = new Date(kickoff + 36 * 3600000).toISOString();
+        const [fixtures, predictions, archived] = await Promise.all([
+          sql`SELECT f.id, f.sport_id AS sport, f.starts_at AS "startsAt", f.status,
+              f.home_score AS "homeScore", f.away_score AS "awayScore",
+              f.provider, f.provider_fixture_id AS "providerFixtureId",
+              h.name AS home, a.name AS away, c.name AS competition
+            FROM fixtures f
+            JOIN teams h ON h.id = f.home_team_id
+            JOIN teams a ON a.id = f.away_team_id
+            LEFT JOIN competitions c ON c.id = f.competition_id
+            WHERE f.sport_id = ${sport} AND f.starts_at >= ${dayStart} AND f.starts_at < ${dayEnd}
+            ORDER BY ABS(EXTRACT(EPOCH FROM (f.starts_at::timestamptz - ${startsAt}::timestamptz))) ASC
+            LIMIT 100` as unknown as Array<Record<string, unknown>>,
+          sql`SELECT id, sport, league, game, game_time_utc AS "gameTimeUtc",
+              market, selection, model_probability_pct AS "modelProbabilityPct",
+              fair_odds AS "fairOdds", bookmaker_odds AS "bookmakerOdds",
+              bookmaker_name AS "bookmakerName", bookmaker_market AS "bookmakerMarket",
+              bookmaker_probability_pct AS "bookmakerProbabilityPct",
+              value_edge_pct AS "valueEdgePct", expected_value_pct AS "expectedValuePct",
+              odds_provider AS "oddsProvider", odds_updated_at AS "oddsUpdatedAt",
+              confidence, verdict, model_version AS "modelVersion", created_at AS "createdAt"
+            FROM ai_predictions
+            WHERE sport = ${sport} AND provider = 'M Sports local'
+              AND (sport <> 'football' OR model_version = '2.0.0')
+              AND game_time_utc >= ${dayStart} AND game_time_utc < ${dayEnd}
+            ORDER BY created_at DESC LIMIT 100` as unknown as Array<Record<string, unknown>>,
+          sql`SELECT fixture_key AS id, competition, home_team AS home, away_team AS away,
+              starts_at AS "startsAt", home_score AS "homeScore", away_score AS "awayScore"
+            FROM m_sports_training_fixtures
+            WHERE sport = ${sport} AND starts_at >= ${dayStart} AND starts_at < ${dayEnd}
+            ORDER BY starts_at DESC LIMIT 100` as unknown as Array<Record<string, unknown>>
+        ]);
+        const fixture = fixtures.find(row =>
+          oddsTeamNamesMatch(row.home, home) && oddsTeamNamesMatch(row.away, away)
+          && Math.abs(Date.parse(String(row.startsAt)) - kickoff) <= 36 * 3600000
+        ) ?? null;
+        const historicalFixture = archived.find(row =>
+          oddsTeamNamesMatch(row.home, home) && oddsTeamNamesMatch(row.away, away)
+          && Math.abs(Date.parse(String(row.startsAt)) - kickoff) <= 36 * 3600000
+        ) ?? null;
+        const predictionRows = predictions.filter(row => {
+          const [predictionHome, predictionAway] = String(row.game || "").split(/\s+[–—-]\s+/);
+          return predictionHome && predictionAway
+            && oddsTeamNamesMatch(predictionHome, home) && oddsTeamNamesMatch(predictionAway, away)
+            && Math.abs(Date.parse(String(row.gameTimeUtc)) - kickoff) <= 36 * 3600000;
+        });
+        const prediction = predictionRows.find(row => /1x2|head to head|match result|winner/i.test(String(row.market || "")))
+          ?? predictionRows[0] ?? null;
+        const match = fixture ?? historicalFixture;
+        const actualScore = match && match.homeScore != null && match.awayScore != null
+          ? { home: Number(match.homeScore), away: Number(match.awayScore) } : null;
+        return Response.json({
+          sport,
+          fixture: match ? {
+            id: String(match.id), home: String(match.home), away: String(match.away),
+            competition: String(match.competition || ""), startsAt: String(match.startsAt),
+            status: String(fixture?.status || (actualScore ? "finished" : "scheduled")),
+            provider: fixture?.provider || "M Sports training archive",
+            providerFixtureId: fixture?.providerFixtureId || null,
+            score: actualScore
+          } : null,
+          prediction: prediction ? {
+            id: String(prediction.id), market: String(prediction.market), selection: String(prediction.selection),
+            modelProbabilityPct: Number(prediction.modelProbabilityPct), fairOdds: Number(prediction.fairOdds),
+            confidence: String(prediction.confidence || ""), verdict: String(prediction.verdict || ""),
+            modelVersion: String(prediction.modelVersion || "")
+          } : null,
+          odds: prediction?.bookmakerOdds != null ? {
+            decimal: Number(prediction.bookmakerOdds), bookmaker: prediction.bookmakerName || null,
+            market: prediction.bookmakerMarket || null, impliedProbabilityPct: prediction.bookmakerProbabilityPct == null ? null : Number(prediction.bookmakerProbabilityPct),
+            valueEdgePct: prediction.valueEdgePct == null ? null : Number(prediction.valueEdgePct),
+            expectedValuePct: prediction.expectedValuePct == null ? null : Number(prediction.expectedValuePct),
+            provider: prediction.oddsProvider || null, updatedAt: prediction.oddsUpdatedAt || null
+          } : null,
+          linkedPredictionCount: predictionRows.length,
+          source: "Neon · fixtures + ai_predictions + m_sports_training_fixtures",
+          updatedAt: new Date().toISOString()
+        }, { headers: JSON_HEADERS });
+      } catch (error) {
+        console.error("Shared match center lookup failed", error);
+        return Response.json({ error: "Impossible de réunir les données de cette rencontre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+      }
+    }
+
     if (url.pathname === "/api/bookmaker-odds" && request.method === "GET") {
       const fixtureId = url.searchParams.get("fixture") || "";
       const oddsFixtureId = url.searchParams.get("oddsFixture") || "";
@@ -3314,7 +3411,7 @@ export default {
               console.warn("Neon prediction picks read unavailable; using D1 fallback", String(error));
             }
           }
-          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
+          const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (sport <> 'football' OR model_version = '2.0.0') AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
           return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
         }

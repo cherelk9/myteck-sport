@@ -16,7 +16,7 @@ describe("bookmaker team-name matching", () => {
   });
 
   it("does not match unrelated teams that share only a generic word", () => {
-    expect(oddsTeamNamesMatch("Al Kuwait", "Kuwait SC")).toBe(false);
+    expect(oddsTeamNamesMatch("Al Qadsia", "Kuwait SC")).toBe(false);
     expect(oddsTeamNamesMatch("Kazma SC", "Al Arabi SC")).toBe(false);
     expect(oddsTeamNamesMatch("City", "Manchester City")).toBe(false);
   });

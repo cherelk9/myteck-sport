@@ -12,6 +12,7 @@ describe("M Football production inference", () => {
     home_elo_matches: 80,
     away_elo_matches: 80,
     football_model_version: "m-football 2.0.0",
+    model_validation_ready: true,
     // CatBoost artifact output order is [away, draw, home].
     football_boosting_probabilities: [0.2, 0.3, 0.5]
   };
@@ -46,7 +47,8 @@ describe("M Football production inference", () => {
     const prediction = buildPrediction({
       status: "Scheduled", home_team: "Home", away_team: "Away",
       home_elo_rating: 1540, away_elo_rating: 1460,
-      home_elo_matches: 12, away_elo_matches: 12
+      home_elo_matches: 12, away_elo_matches: 12,
+      model_validation_ready: true
     }, "basketball");
     expect(prediction).not.toBeNull();
     expect(prediction!.draw).toBeNull();

@@ -537,7 +537,7 @@ export default function App() {
   const [marketTeamQuery,setMarketTeamQuery] = useState("");
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
-  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;stale?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
@@ -1812,7 +1812,7 @@ export default function App() {
     setBookmakerDetail(null);
     setBookmakerDetailError("");
     setBookmakerDetailLoading(true);
-    const timeout = window.setTimeout(()=>controller.abort(),11500);
+    const timeout = window.setTimeout(()=>controller.abort(),15000);
     try {
       if (!selected.gameTimeUtc) throw new Error("Aucune cote disponible pour cet événement.");
       const params = new URLSearchParams({ sport: selected.sport, home: homeTeam, away: awayTeam, startsAt: selected.gameTimeUtc, competition: selected.competition || "" });
@@ -2634,7 +2634,7 @@ export default function App() {
               {bookmakerDetailLoading&&<div className="bookmaker-loading" role="status" aria-live="polite"><span className="bookmaker-loading-pulse"/><b>Recherche des cotes…</b><div className="bookmaker-loading-track"><i/></div></div>}
               {bookmakerDetailError&&!bookmakerDetailLoading&&<div className="bookmaker-no-data"><span className="bookmaker-empty-icon">—</span><b>Cotes momentanément indisponibles</b><small>{bookmakerDetailError}</small><button type="button" className="secondary-button" onClick={()=>void openBookmakerOdds(bookmakerDetailMatch,true)}>Réessayer</button></div>}
               {!bookmakerDetailLoading&&bookmakerDetail?.available&&<div className="bookmaker-results">
-                <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>Cotes décimales · analyse M Sports</small></div>
+                <div className="bookmaker-results-caption"><span>{bookmakerDetail.provider||"Bookmaker"}</span><small>{bookmakerDetail.stale?"Dernières cotes enregistrées · données potentiellement anciennes":"Cotes décimales · analyse M Sports"}</small></div>{bookmakerDetail.message&&<p className="bookmaker-probability-notice">{bookmakerDetail.message}</p>}
                  <div className="bookmaker-probability-legend" aria-label="Légende des probabilités"><span><i className="bookmaker-probability-dot green"/> Élevée · ≥65 %</span><span><i className="bookmaker-probability-dot orange"/> Moyenne · 45–64 %</span><span><i className="bookmaker-probability-dot red"/> Faible · &lt;45 %</span><span><i className="bookmaker-probability-dot unknown"/> Non calculée</span></div>
                 {bookmakerDetail.bookmakers?.map((bookmaker,bIndex)=>{
                   const groups = new Map<string, typeof bookmaker.bets>();

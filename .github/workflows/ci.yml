@@ -36,6 +36,9 @@ jobs:
         run: npm install --package-lock-only --ignore-scripts --prefer-offline --no-audit --no-fund
       - name: Install locked dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Python model-state serialization tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Type check
         run: npm run check
       - name: Tests

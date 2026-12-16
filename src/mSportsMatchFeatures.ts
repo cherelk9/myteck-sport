@@ -64,13 +64,14 @@ export function buildTeamMatchFeatureIndex(fixtures: HistoricalTeamMatch[]): Tea
     const homeIdentity = teamIdentity(fixture.home_team);
     const awayIdentity = teamIdentity(fixture.away_team);
     if (!homeIdentity || !awayIdentity || homeIdentity === awayIdentity) continue;
-    const key = [fixture.sport, at, homeIdentity, awayIdentity].join("|");
+    const homeKey = [fixture.sport, at, awayIdentity].join("|");
+    const awayKey = [fixture.sport, at, homeIdentity].join("|");
     const scale = scoreScale[fixture.sport.toLowerCase()];
     const homeDiff = scale ? Math.max(-1, Math.min(1, (fixture.home_score - fixture.away_score) / scale)) : 0;
     const awayDiff = scale ? Math.max(-1, Math.min(1, (fixture.away_score - fixture.home_score) / scale)) : 0;
-    add(homeIdentity, key, { at, won: fixture.home_score > fixture.away_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0,
+    add(homeIdentity, homeKey, { at, won: fixture.home_score > fixture.away_score ? 1 : fixture.home_score === fixture.away_score ? 0.5 : 0,
       scored: fixture.home_score, conceded: fixture.away_score, home: true, normalizedScoreDiff: homeDiff });
-    add(awayIdentity, key, { at, won: fixture.away_score > fixture.home_score ? 1 : fixture.away_score === fixture.home_score ? 0.5 : 0,
+    add(awayIdentity, awayKey, { at, won: fixture.away_score > fixture.home_score ? 1 : fixture.away_score === fixture.home_score ? 0.5 : 0,
       scored: fixture.away_score, conceded: fixture.home_score, home: false, normalizedScoreDiff: awayDiff });
   }
   for (const rows of index.values()) rows.sort((a, b) => b.at - a.at);

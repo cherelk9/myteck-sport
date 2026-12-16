@@ -2449,6 +2449,7 @@ export default function App() {
           <article className="intelligence-pick"><h3>Couverture historique par discipline</h3>
             {(mSportsStatus?.trainingDataBySport??[]).map(item=><p key={item.sport}><b>{SPORT_CATALOG.find(sport=>sport.slug===item.sport)?.name??item.sport}</b> · {item.sampleCount.toLocaleString("fr-FR")} résultats · {item.teams} équipes · {item.recentYearCount.toLocaleString("fr-FR")} sur les 12 derniers mois · {item.daysSinceLastMatch===null?"aucun résultat archivé":item.daysSinceLastMatch===0?"dernier résultat aujourd’hui":"dernier résultat il y a "+item.daysSinceLastMatch+" j"} · {item.firstMatchAt?new Date(item.firstMatchAt).toLocaleDateString("fr-FR"):"—"} → {item.lastMatchAt?new Date(item.lastMatchAt).toLocaleDateString("fr-FR"):"—"}{item.daysSinceLastMatch===null||item.daysSinceLastMatch>90||item.recentYearCount<20?" · ⚠ couverture récente insuffisante ou ancienne":" · couverture récente suffisante"}</p>)}
             {!mSportsStatus?.trainingDataBySport?.length&&<p>Aucun résultat historique importé pour le moment.</p>}
+            <small>Crédits des archives enrichies : Data: PuckAPI (puckapi.com) · Data: DunkAPI (dunkapi.com) · Data: FastballAPI (fastballapi.com) · Data: AcesAPI (acesapi.com). Les fichiers sources ne sont pas redistribués.</small>
           </article>
         </div>
         <div className="intelligence-picks">

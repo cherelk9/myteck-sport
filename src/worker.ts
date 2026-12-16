@@ -3,7 +3,8 @@ import { neon } from "@neondatabase/serverless";
 import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
-import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { ensureNearTermSchedulerAlarm } from "./schedulerAlarmPolicy";
@@ -470,6 +471,51 @@ async function configuredAccountCount(env: Env): Promise<number> {
   // Active-account count changes only during account setup/admin operations.
   await env.CACHE.put(cacheKey, String(count), { expirationTtl: 300 }).catch(() => undefined);
   return count;
+}
+
+async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
+  const cacheKey = "m-sports:football:boosting-artifact:v1";
+  const cached = await env.CACHE.get(cacheKey);
+  if (cached) {
+    try { return JSON.parse(cached) as FootballBoostingArtifact; } catch { await env.CACHE.delete(cacheKey).catch(() => undefined); }
+  }
+  if (!env.NEON_DATABASE_URL) return null;
+  try {
+    const rows = await neon(env.NEON_DATABASE_URL)`SELECT state_value FROM m_sports_model_state
+      WHERE state_key = 'football_boosting_artifact_v1' LIMIT 1`;
+    const raw = String(rows[0]?.state_value ?? "");
+    if (!raw) return null;
+    const artifact = JSON.parse(raw) as FootballBoostingArtifact;
+    if (artifact.schemaVersion !== 1 || artifact.modelFamily !== "catboost-oblivious-ensemble" ||
+      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) return null;
+    await env.CACHE.put(cacheKey, raw, { expirationTtl: 900 }).catch(error =>
+      console.warn("Football model artifact could not be cached; using Neon copy", String(error))
+    );
+    return artifact;
+  } catch (error) {
+    console.warn("Promoted CatBoost football artifact unavailable", String(error));
+    return null;
+  }
+}
+function footballBoostingProbabilities(
+  artifact: FootballBoostingArtifact | null,
+  history: HistoricalTeamMatch[],
+  home: string,
+  away: string,
+  kickoff: string,
+  homeRating?: number,
+  awayRating?: number,
+  homeMatches?: number,
+  awayMatches?: number
+): number[] | null {
+  if (!artifact) return null;
+  const features = buildFootballBoostingFeatures({
+    fixtures: history, home, away, kickoff, homeElo: homeRating, awayElo: awayRating,
+    homeMatches, awayMatches
+  });
+  if (!features) return null;
+  const eloHomeDrawAway = legacyFootballEloProbabilities(homeRating ?? 1500, awayRating ?? 1500);
+  return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
 }
 
 async function loadActiveFootballModelVersion(env: Env): Promise<string> {
@@ -950,6 +996,7 @@ export default {
             console.warn("Optional Neon Elo fallback unavailable; using D1 and recent form", String(neonError));
           }
         }
+        let footballBoostingHistory: HistoricalTeamMatch[] = [];
         let homePerformanceAdjustment = 0;
         let awayPerformanceAdjustment = 0;
         let homeHistoricalFormAvailable = false;
@@ -987,6 +1034,7 @@ export default {
                 ORDER BY starts_at DESC LIMIT 150`
             ]);
             const history = [...homeHistory, ...awayHistory] as HistoricalTeamMatch[];
+            footballBoostingHistory = history;
             const homeFeatures = deriveTeamMatchFeatures(history, matchData.homeTeam, "home", matchData.startTime);
             const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
             homeHistoricalFormAvailable = homeFeatures !== null;
@@ -1013,8 +1061,14 @@ export default {
         }
         const activeFootballModelVersion = matchData.sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
+        const footballArtifact = matchData.sport === "football" ? await loadFootballBoostingArtifact(env) : null;
+        const boostingProbabilities = matchData.sport === "football"
+          ? footballBoostingProbabilities(footballArtifact, footballBoostingHistory, matchData.homeTeam, matchData.awayTeam,
+              matchData.startTime, homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches)
+          : null;
         const prediction = buildPrediction({
           football_model_version: activeFootballModelVersion,
+          football_boosting_probabilities: boostingProbabilities,
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
           date: matchData.startTime, home_form: matchData.homeRecentForm, away_form: matchData.awayRecentForm,
           home_elo_rating: homeRating?.rating, away_elo_rating: awayRating?.rating,
@@ -1537,13 +1591,19 @@ export default {
           (average * count + prior * 5) / (count + 5);
         const activeFootballModelVersion = sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
+        const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
         const picks=candidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
           const awayFeatures = sport === "football" ? venueFeature(f.away_team, "away", f.start_time) : null;
+          const boostingProbabilities = sport === "football"
+            ? footballBoostingProbabilities(footballArtifact, footballGoalHistory, f.home_team, f.away_team, f.start_time,
+                h?.rating, a?.rating, h?.matches, a?.matches)
+            : null;
           const prediction=buildPrediction({
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:activeFootballModelVersion,
+            football_boosting_probabilities:boostingProbabilities,
             home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
             away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
             home_rest_days:sport==="football"?homeFeatures?.restDays:undefined,away_rest_days:sport==="football"?awayFeatures?.restDays:undefined,

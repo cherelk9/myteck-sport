@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import warnings
 from collections import defaultdict, deque
 from datetime import datetime, timezone
@@ -306,6 +307,7 @@ def main():
             "featureEngineering": "rolling draw rates, home/away split form, recent goal totals, goal-difference trends, scoring/conceding volatility and strength parity",
             "trainedAt": datetime.now(timezone.utc).isoformat(),
             "productionModelChanged": False,
+            "productionArtifactPolicy": "Only a CatBoost+Elo blend that beats the chronological holdout gate is exported to Neon; no D1 training writes.",
         }
         for name, model in candidates.items():
             try:
@@ -322,6 +324,7 @@ def main():
                 result = metrics(y_test, calibrated_probabilities)
                 result["status"] = "evaluated"
                 result["drawLogitBias"] = round(float(draw_bias[1]), 4)
+                result["classLogitBias"] = [round(float(value), 6) for value in draw_bias]
                 result["calibrationMetrics"] = calibration_metrics
                 result["rawHoldoutMetrics"] = raw_result
                 result["beatsSameHoldoutBaseline"] = (
@@ -339,6 +342,95 @@ def main():
                 report["candidates"][name] = result
             except Exception as exc:
                 report["candidates"][name] = {"status": "failed", "error": str(exc)[:1000]}
+        # Compare CatBoost against the Elo prior as a probability blend. The blend
+        # weight and class offsets are selected only on the chronological calibration
+        # partition; the final holdout remains untouched.
+        if report["candidates"].get("catboost", {}).get("status") == "evaluated":
+            try:
+                cat_cal = probs3(candidates["catboost"], x_cal)
+                cat_test = probs3(candidates["catboost"], x_test)
+                elo_cal = base_all[train_end:calibration_end]
+                elo_test = base_all[calibration_end:]
+                best_blend = None
+                for weight in np.arange(0.10, 1.00, 0.05):
+                    mixed_cal = weight * cat_cal + (1.0 - weight) * elo_cal
+                    bias, cal_metrics = tune_draw_bias(y_cal, mixed_cal)
+                    objective = (
+                        cal_metrics["balancedAccuracyPct"] + 0.12 * cal_metrics["drawF1Pct"]
+                        - 8.0 * cal_metrics["brierScore"],
+                        cal_metrics["balancedAccuracyPct"], cal_metrics["drawF1Pct"],
+                        -cal_metrics["brierScore"], cal_metrics["accuracyPct"],
+                    )
+                    if best_blend is None or objective > best_blend[0]:
+                        best_blend = (objective, float(weight), bias, cal_metrics)
+                _, blend_weight, blend_bias, blend_cal_metrics = best_blend
+                blended_test = blend_weight * cat_test + (1.0 - blend_weight) * elo_test
+                blended_probabilities = apply_class_bias(blended_test, blend_bias)
+                blend_result = metrics(y_test, blended_probabilities)
+                blend_result["status"] = "evaluated"
+                blend_result["blendWeight"] = round(blend_weight, 4)
+                blend_result["classLogitBias"] = [round(float(value), 6) for value in blend_bias]
+                blend_result["calibrationMetrics"] = blend_cal_metrics
+                blend_result["beatsSameHoldoutBaseline"] = (
+                    blend_result["balancedAccuracyPct"] > baseline["balancedAccuracyPct"] and
+                    blend_result["classRecallPct"]["draw"] > baseline["classRecallPct"]["draw"] and
+                    blend_result["drawF1Pct"] > baseline["drawF1Pct"] and
+                    blend_result["brierScore"] <= baseline["brierScore"] + 0.01
+                )
+                blend_result["productionEligible"] = bool(blend_result["beatsSameHoldoutBaseline"])
+                blend_result["reason"] = (
+                    "CatBoost + Elo prior blend passed the holdout gate; TypeScript parity and deployment checks still required."
+                    if blend_result["productionEligible"] else
+                    "The blended candidate did not meet all holdout promotion gates."
+                )
+                report["candidates"]["catboost_elo_blend"] = blend_result
+                if blend_result["productionEligible"]:
+                    with tempfile.TemporaryDirectory() as temp_dir:
+                        exported_models = []
+                        for index, member in enumerate(candidates["catboost"]):
+                            model_path = os.path.join(temp_dir, f"catboost-{index}.json")
+                            member.save_model(model_path, format="json")
+                            # Verify the portable JSON export preserves Python probabilities.
+                            reloaded = CatBoostClassifier()
+                            reloaded.load_model(model_path, format="json")
+                            expected = member.predict_proba(x_test.iloc[:100])
+                            actual = reloaded.predict_proba(x_test.iloc[:100])
+                            if not np.allclose(expected, actual, rtol=1e-6, atol=1e-7):
+                                raise RuntimeError(f"CatBoost JSON export parity failed for member {index}")
+                            with open(model_path, "r", encoding="utf-8") as model_file:
+                                exported_models.append(json.load(model_file))
+                        artifact = {
+                            "schemaVersion": 1,
+                            "modelFamily": "catboost-oblivious-ensemble",
+                            "trainedAt": report["trainedAt"],
+                            "featureNames": FEATURES,
+                            "models": exported_models,
+                            "classLogitBias": [float(value) for value in blend_bias],
+                            "blendWeight": blend_weight,
+                        }
+                    persist(conn, "football_boosting_artifact_v1", artifact)
+                    persist(conn, "model_version_football", "m-football 2.0.0")
+                    persist(conn, "trained_at_football", report["trainedAt"])
+                    persist(conn, "training_status_football", "completed")
+                    validation_by_sport = {}
+                    try:
+                        stored_validation = conn.execute(
+                            "SELECT state_value FROM m_sports_model_state WHERE state_key='validation_by_sport' LIMIT 1"
+                        ).fetchone()
+                        if stored_validation and stored_validation[0]:
+                            validation_by_sport = json.loads(stored_validation[0])
+                    except Exception:
+                        validation_by_sport = {}
+                    validation_by_sport["football"] = {
+                        "sampleCount": blend_result["sampleCount"],
+                        "accuracyPct": blend_result["accuracyPct"],
+                        "baselineAccuracyPct": baseline["accuracyPct"],
+                        "balancedAccuracyPct": blend_result["balancedAccuracyPct"],
+                        "brierScore": blend_result["brierScore"],
+                    }
+                    persist(conn, "validation_by_sport", validation_by_sport)
+            except Exception as exc:
+                report["candidates"]["catboost_elo_blend"] = {"status": "failed", "error": str(exc)[:1000]}
         # Dedicated binary draw specialist: learns draw-vs-non-draw separately,
         # then redistributes only the non-draw probability between away/home.
         try:
@@ -396,6 +488,8 @@ def main():
         except Exception as exc:
             report["candidates"]["draw_specialist_ensemble"] = {"status": "failed", "error": str(exc)[:1000]}
         report["completed"] = sum(1 for v in report["candidates"].values() if v.get("status") == "evaluated")
+        report["productionArtifactPublished"] = bool(report["candidates"].get("catboost_elo_blend", {}).get("productionEligible", False))
+        report["productionModelChanged"] = report["productionArtifactPublished"]
         report["bestCandidate"] = max(
             (k for k, v in report["candidates"].items() if v.get("status") == "evaluated"),
             key=lambda k: (report["candidates"][k]["balancedAccuracyPct"],

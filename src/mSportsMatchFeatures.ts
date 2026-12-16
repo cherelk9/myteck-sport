@@ -89,5 +89,5 @@ export function teamFeatureRatingAdjustment(features: TeamMatchFeatures | null):
   const venueRate = features.homeWinRate ?? features.awayWinRate;
   const venueAdjustment = venueRate === null ? 0 : (venueRate - 0.5) * 24;
   const adjustment = (form - 0.5) * 80 + Math.max(-2, Math.min(2, goalBalance)) * 12 + venueAdjustment;
-  return Math.round(Math.max(-90, Math.min(90, adjustment)) * 100) / 100;
+  return Math.round(Math.max(-45, Math.min(45, adjustment * 0.5)) * 100) / 100;
 }

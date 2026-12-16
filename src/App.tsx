@@ -661,7 +661,7 @@ export default function App() {
         const batch = entries.slice(offset, offset + 4);
         await Promise.all(batch.map(async ([, key]) => {
           try {
-            const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (force ? "&refresh=1" : ""), { cache: "no-store", signal: controller.signal });
+            const response = await fetch("/api/matches?sport=" + key + "&date=" + day + (active === "Tous" ? "" : "&range=7") + (force ? "&refresh=1" : ""), { cache: "no-store", signal: controller.signal });
             if (!response.ok) throw new Error("Source indisponible");
             const payload = await response.json() as MatchResponse;
             if (controller.signal.aborted || refreshRequestRef.current?.controller !== controller) return;

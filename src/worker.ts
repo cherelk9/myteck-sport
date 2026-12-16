@@ -935,7 +935,6 @@ export default {
         }
         let homePerformanceAdjustment = 0;
         let awayPerformanceAdjustment = 0;
-        let contextualHistoryCount = 0;
         // Enrich the pre-match model with verified, strictly pre-kickoff results from Neon.
         // This is best-effort: existing Elo + provider-form prediction remains available if Neon is down.
         if (env.NEON_DATABASE_URL && matchData.startTime) {
@@ -952,7 +951,6 @@ export default {
             const awayFeatures = deriveTeamMatchFeatures(history, matchData.awayTeam, "away", matchData.startTime);
             homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
             awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
-            contextualHistoryCount = Math.min(homeFeatures?.matchesUsed ?? 0, awayFeatures?.matchesUsed ?? 0);
           } catch (historyError) {
             if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
           }

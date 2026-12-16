@@ -45,7 +45,7 @@ describe("M Sports confidence and current-season context", () => {
   });
 
   it("includes the current season phase when a fixture date is available", () => {
-    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",date:"2099-12-20",home_elo_rating:1600,away_elo_rating:1550,home_elo_matches:20,away_elo_matches:20,football_model_version:"m-football 2.0.0",football_boosting_probabilities:[0.2,0.3,0.5]}, "football");
+    const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",date:"2099-12-20",home_elo_rating:1600,away_elo_rating:1550,home_elo_matches:20,away_elo_matches:20,football_model_version:"m-football 2.0.0",football_boosting_probabilities:[0.2,0.3,0.5],model_validation_ready:true,model_validation_sample_count:500,model_validation_accuracy_pct:60,model_validation_baseline_accuracy_pct:50,model_validation_brier_score:0.5}, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.explanation).toContain("Phase de saison :");
   });

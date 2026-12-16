@@ -2524,6 +2524,15 @@ export default {
         if (view === "history") {
           if (env.NEON_DATABASE_URL) {
             try {
+              // A manual refresh settles pending predictions against completed,
+              // verified training fixtures before returning the latest bilan.
+              const refreshRequested = url.searchParams.get("refresh") === "1";
+              if (refreshRequested) {
+                const sportsToSettle = sport === "all" ? Object.keys(SPORT_MODEL_REGISTRY) : [sport];
+                for (const sportToSettle of sportsToSettle) {
+                  await settleNeonPredictionFeedback(env.NEON_DATABASE_URL, sportToSettle);
+                }
+              }
               const history = await listNeonAiPredictionHistory(env.NEON_DATABASE_URL, sport, new Date().toISOString());
               return Response.json({ history, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
             } catch (error) {

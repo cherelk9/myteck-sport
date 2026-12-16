@@ -18,15 +18,31 @@ export function neonPromotionDecision(input: {
   brierScore: number | null;
   previousAccuracyPct?: number | null;
   previousBrierScore?: number | null;
+  referenceAccuracyPct?: number | null;
+  referenceBrierScore?: number | null;
+  referenceBalancedAccuracyPct?: number | null;
+  candidateBalancedAccuracyPct?: number | null;
 }): NeonPromotionDecision {
-  const hasPreviousValidation = input.previousAccuracyPct !== null && input.previousAccuracyPct !== undefined &&
-    input.previousBrierScore !== null && input.previousBrierScore !== undefined &&
-    Number.isFinite(input.previousAccuracyPct) && Number.isFinite(input.previousBrierScore);
+  const referenceAccuracyPct = Number.isFinite(input.referenceAccuracyPct)
+    ? input.referenceAccuracyPct! : input.previousAccuracyPct;
+  const referenceBrierScore = Number.isFinite(input.referenceBrierScore)
+    ? input.referenceBrierScore! : input.previousBrierScore;
+  const referenceBalancedAccuracyPct = Number.isFinite(input.referenceBalancedAccuracyPct)
+    ? input.referenceBalancedAccuracyPct! : null;
+  const hasPreviousValidation = referenceAccuracyPct !== null && referenceAccuracyPct !== undefined &&
+    referenceBrierScore !== null && referenceBrierScore !== undefined &&
+    Number.isFinite(referenceAccuracyPct) && Number.isFinite(referenceBrierScore);
+  const balancedDoesNotRegress = referenceBalancedAccuracyPct === null ||
+    input.candidateBalancedAccuracyPct === null || input.candidateBalancedAccuracyPct === undefined ||
+    input.candidateBalancedAccuracyPct >= referenceBalancedAccuracyPct;
   const beatsPrevious = !hasPreviousValidation ||
     (input.accuracyPct !== null && input.brierScore !== null &&
-      input.accuracyPct >= input.previousAccuracyPct! &&
-      input.brierScore <= input.previousBrierScore! &&
-      (input.accuracyPct > input.previousAccuracyPct! || input.brierScore < input.previousBrierScore!));
+      input.accuracyPct >= referenceAccuracyPct! &&
+      input.brierScore <= referenceBrierScore! &&
+      balancedDoesNotRegress &&
+      (input.accuracyPct > referenceAccuracyPct! || input.brierScore < referenceBrierScore! ||
+        (input.candidateBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct !== undefined &&
+          referenceBalancedAccuracyPct !== null && input.candidateBalancedAccuracyPct > referenceBalancedAccuracyPct)));
   const validated = input.validationCount >= VALIDATION_MINIMUM_SAMPLE_COUNT &&
     input.accuracyPct !== null && input.baselineAccuracyPct !== null &&
     input.accuracyPct > input.baselineAccuracyPct &&
@@ -163,6 +179,8 @@ export async function trainAndPublishNeonSportModel(
     ? null : Number(previousMetrics.accuracyPct);
   const previousBrierScore = previousMetrics?.brierScore === undefined || previousMetrics.brierScore === null
     ? null : Number(previousMetrics.brierScore);
+  const currentCandidateMetrics = trained.validationBySport[sport];
+  const publishedBaseline = sport === "football" ? currentCandidateMetrics?.publishedBaseline : undefined;
   const promotion = neonPromotionDecision({
     hasExistingRatings,
     validationCount: trained.validationCount,
@@ -170,7 +188,11 @@ export async function trainAndPublishNeonSportModel(
     baselineAccuracyPct: trained.baselineAccuracyPct,
     brierScore: trained.brierScore,
     previousAccuracyPct: Number.isFinite(previousAccuracyPct) ? previousAccuracyPct : null,
-    previousBrierScore: Number.isFinite(previousBrierScore) ? previousBrierScore : null
+    previousBrierScore: Number.isFinite(previousBrierScore) ? previousBrierScore : null,
+    referenceAccuracyPct: publishedBaseline?.accuracyPct ?? null,
+    referenceBrierScore: publishedBaseline?.brierScore ?? null,
+    referenceBalancedAccuracyPct: publishedBaseline?.balancedAccuracyPct ?? null,
+    candidateBalancedAccuracyPct: currentCandidateMetrics?.balancedAccuracyPct ?? null
   });
   if (promotion === "reject") {
     const summary: NeonTrainingSummary = {
@@ -184,7 +206,7 @@ export async function trainAndPublishNeonSportModel(
          accuracy_pct, brier_score, status, error_message)
         VALUES (${runId}, ${startedAt}, ${completedAt}, ${sourceLabel}, ${trained.sampleCount},
          ${trained.trainCount}, ${trained.validationCount}, ${trained.accuracyPct}, ${trained.brierScore}, 'not_promoted',
-         'Candidate did not beat the previous published model on the independent validation gate; active ratings and model state were preserved.')
+         'Candidate did not beat the published model on the same independent holdout; active ratings and model state were preserved.')
         ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at,
          sample_count = EXCLUDED.sample_count, train_count = EXCLUDED.train_count,
          validation_count = EXCLUDED.validation_count, accuracy_pct = EXCLUDED.accuracy_pct,

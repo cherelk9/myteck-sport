@@ -1124,7 +1124,7 @@ export default {
             },localSport);
             answer = prediction
               ? "**" + modelProfile.name + " · " + prediction.engine + "**\n\n" + home.team_name + " – " + away.team_name + "\n\nProbabilités expérimentales : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n\n" + prediction.explanation + "\n\nCes estimations ne sont pas garanties et ne constituent pas un conseil de pari."
-              : "J'ai retrouvé les deux équipes, mais le modèle de pronostics football n'a pas encore chargé un artefact CatBoost validé ou leur historique pré-match est insuffisant. Aucun pronostic Elo de remplacement n'est affiché.";
+              : "J'ai retrouvé les deux équipes, mais le modèle " + modelProfile.name + " n'a pas encore de validation active ou d'historique pré-match suffisant. Aucun pronostic non validé n'est affiché.";
           } else if (namedTeams.length) {
             answer = namedTeams.slice(0,5).map(row=>"**"+row.team_name+"** · force historique "+row.rating.toFixed(1)+" · "+row.matches+" matchs pris en compte").join("\n\n") + "\n\nCes notes historiques servent de variables complémentaires ; les pronostics football sont calculés par l'ensemble CatBoost.";
           } else {
@@ -1317,7 +1317,9 @@ export default {
           ? footballBoostingProbabilities(footballArtifact, footballBoostingHistory, matchData.homeTeam, matchData.awayTeam,
               matchData.startTime, homeRating?.rating, awayRating?.rating, homeRating?.matches, awayRating?.matches)
           : null;
+        const validationContext = await loadSportPredictionValidation(env, matchData.sport);
         const prediction = buildPrediction({
+          ...validationContext,
           football_model_version: activeFootballModelVersion,
           football_boosting_probabilities: boostingProbabilities,
           sport: matchData.sport, status: matchData.status, home_team: matchData.homeTeam, away_team: matchData.awayTeam,
@@ -1339,7 +1341,7 @@ export default {
           ? "### Analyse " + modelProfile.name + " · Données du direct\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nScore observé : " + (matchData.score || "non communiqué") + ". Statut : " + (matchData.status || "en cours") + ".\n\nLe moteur ne transforme pas un score en direct en pronostic pré-match. Les indices de force historiques restent disponibles comme variables complémentaires, mais aucune probabilité de résultat en cours n'est inventée."
           : prediction
             ? "### Analyse " + modelProfile.name + " · " + prediction.engine + "\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "** · " + (matchData.competition || matchData.sport) + "\n\n**Données du modèle :** " + (homeRating && awayRating ? "indice de force domicile " + homeRating.rating.toFixed(1) + " (" + homeRating.matches + " matchs), extérieur " + awayRating.rating.toFixed(1) + " (" + awayRating.matches + " matchs), utilisé comme variable complémentaire." : "Forme récente : " + (matchData.homeRecentForm || "non fournie") + " contre " + (matchData.awayRecentForm || "non fournie") + ".") + "\n\n**Estimation indicative :** domicile " + prediction.home + " %" + (prediction.draw === null ? "" : " · nul " + prediction.draw + " %") + " · extérieur " + prediction.away + " %.\n\n**Lecture :** " + prediction.label + ". Fiabilité des données : " + prediction.confidence + ".\n\n" + prediction.explanation + "\n\nCes probabilités sont des estimations expérimentales, non calibrées et sans garantie."
-            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié pour les deux équipes. Il manque un historique pré-match suffisant pour le modèle CatBoost. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
+            : "### Analyse " + modelProfile.name + " · Données insuffisantes\n\n**" + matchData.homeTeam + " – " + matchData.awayTeam + "**\n\nLe modèle n'a pas encore assez d'historique vérifié ou sa validation active est indisponible. Aucun pronostic chiffré n'est affiché pour éviter une estimation artificielle.";
         return Response.json({ answer, prediction }, { headers: JSON_HEADERS });
       } catch {
         return Response.json({ error: "M Sports est momentanément indisponible. Réessaie dans quelques instants." }, { status: 503, headers: JSON_HEADERS });
@@ -4125,7 +4127,7 @@ async function generateDailyAnalyses(env: Env) {
           football_model_version:dailyFootballVersion,football_boosting_probabilities:boostingProbabilities
         }, sport);
         const competition = feedText(match.competition ?? match.league ?? match.strLeague, "Compétition non précisée");
-        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nLe modèle football CatBoost ne dispose pas encore d'un artefact validé ou d'un historique pré-match suffisant. La rencontre reste en observation ; aucun pronostic Elo de substitution n'est publié.";
+        if (!prediction) return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nLe modèle de cette discipline ne dispose pas encore d'une validation active ou d'un historique pré-match suffisant. La rencontre reste en observation ; aucun pronostic non validé n'est publié.";
         return "### " + teams.home + " – " + teams.away + "\nCompétition : " + competition + " · " + kickoff + "\nProbabilités M Sports CatBoost : domicile " + prediction.home + " %" + (prediction.draw===null?"":" · nul "+prediction.draw+" %") + " · extérieur " + prediction.away + " %.\n" + prediction.explanation + "\nFiabilité des données : " + prediction.confidence + ".";
       });
       const analysis = "# Rapport M Sports · " + sport.toUpperCase() + "\nDate : " + analysisDate + "\n\n" + reports.join("\n\n") + "\n\nCes estimations proviennent du modèle interne entraîné sur les résultats historiques disponibles. Elles sont expérimentales, non garanties et ne constituent pas un conseil de pari.";

@@ -77,6 +77,7 @@ function scoreProbability(home: number, away: number, rates: GoalModelRates): nu
 function marketProbability(market: string, selection: string, rates: GoalModelRates, homeTeam = "", awayTeam = ""): number | null {
   const m = market.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
   const s = selection.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
+  const normalize = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();
   const h = poisson(rates.homeGoals), a = poisson(rates.awayGoals);
   // The 1X2 bookmaker market is the model's primary outcome distribution.
   // Previously it was never evaluated here, so even a valid CatBoost forecast

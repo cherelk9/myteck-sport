@@ -12,6 +12,7 @@ import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelS
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
+import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -1661,6 +1662,7 @@ export default {
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
       const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
+      const staleCacheKey="m-sports:picks:last-success:v1:"+sport+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {
@@ -1692,12 +1694,15 @@ export default {
           }
         }
         let legacyFixtures: Array<typeof fixtureRows[number]> = [];
-        try {
-          const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
-          legacyFixtures = legacy.results ?? [];
-        } catch (error) {
-          if (!fixtureRows.length && !isD1DailyReadLimitError(error)) throw error;
-          console.warn("D1 fixture catalogue unavailable; serving verified Neon rows", sport, String(error));
+        if (!(await isD1DailyQuotaPaused(env))) {
+          try {
+            const legacy = await env.DB.prepare(fixtureQuery).bind(sport,fixtureNow).all<typeof fixtureRows[number]>();
+            legacyFixtures = legacy.results ?? [];
+          } catch (error) {
+            if (!fixtureRows.length && !isD1DailyReadLimitError(error)) throw error;
+            if (isD1DailyReadLimitError(error)) await pauseD1ForDailyReadQuota(env, error);
+            console.warn("D1 fixture catalogue unavailable; serving verified Neon rows", sport, String(error));
+          }
         }
         // Union by stable fixture ID, then merge cross-provider duplicates by teams and local match date.
          const mergedFixtures = new Map(legacyFixtures.map(row => [row.id, row]));
@@ -1798,7 +1803,7 @@ export default {
         const activeFootballModelVersion = sport === "football"
           ? await loadActiveFootballModelVersion(env) : undefined;
         const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
-        const predictionCandidates = sport === "football" ? candidates.slice(0, 20) : candidates;
+        const predictionCandidates = candidates.slice(0, predictionCandidateLimit(sport));
         const picks=predictionCandidates.flatMap(f=>{
           const h=ratingFor(f.home_team),a=ratingFor(f.away_team);
           const homeFeatures = sport === "football" ? venueFeature(f.home_team, "home", f.start_time) : null;
@@ -1967,8 +1972,15 @@ export default {
         const pickByFixtureId=new Map(publicPicks.map(p=>[p.id,p]));
         const marketMatches=candidates.map(f=>{const pick=pickByFixtureId.get(f.id);return {id:f.id,sport,game:f.home_team+" – "+f.away_team,homeTeam:f.home_team,awayTeam:f.away_team,gameTimeUtc:f.start_time,competition:f.competition||"Compétition non précisée",providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,modelled:predictedIds.has(f.id),modelProbabilityPct:pick?.modelProbabilityPct??null,fairOdds:pick?.fairOdds??null,confidence:pick?.confidence??"insuffisante",verdict:pick?.verdict??"Historique insuffisant pour une probabilité fiable.",marketProbabilities:pick?.marketProbabilities??null,bookmakerOdds:pick?.bookmakerOdds??null,bookmakerName:pick?.bookmakerName??null};});
         const body=JSON.stringify({sport,league:leagueRaw,provider:"M Sports local",attribution:"MYTECK SPORT · ensemble CatBoost multi-classes entraîné sur les résultats historiques vérifiés",updatedAt:new Date().toISOString(),oddsCoverage:{apiFootballConfigured:Boolean(env.API_SPORTS_KEY),theOddsApiConfigured:Boolean(env.THE_ODDS_API_KEY),oddsPapiConfigured:Boolean(env.ODDSPAPI_API_KEY),realOddsAvailable:publicPicks.filter(p=>p.bookmakerOdds!=null).length,scope:"Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."},disclaimer:"Les cotes bookmaker sont des observations de marché. M Sports les compare à ses probabilités propres ; un écart positif n'est pas une garantie de résultat.",picks:publicPicks,watchlist,marketMatches,coverage:{fixtures:candidates.length,predicted:publicPicks.length,awaitingHistory:watchlist.length}});
-         await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);return new Response(body,{headers:JSON_HEADERS});
-      }catch(error){console.error("M Sports native picks unavailable",error);return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});}
+         await env.CACHE.put(cacheKey,body,{expirationTtl:180}).catch(()=>undefined);
+        await env.CACHE.put(staleCacheKey,body,{expirationTtl:1800}).catch(()=>undefined);
+        return new Response(body,{headers:JSON_HEADERS});
+      }catch(error){
+        console.error("M Sports native picks unavailable",error);
+        const stalePicks=await env.CACHE.get(staleCacheKey).catch(()=>null);
+        if(stalePicks)return new Response(stalePicks,{headers:{...JSON_HEADERS,"X-M-Sports-Data":"stale-fallback"}});
+        return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});
+      }
     }
 
     if (url.pathname === "/api/tv/videos" && request.method === "GET") {
@@ -2751,9 +2763,10 @@ export default {
         const insightFootballHistoryIndex=sport==="football" ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
         const state=Object.fromEntries(modelStateRows.map(row=>[row.key,decodeNeonModelStateValue(row.value)]));
         let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
-        const insightSports = [...new Set(future.slice(0,12).map(row=>row.sport))];
+        const insightPredictionRows = future.slice(0, INSIGHTS_PREDICTION_LIMIT);
+        const insightSports = [...new Set(insightPredictionRows.map(row=>row.sport))];
         const insightValidationBySport = new Map(insightSports.map(key => [key, predictionValidationContextFromState(state, key)] as const));
-        const modelPredictions=future.slice(0,12).flatMap(row=>{
+        const modelPredictions=insightPredictionRows.flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
           const boostingProbabilities=sport==="football"
             ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
@@ -2766,7 +2779,7 @@ export default {
           },row.sport);
           if(!prediction)return[];
           return [{id:row.id,sport:row.sport,game:row.home+" – "+row.away,competition:row.competition||"Compétition non précisée",startsAt:row.startsAt,homePct:prediction.home,drawPct:prediction.draw,awayPct:prediction.away,favorite:prediction.favorite,confidence:prediction.confidence,explanation:prediction.explanation,modelName:prediction.modelName,modelId:prediction.modelId}];
-        }).slice(0,12);
+        });
         const rawSelectedValidation=sport==="all"?null:validationBySport[sport]||null;
         const validationSampleCount=rawSelectedValidation?.sampleCount??0;
         const validationMinimumSampleCount=VALIDATION_MINIMUM_SAMPLE_COUNT;
@@ -3016,6 +3029,8 @@ export default {
             model: profile?.name || (allSports ? "M Sports · Multisport" : "M Football"),
             modelId: profile?.id || (allSports ? "m-sports-multisport" : "m-football"),
             modelVersion: profile?.version || (allSports ? "multi" : "1.2.0"),
+            activeModelVersion: allSports ? null : state["model_version_" + selectedSport] || null,
+            versionMatches: allSports ? null : versionMatches,
             algorithm: profile?.algorithm || (allSports ? "Modèles indépendants par discipline." : state.algorithm || "Ensemble CatBoost football multi-classes calibré"),
             status: allSports ? "multisport" : !versionMatches ? "needs_validation" : keyFor("training_status") || (trainedAt ? "trained" : latestRun?.status || "collecting"),
             sampleCount, trainCount, validationCount,
@@ -3034,13 +3049,13 @@ export default {
             latestRun, recentRuns, trainingDataBySport: overview.trainingDataBySport,
             contextualSamples: allSports || !versionMatches ? null : Number(keyFor("contextual_samples") || 0),
             featureCoverage: (() => { try { return JSON.parse(allSports || !versionMatches ? "{}" : keyFor("feature_coverage") || "{}"); } catch { return {}; } })(),
-            activeFactors: ["prior de force historique Elo pondéré, sans fallback", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
+            activeFactors: ["prior de force historique pondéré, variable auxiliaire sans fallback", "forme récente pondérée", "avantage domicile/extérieur", "jours de récupération", "charge des matchs sur 7 jours", "phase de saison"],
             awaitingFactors: ["blessures et suspensions vérifiées", "compositions et temps de jeu", "météo réelle au stade", "distance de déplacement et altitude", "affluence et état de la pelouse", "informations mentales vérifiables"],
             bookmakerOdds: { provider: [env.ODDSPAPI_API_KEY ? "OddsPapi" : "", env.API_SPORTS_KEY ? "API-Football" : "", env.THE_ODDS_API_KEY ? "The Odds API" : ""].filter(Boolean).join(" + ") || "Aucun flux bookmaker configuré", configured: Boolean(env.API_SPORTS_KEY || env.THE_ODDS_API_KEY || env.ODDSPAPI_API_KEY), freePlan: true, dailyRequestLimit: env.API_SPORTS_KEY ? 100 : undefined, note: "Les cotes réelles sont mises en cache selon le fournisseur ; leur disponibilité dépend du sport, du championnat et des bookmakers couverts." },
             note: "Chaque discipline conserve ses propres notes, données et métriques. Les facteurs non mesurés ne sont pas présentés comme actifs."
           };
           const json = JSON.stringify(statusBody);
-          await env.CACHE.put(statusCacheKey, json, { expirationTtl: 1800 }).catch(() => undefined);
+          await env.CACHE.put(statusCacheKey, json, { expirationTtl: 300 }).catch(() => undefined);
           return new Response(json, { headers: JSON_HEADERS });
           } catch (error) {
             // The status dashboard is diagnostic: keep it available from D1 even

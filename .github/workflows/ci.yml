@@ -78,7 +78,7 @@ jobs:
       # Apply every pending migration on deploy, not only migrations changed
       # in this commit. This safely catches up production after a prior quota
       # or network failure prevented an earlier migration from being applied.
-      # A code-only publish may skip D1 reads when its merge commit carries [skip-d1-migrations].
+      # Code-only releases with no schema changes may skip D1 reads using [skip-d1-migrations], preserving the free-tier quota.
       - name: Apply pending D1 migrations
         if: ${{ !contains(github.event.head_commit.message, '[skip-d1-migrations]') }}
         uses: cloudflare/wrangler-action@v4

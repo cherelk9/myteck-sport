@@ -259,6 +259,22 @@ describe("Neon model promotion safety", () => {
     })).toBe("reject");
   });
 
+  it("uses the same-holdout published football baseline when it is supplied", () => {
+    expect(neonPromotionDecision({
+      hasExistingRatings: true, validationCount: 120,
+      accuracyPct: 52.2, baselineAccuracyPct: 45.1, brierScore: 0.589,
+      previousAccuracyPct: 52.51, previousBrierScore: 0.5905,
+      referenceAccuracyPct: 52.1, referenceBrierScore: 0.5895,
+      referenceBalancedAccuracyPct: 44.2, candidateBalancedAccuracyPct: 44.3
+    })).toBe("promote");
+    expect(neonPromotionDecision({
+      hasExistingRatings: true, validationCount: 120,
+      accuracyPct: 52.2, baselineAccuracyPct: 45.1, brierScore: 0.589,
+      referenceAccuracyPct: 52.1, referenceBrierScore: 0.5895,
+      referenceBalancedAccuracyPct: 44.4, candidateBalancedAccuracyPct: 44.3
+    })).toBe("reject");
+  });
+
   it("allows a new sport to bootstrap provisionally without replacing an active model", () => {
     expect(neonPromotionDecision({hasExistingRatings:false,validationCount:30,accuracyPct:58,baselineAccuracyPct:50,brierScore:0.6})).toBe("provisional");
   });

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import psycopg
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, recall_score, precision_score, f1_score
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.preprocessing import label_binarize
 from xgboost import XGBClassifier

@@ -1979,8 +1979,8 @@ export default {
           // hybrid probabilities, so draw markets are evaluated by the new model.
           const prediction=buildPrediction({...predictionContext,football_elo_only:sport==="football"},sport);
           const marketPrediction=sport==="football"?buildPrediction(predictionContext,sport):prediction;
-          const oddsPrediction=marketPrediction??prediction;
           if(!prediction)return[];
+          const oddsPrediction=marketPrediction??prediction;
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];
           return [{id:f.id,sport,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,outcome,line:null,homeTeam:f.home_team,awayTeam:f.away_team,marketProbabilities:{home:oddsPrediction.home,draw:oddsPrediction.draw,away:oddsPrediction.away},providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,drawExpected:prediction.draw!==null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];

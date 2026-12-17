@@ -475,6 +475,10 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
     WHERE p.sport = ${sport}
       AND p.provider = 'M Sports local'
       AND p.result_status = 'pending'
+      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+      AND (lower(p.market) LIKE '%head to head%' OR lower(p.market) LIKE '%1x2%'
+        OR lower(p.market) LIKE '%match result%' OR lower(p.market) LIKE '%winner%'
+        OR lower(p.market) LIKE '%résultat du match%')
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
       AND (

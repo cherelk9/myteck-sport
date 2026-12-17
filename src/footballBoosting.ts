@@ -205,6 +205,7 @@ export function predictFootballBoosting(
     artifact.featureNames.length !== FOOTBALL_BOOSTING_FEATURES.length ||
     !FOOTBALL_BOOSTING_FEATURES.every((name, index) => artifact.featureNames[index] === name) ||
     artifact.models.length === 0 ||
+    !Number.isFinite(artifact.blendWeight) || artifact.blendWeight < 0 || artifact.blendWeight > 1 ||
     !Array.isArray(artifact.classLogitBias) || artifact.classLogitBias.length !== 3 ||
     artifact.classLogitBias.some(value => !Number.isFinite(Number(value)))) return null;
   const memberProbabilities = artifact.models.map(model => predictOne(model, features));
@@ -212,8 +213,19 @@ export function predictFootballBoosting(
   const boosted = [0, 1, 2].map(index =>
     mean(memberProbabilities.map(value => value![index]), 0)
   );
-  // Keep CatBoost independent at probability level. Elo is arbitrated separately.
-  const logit = boosted.map((value, index) =>
+  // Match the Python training pipeline exactly: CatBoost probabilities are blended
+  // with the same chronological football strength prior before class calibration.
+  const homeElo = features[0];
+  const awayElo = features[1];
+  const eloDifference = homeElo + 45 - awayElo;
+  const homeWin = 1 / (1 + 10 ** (-eloDifference / 400));
+  const draw = Math.min(0.35, 0.32 * Math.exp(-Math.abs(eloDifference) / 650));
+  const historicalPrior = [(1 - homeWin) * (1 - draw), draw, homeWin * (1 - draw)];
+  const weight = artifact.blendWeight;
+  const blended = boosted.map((value, index) =>
+    weight * value + (1 - weight) * historicalPrior[index]
+  );
+  const logit = blended.map((value, index) =>
     Math.log(Math.max(1e-9, value)) + Number(artifact.classLogitBias[index] ?? 0)
   );
   return softmax(logit);

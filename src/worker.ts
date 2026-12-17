@@ -4314,6 +4314,7 @@ async function recordProviderSyncStates(env: Env, providers: string[], status: "
 
 async function syncLiveEvents(env: Env) {
   let notificationsCreated = 0;
+  const syncedProviders = new Set<string>();
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), ...Object.keys(API_SPORTS_GAMES)])) {
     try {
       let matches: FeedMatch[] = [];
@@ -4347,7 +4348,7 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length) continue;
       await persistProviderFixtures(env, sport, matchProvider, matches);
-      await recordProviderSyncState(env, matchProvider, "ok");
+      syncedProviders.add(matchProvider);
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
@@ -4386,6 +4387,7 @@ async function syncLiveEvents(env: Env) {
       console.error("Sports event sync failed", sport, error);
     }
   }
+  if (syncedProviders.size) await recordProviderSyncStates(env, [...syncedProviders], "ok");
 }
 
 

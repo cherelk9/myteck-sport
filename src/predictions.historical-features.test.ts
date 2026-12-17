@@ -41,7 +41,7 @@ describe("M Football production inference", () => {
     }, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.home + (prediction!.draw ?? 0) + prediction!.away).toBe(100);
-    expect(prediction!.engine).toContain("CatBoost · ensemble 1X2 calibré");
+    expect(prediction!.engine).toContain("CatBook · ensemble CatBoost 1X2 calibré");
     expect(prediction!.modelVersion).toBe("2.0.0");
   });
 
@@ -62,7 +62,7 @@ describe("M Football production inference", () => {
     expect(second!.favorite).toBe("draw");
     expect([first!.home, first!.draw, first!.away]).toEqual([20, 60, 20]);
     expect([second!.home, second!.draw, second!.away]).toEqual([20, 60, 20]);
-    expect(first!.engine).toContain("CatBoost · ensemble 1X2 calibré");
+    expect(first!.engine).toContain("CatBook · ensemble CatBoost 1X2 calibré");
   });
 
   it("keeps non-football sport models independent from the football CatBoost requirement", () => {

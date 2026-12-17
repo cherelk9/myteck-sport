@@ -32,8 +32,8 @@ export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {
   if (keyA === keyB) return true;
 
   // Common provider short names: Bayern vs Bayern Munich, Kuwait vs Kuwait SC.
-  if (a.length === 1 && a[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(a[0]) && b.some(token => token === a[0] || token.startsWith(a[0]))) return true;
-  if (b.length === 1 && b[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(b[0]) && a.some(token => token === b[0] || token.startsWith(b[0]))) return true;
+  if (a.length === 1 && a[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(a[0]) && b.includes(a[0])) return true;
+  if (b.length === 1 && b[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(b[0]) && a.includes(b[0])) return true;
 
   // Initial-based names such as PSG vs Paris Saint-Germain.
   const acronymA = initials(a);
@@ -43,10 +43,6 @@ export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {
   // Accept reordered provider tokens only when every token on the shorter side
   // has a strong match; this avoids broad substring collisions between clubs.
   const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
-  const covered = shorter.every(token => longer.some(candidate =>
-    candidate === token ||
-    (token.length >= 4 && candidate.startsWith(token)) ||
-    (candidate.length >= 4 && token.startsWith(candidate))
-  ));
+  const covered = shorter.every(token => longer.includes(token));
   return covered && shorter.some(token => token.length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(token));
 }

@@ -640,8 +640,8 @@ async function checkFootballFeatureInference(
     const probabilityTotal = prediction ? prediction.home + (prediction.draw ?? 0) + prediction.away : 0;
     const modelProbabilityTotal = probabilities?.reduce((sum, value) => sum + value, 0) ?? 0;
     return {
-      // A hybrid prediction may correctly select Elo for a side outcome.
-      // Validate CatBoost's real feature inference independently of which model wins arbitration.
+      // The validated CatBoost ensemble must own all three football outcomes.
+      // The smoke test therefore exercises the same complete 1X2 path as production.
       ready: Boolean(probabilities?.length === 3 && Math.abs(modelProbabilityTotal - 1) <= 1e-5 &&
         prediction && prediction.modelVersion === "2.0.0" && Math.abs(probabilityTotal - 100) <= 0.2),
       historyRows: history.length
@@ -1980,10 +1980,9 @@ export default {
             away_venue_goals_for_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsFor10,awayFeatures.venueMatchesUsed,1.15) : undefined,
             away_venue_goals_against_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10,awayFeatures.venueMatchesUsed,1.45) : undefined
           };
-          // Ticket selection remains Elo-led. The bookmaker comparison receives the
-          // hybrid probabilities, so draw markets are evaluated by the new model.
-          const prediction=buildPrediction({...predictionContext,football_elo_only:sport==="football"},sport);
-          const marketPrediction=sport==="football"?buildPrediction(predictionContext,sport):prediction;
+          // The validated M Football ensemble selects every 1X2 outcome.
+          const prediction=buildPrediction(predictionContext,sport);
+          const marketPrediction=prediction;
           if(!prediction)return[];
           const oddsPrediction=marketPrediction??prediction;
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;

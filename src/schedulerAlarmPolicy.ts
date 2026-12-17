@@ -58,3 +58,9 @@ export function decideReconciliationCheck(
   }
   return { shouldRun: false, verified: cachedResult === "1", invalidateCache: false };
 }
+
+
+/** D1 read exhaustion pauses D1 work, while a KV write cap pauses the durable scheduler. */
+export function schedulerPauseState(d1PausedUntil: number, kvPausedUntil: number, now: number): { d1Paused: boolean; kvPaused: boolean } {
+  return { d1Paused: d1PausedUntil > now, kvPaused: kvPausedUntil > now };
+}

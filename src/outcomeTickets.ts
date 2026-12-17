@@ -101,7 +101,7 @@ export type CombinedBookmakerQuote = {odds:number;bookmakerName:string;providers
 /** A real combined price exists only when one named bookmaker quotes every selection. */
 export function combinedBookmakerQuote(items:OutcomeTicketPick[]):CombinedBookmakerQuote|null {
  if(!items.length)return null;
- const normalized=(value:string)=>value.normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const normalized=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
  const common=new Map<string,{name:string;odds:number;providers:Set<string>;timestamps:string[]}>();
  for(let index=0;index<items.length;index++){
   const item=items[index];

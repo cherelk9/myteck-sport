@@ -170,16 +170,17 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     pdf.setDrawColor(...line);pdf.setLineWidth(.12);pdf.line(x+pad,cy+row.h,x+w-pad,cy+row.h);
     cy+=row.h;completed++;if(total)onProgress(Math.min(88,Math.round(12+completed/total*72)));
    });
-   const hasReal=ticket.items.length>0&&ticket.items.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1);
+   const bookmakerNames=new Set(ticket.items.map(p=>String(p.bookmakerName??p.oddsProvider??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase()).filter(Boolean));
+    const hasReal=ticket.items.length>0&&ticket.items.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1)&&bookmakerNames.size===1;
    const combined=ticket.items.reduce((sum,p)=>sum*(Number(hasReal?p.bookmakerOdds:p.fairOdds)>0?Number(hasReal?p.bookmakerOdds:p.fairOdds):1),1);
    pdf.setFillColor(...soft);pdf.roundedRect(x+pad,top+h-11,w-2*pad,7.5,1,1,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(4.1);pdf.setTextColor(...muted);pdf.text(hasReal?"COTE BOOKMAKER":"COTE JUSTE",x+pad+1.5,top+h-7.8);
    pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(ticket.items.length?combined.toFixed(2):"—",x+w-pad-1.5,top+h-6.1,{align:"right"});
   };
   for(const group of groups){
-   const tickets=["safe","balanced","ambitious","strategy"].map(id=>group.tickets.find(ticket=>ticket.id===id)).filter((ticket):ticket is TicketSnapshot=>Boolean(ticket));
+   const tickets=group.tickets.filter(ticket=>ticket.items.length>0);
    if(!tickets.length)continue;
-   const colGap=3,colW=(W-2*m-3*colGap)/4;
+   const colGap=3,colCount=Math.min(4,tickets.length),colW=(W-2*m-(colCount-1)*colGap)/colCount;
    const estimates=tickets.map(ticket=>19+Math.max(8,compactRows(ticket,colW).reduce((sum,row)=>sum+row.h,0))+11);
    const cardH=Math.max(...estimates,42);
    if(y+12+cardH>bottom){addPage();}
@@ -215,7 +216,9 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     const tableTitle=table.title||"Données détaillées";
     if(y+15>bottom)addPage();
     pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(tableTitle,m+1,y+4.5);y+=7;
-    const widths=table.headers.map((_,index)=>index===0?(W-2*m)*.42:(W-2*m)*.58/Math.max(1,table.headers.length-1));
+    const widthWeights=table.headers.length===6&&table.headers[0]==="Date"?[12,24,25,12,12,15]:table.headers.length===7&&table.headers[0]==="Date"?[11,20,13,13,11,14,18]:table.headers.map((_,index)=>index===0?42:58/Math.max(1,table.headers.length-1));
+     const weightTotal=widthWeights.reduce((sum,value)=>sum+value,0);
+     const widths=widthWeights.map(value=>(W-2*m)*value/weightTotal);
     const drawTableHeader=()=>{
      pdf.setFillColor(...accent);pdf.roundedRect(m,y,W-2*m,7,1,1,"F");
      let x=m;

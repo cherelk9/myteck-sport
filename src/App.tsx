@@ -431,8 +431,9 @@ export default function App() {
   const [aiBilanSearch, setAiBilanSearch] = useState("");
   const [downloadKind, setDownloadKind] = useState<"predictions"|"statistics"|"combined"|"basic-statistics"|"bilan"|"analysis">("predictions");
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
-  const [downloadStage, setDownloadStage] = useState<"kind"|"sport"|"period">("kind");
+  const [downloadStage, setDownloadStage] = useState<"kind"|"sport"|"period"|"outcome">("kind");
   const [downloadPeriod, setDownloadPeriod] = useState<"today"|"3days"|"week">("today");
+  const [downloadOutcome, setDownloadOutcome] = useState<"all"|"matches"|"draws"|"wins"|"mixed">("all");
   const [downloadDone, setDownloadDone] = useState(false);
   const [downloadSport, setDownloadSport] = useState("all");
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
@@ -2021,12 +2022,13 @@ export default function App() {
     }
   };
 
-  const exportLocalReport = async (options?: {kind?: typeof downloadKind; sport?: string; period?: "today"|"3days"|"week"}) => {
+  const exportLocalReport = async (options?: {kind?: typeof downloadKind; sport?: string; period?: "today"|"3days"|"week"; outcome?: "all"|"matches"|"draws"|"wins"|"mixed"}) => {
     if (downloadProgress !== null) return;
     const activeDownloadKind=options?.kind??downloadKind;
     const activeDownloadSport=options?.sport??downloadSport;
     const activeDownloadPeriod=options?.period??downloadPeriod;
-    setDownloadKind(activeDownloadKind);setDownloadSport(activeDownloadSport);setDownloadPeriod(activeDownloadPeriod);
+    const activeDownloadOutcome=options?.outcome??downloadOutcome;
+    setDownloadKind(activeDownloadKind);setDownloadSport(activeDownloadSport);setDownloadPeriod(activeDownloadPeriod);setDownloadOutcome(activeDownloadOutcome);
     setDownloadMenuOpen(false);setDownloadDone(false);
     setDownloadProgress(3); setDownloadMessage("Préparation du document…");
     try {
@@ -2060,7 +2062,7 @@ export default function App() {
             teams.set(key,row);
           }
         }
-        return {title:sportName(sport),tables:[
+        return {title:sportName(sport),chart:{title:"Volume de rencontres par équipe",items:[...teams.values()].sort((a,b)=>b.played-a.played).slice(0,8).map(row=>({label:row.name,value:row.played,display:row.played+" matchs"}))},tables:[
           {title:"Performance par équipe",headers:["Équipe","MJ","V","N","D","BP","BC"],rows:[...teams.values()].sort((a,b)=>b.played-a.played).map(row=>[row.name,String(row.played),String(row.won),String(row.drawn),String(row.lost),String(row.scored),String(row.conceded)])},
           {title:"Rencontres archivées",headers:["Date","Compétition","Rencontre","Score"],rows:matches.map(match=>[match.date,match.competition,match.home+" – "+match.away,match.homeScore+" – "+match.awayScore])}
         ],lines:[
@@ -2080,19 +2082,22 @@ export default function App() {
         const periodStart=Date.now();
         const periodEnd=activeDownloadPeriod==="today"?(()=>{const end=new Date();end.setHours(24,0,0,0);return end.getTime();})():periodStart+(activeDownloadPeriod==="3days"?3:7)*86400000;
         const isInsideSelectedPeriod=(pick:TicketSnapshot["items"][number])=>{const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN;return Number.isFinite(stamp)&&stamp>=periodStart&&stamp<periodEnd;};
-        const picksBySportPeriod=new Map<string,{sport:string;period:"today"|"3days"|"week";tickets:Map<string,TicketSnapshot> }>();
+        const picksBySportPeriod=new Map<string,{sport:string;period:"today"|"3days"|"week";tickets:Map<string,TicketSnapshot>}>();
         for(const archive of selected){
           const period=archive.period==="3days"||archive.period==="week"?archive.period:"today";
           const key=archive.sport+"::"+period;
           const group=picksBySportPeriod.get(key)??{sport:archive.sport,period,tickets:new Map<string,TicketSnapshot>()};
-          if(Array.isArray(archive.tickets)&&archive.tickets.length){
-            for(const ticket of archive.tickets){
-              const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
-              const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
-              for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);
-              group.tickets.set(ticket.id,{...previous,items:[...merged.values()]});
-            }
-          }else{
+          const wantedIds=activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"]:activeDownloadOutcome==="matches"?["matches"]:[activeDownloadOutcome];
+          const sourceTickets:TicketSnapshot[]=activeDownloadOutcome==="matches"
+            ? [{id:"matches",name:"Toutes les rencontres",tag:"LISTE COMPLÈTE",description:"Pronostics disponibles pour chaque rencontre de la période choisie.",items:(archive.picks??[]).filter(isInsideSelectedPeriod)}]
+            : (archive.tickets??[]).filter(ticket=>wantedIds.includes(ticket.id));
+          for(const ticket of sourceTickets){
+            const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
+            const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
+            for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);
+            group.tickets.set(ticket.id,{...previous,items:[...merged.values()]});
+          }
+          if(!sourceTickets.length&&activeDownloadOutcome==="all"){
             const fallback=createCompleteTicketSnapshots((archive.picks??[]).filter(isInsideSelectedPeriod)).filter(ticket=>ticket.id!=="all");
             for(const ticket of fallback)group.tickets.set(ticket.id,ticket);
           }
@@ -2101,11 +2106,14 @@ export default function App() {
         groups=[...picksBySportPeriod.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
-          // Preserve the exact four ticket profiles saved by the app, including empty profiles.
-          tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
-            .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.length===4&&group.tickets.some(ticket=>ticket.items.length>0));
+          tickets:(activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"]:[activeDownloadOutcome==="matches"?"matches":activeDownloadOutcome]).map(id=>group.tickets.get(id)??({id,name:id==="draws"?"Matchs nuls":id==="wins"?"Pronostics victoire":id==="mixed"?"Ticket mixte":id==="matches"?"Toutes les rencontres":id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="draws"?"MATCH NUL":id==="wins"?"VICTOIRE":id==="mixed"?"MIXTE":id==="matches"?"RENCONTRES":id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette catégorie et cette période.",items:[]} as TicketSnapshot))
+            .map(ticket=>({...ticket,items:activeDownloadOutcome==="matches"?ticket.items:ticket.items.slice(0,10)}))
+        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
+        if(activeDownloadOutcome==="matches"&&groups.length){
+          sections=groups.map(group=>({title:group.sport,lines:["Rencontres disponibles : "+(group.tickets[0]?.items.length??0),"Période : "+(activeDownloadPeriod==="today"?"Aujourd’hui":activeDownloadPeriod==="3days"?"3 jours":"7 jours"),"Liste exhaustive des pronostics archivés pour la période sélectionnée."],tables:[{title:"Rencontres et pronostics M Sports",headers:["Date","Rencontre","Marché / sélection","Probabilité","Confiance","Cote réelle"],rows:(group.tickets[0]?.items??[]).map(pick=>[pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR"):"—",pick.game,[pick.market,pick.selection].filter(Boolean).join(" · "),pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+" %",pick.confidence||"—",pick.bookmakerOdds==null?"—":Number(pick.bookmakerOdds).toFixed(2)+(pick.bookmakerName?" · "+pick.bookmakerName:"")])}]}));
+          groups=undefined;
+        }
       }else if(activeDownloadKind==="statistics"||activeDownloadKind==="combined"||activeDownloadKind==="basic-statistics"){
 
         const snapshots=activeDownloadKind==="basic-statistics"?[]:await listModelSnapshots("statistics");
@@ -2182,7 +2190,10 @@ export default function App() {
           const period=archive.period;
           const key=archive.sport+"::"+period;
           const group=predictionGroups.get(key)??{sport:archive.sport,period,tickets:new Map<string,TicketSnapshot>()};
-          for(const ticket of archive.tickets??[]){
+          const combinedSourceTickets:TicketSnapshot[]=activeDownloadOutcome==="matches"
+            ? [{id:"all",name:"Toutes les rencontres",tag:"LISTE COMPLÈTE",description:"Pronostics disponibles pour chaque rencontre de la période choisie.",items:(archive.picks??[]).filter(isInsideSelectedPeriod)}]
+            : (archive.tickets??[]).filter(ticket=>activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"].includes(ticket.id):ticket.id===activeDownloadOutcome);
+          for(const ticket of combinedSourceTickets){
             const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
             const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
             for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);
@@ -2193,10 +2204,14 @@ export default function App() {
         const periodTicketGroups=[...predictionGroups.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
-          tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
-            .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.length===4&&group.tickets.some(ticket=>ticket.items.length>0));
+          tickets:(activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"]:[activeDownloadOutcome==="matches"?"all":activeDownloadOutcome]).map(id=>group.tickets.get(id)??({id,name:id==="draws"?"Matchs nuls":id==="wins"?"Pronostics victoire":id==="mixed"?"Ticket mixte":id==="all"?"Toutes les rencontres":id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="draws"?"MATCH NUL":id==="wins"?"VICTOIRE":id==="mixed"?"MIXTE":id==="all"?"RENCONTRES":id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette catégorie et cette période.",items:[]} as TicketSnapshot))
+            .map(ticket=>({...ticket,items:ticket.items.slice(0,activeDownloadOutcome==="matches"?50:10)}))
+        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(periodTicketGroups.length)groups=periodTicketGroups;
+        if(activeDownloadOutcome==="matches"&&periodTicketGroups.length){
+          const matchSections=periodTicketGroups.map(group=>({title:group.sport,lines:["Rencontres disponibles : "+(group.tickets[0]?.items.length??0),"Période : "+(activeDownloadPeriod==="today"?"Aujourd’hui":activeDownloadPeriod==="3days"?"3 jours":"7 jours"),"Liste des pronostics archivés pour la période sélectionnée."],tables:[{title:"Rencontres et pronostics M Sports",headers:["Date","Rencontre","Marché / sélection","Probabilité","Confiance","Cote réelle"],rows:(group.tickets[0]?.items??[]).map(pick=>[pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR"):"—",pick.game,[pick.market,pick.selection].filter(Boolean).join(" · "),pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+" %",pick.confidence||"—",pick.bookmakerOdds==null?"—":Number(pick.bookmakerOdds).toFixed(2)+(pick.bookmakerName?" · "+pick.bookmakerName:"")])}]}));
+          sections=[...(sections??[]),...matchSections];groups=undefined;
+        }
         }
         if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");
       }else if(activeDownloadKind==="bilan"){
@@ -2223,14 +2238,15 @@ export default function App() {
         sections=[...grouped.entries()].map(([sport,items])=>{
           const settled=items.filter(item=>item.predictionResult==="won"||item.predictionResult==="lost");
           const wins=settled.filter(item=>item.predictionResult==="won").length;
-          return {title:sportName(sport),lines:[
+          const losses=settled.length-wins,pending=items.length-settled.length;
+          return {title:sportName(sport),chart:{title:"Répartition des résultats des pronostics",items:[{label:"Réussis",value:wins,display:String(wins)},{label:"Échoués",value:losses,display:String(losses)},{label:"En attente",value:pending,display:String(pending)}]},tables:[{title:"Historique détaillé des pronostics",headers:["Date","Rencontre","Marché","Sélection","Probabilité","Résultat","Score"],rows:items.map(item=>[item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleDateString("fr-FR"):"—",item.game,item.market,item.selection,item.modelProbabilityPct==null?"—":item.modelProbabilityPct+"%",item.predictionResult==="won"?"Réussi":item.predictionResult==="lost"?"Échoué":"En attente",item.actualHomeScore==null?"—":item.actualHomeScore+" - "+item.actualAwayScore])}],lines:[
             "Pronostics historisés : "+items.length,
             "Résultats confirmés : "+settled.length,
             "Réussis : "+wins,
-            "Échoués : "+(settled.length-wins),
-            "En attente : "+(items.length-settled.length),
+            "Échoués : "+losses,
+            "En attente : "+pending,
             ...(settled.length?["Taux de réussite confirmé : "+(wins/settled.length*100).toFixed(1)+"%"]:["Taux de réussite : en attente de résultats confirmés"]),
-            ...items.map(item=>[item.game,item.league,item.market,item.selection,"Probabilité M Sports : "+(item.modelProbabilityPct==null?"non renseignée":item.modelProbabilityPct+"%"),"Confiance : "+(item.confidence||"non renseignée"),"Résultat : "+(item.predictionResult??"en attente"),"Score : "+(item.actualHomeScore==null?"non disponible":item.actualHomeScore+" - "+item.actualAwayScore)].join(" · "))
+            "Le diagramme présente les résultats confirmés et les pronostics encore en attente."
           ]};
         });
       }else{
@@ -2242,7 +2258,8 @@ export default function App() {
           return {title:sportName(row.sport),lines:["Date : "+data.date,"Source : "+data.provider,"Rencontres analysées : "+data.matchCount,"Généré le : "+new Date(data.generatedAt).toLocaleString("fr-FR"),...String(data.analysis||"").split(/\n+/).filter(Boolean)]};
         });
       }
-      const title=activeDownloadKind==="predictions"?"Pronostics IA":activeDownloadKind==="statistics"?"Statistiques IA":activeDownloadKind==="combined"?"Pronostics et statistiques":activeDownloadKind==="basic-statistics"?"Statistiques simples":activeDownloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports";
+      const outcomeTitle=activeDownloadOutcome==="draws"?" · Matchs nuls":activeDownloadOutcome==="wins"?" · Victoires":activeDownloadOutcome==="mixed"?" · Tickets mixtes":activeDownloadOutcome==="matches"?" · Toutes les rencontres":"";
+      const title=(activeDownloadKind==="predictions"?"Pronostics IA":activeDownloadKind==="statistics"?"Statistiques IA":activeDownloadKind==="combined"?"Pronostics et statistiques":activeDownloadKind==="basic-statistics"?"Statistiques simples":activeDownloadKind==="bilan"?"Bilan des pronostics":"Analyses M Sports")+(activeDownloadKind==="predictions"||activeDownloadKind==="combined"?outcomeTitle:"");
       if(!groups&&(!sections||!sections.some(section=>section.lines.length)))throw new Error("Aucune donnée réelle disponible pour ce document.");
       const blob=await buildSportsPdf({title,subtitle:"Rapport MyTeck Sport · résultats, indicateurs et historiques réellement disponibles.",sport:sportLabel,period:activeDownloadKind==="predictions"||activeDownloadKind==="combined"?"PÉRIODE SÉLECTIONNÉE : PRONOSTICS "+(activeDownloadPeriod==="today"?"DU JOUR":activeDownloadPeriod==="3days"?"DES 3 JOURS":"DE LA SEMAINE")+" · Généré le "+new Date().toLocaleString("fr-FR"):"Statistiques disponibles · Généré le "+new Date().toLocaleString("fr-FR"),sections,ticketGroups:groups},setDownloadProgress);
       const periodSuffix=activeDownloadKind==="predictions"||activeDownloadKind==="combined"?"_"+activeDownloadPeriod:"";
@@ -2360,7 +2377,7 @@ export default function App() {
           <button className="profile-button" aria-label="Ouvrir mon profil" onClick={() => navigateToPage("profile")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg></button>
           <span className={online ? "status online" : "status offline"}><i /> {online ? "En ligne" : "Hors connexion"}</span>
           {downloadMenuOpen && createPortal(<section className="download-hub-menu" role="dialog" aria-label="Centre de téléchargement">
-            <div className="download-hub-head"><div><span>MYTECK SPORT</span><b>{downloadStage==="kind"?"Centre de téléchargement":downloadStage==="sport"?"Choisir une discipline":"Choisir une période"}</b></div><button type="button" aria-label="Fermer" onClick={()=>setDownloadMenuOpen(false)}>×</button></div>
+            <div className="download-hub-head"><div><span>MYTECK SPORT</span><b>{downloadStage==="kind"?"Centre de téléchargement":downloadStage==="sport"?"Choisir une discipline":downloadStage==="period"?"Choisir une période":"Choisir le contenu du PDF"}</b></div><button type="button" aria-label="Fermer" onClick={()=>setDownloadMenuOpen(false)}>×</button></div>
             {downloadStage==="kind" && <div className="download-hub-options">
               <button type="button" onClick={()=>{setDownloadKind("predictions");setDownloadStage("sport");}}><i>✦</i><span><b>Pronostics IA</b><small>Tickets et sélections par période</small></span><em>›</em></button>
               <button type="button" onClick={()=>{setDownloadKind("statistics");setDownloadStage("sport");}}><i>▥</i><span><b>Statistiques IA</b><small>Indicateurs et performances des modèles</small></span><em>›</em></button>
@@ -2368,7 +2385,8 @@ export default function App() {
               <button type="button" onClick={()=>{setDownloadKind("basic-statistics");setDownloadStage("sport");}}><i>▦</i><span><b>Statistiques simples</b><small>Résultats et chiffres, sans analyse IA</small></span><em>›</em></button>
             </div>}
             {downloadStage==="sport" && <div className="download-hub-options download-hub-sports"><button type="button" className="download-hub-back" onClick={()=>setDownloadStage("kind")}>‹ Retour</button><button type="button" onClick={()=>{if(downloadKind==="predictions"||downloadKind==="combined"){setDownloadSport("all");setDownloadStage("period");}else void exportLocalReport({kind:downloadKind,sport:"all"});}}><i>◎</i><span><b>Tous les sports</b><small>Regrouper les disciplines disponibles</small></span><em>›</em></button>{SPORT_CATALOG.map(sport=><button type="button" key={sport.slug} onClick={()=>{setDownloadSport(sport.slug);if(downloadKind==="predictions"||downloadKind==="combined")setDownloadStage("period");else void exportLocalReport({kind:downloadKind,sport:sport.slug});}}><i className="download-sport-mark">{sport.name.slice(0,1)}</i><span><b>{sport.name}</b><small>Créer le rapport pour {sport.name}</small></span><em>›</em></button>)}</div>}
-            {downloadStage==="period" && <div className="download-hub-options"><button type="button" className="download-hub-back" onClick={()=>setDownloadStage("sport")}>‹ Retour</button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"today"})}><i>1</i><span><b>Aujourd'hui</b><small>Pronostics du jour</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"3days"})}><i>3</i><span><b>3 jours</b><small>Pronostics sur trois jours</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:"week"})}><i>7</i><span><b>7 jours</b><small>Pronostics de la semaine</small></span><em>›</em></button></div>}
+            {downloadStage==="period" && <div className="download-hub-options"><button type="button" className="download-hub-back" onClick={()=>setDownloadStage("sport")}>‹ Retour</button>{([{id:"today",label:"Aujourd'hui",hint:"Pronostics du jour",icon:"1"},{id:"3days",label:"3 jours",hint:"Pronostics sur trois jours",icon:"3"},{id:"week",label:"7 jours",hint:"Pronostics de la semaine",icon:"7"}] as const).map(period=><button key={period.id} type="button" onClick={()=>{setDownloadPeriod(period.id);if(downloadKind==="predictions"||downloadKind==="combined")setDownloadStage("outcome");else void exportLocalReport({kind:downloadKind,sport:downloadSport,period:period.id});}}><i>{period.icon}</i><span><b>{period.label}</b><small>{period.hint}</small></span><em>›</em></button>)}</div>}
+            {downloadStage==="outcome" && <div className="download-hub-options"><button type="button" className="download-hub-back" onClick={()=>setDownloadStage("period")}>‹ Retour</button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:downloadPeriod,outcome:"matches"})}><i>▤</i><span><b>Toutes les rencontres</b><small>Chaque pronostic disponible, sans regroupement</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:downloadPeriod,outcome:"draws"})}><i>N</i><span><b>Matchs nuls</b><small>Uniquement les sélections Match nul</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:downloadPeriod,outcome:"wins"})}><i>1/2</i><span><b>Victoires</b><small>Pronostics victoire domicile ou extérieur</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:downloadPeriod,outcome:"mixed"})}><i>✦</i><span><b>Tickets mixtes</b><small>Meilleure issue estimée pour chaque rencontre</small></span><em>›</em></button><button type="button" onClick={()=>void exportLocalReport({kind:downloadKind,sport:downloadSport,period:downloadPeriod,outcome:"all"})}><i>▦</i><span><b>4 profils de tickets IA</b><small>Prudent, équilibré, ambitieux et stratégique</small></span><em>›</em></button></div>}
             {downloadProgress!==null && <div className="download-hub-status"><div className="download-hub-progress"><span style={{width:downloadProgress+"%"}}/></div><b>{downloadProgress}%</b><small>{downloadMessage||"Préparation du PDF…"}</small></div>}
             <button type="button" className="download-hub-library" onClick={()=>{setDownloadMenuOpen(false);setActivePage("downloads");void refreshLocalArchive();}}>Voir mes documents enregistrés ↗</button>
           </section>, document.body)}

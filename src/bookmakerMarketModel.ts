@@ -81,7 +81,7 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
   // The 1X2 bookmaker market is the model's primary outcome distribution.
   // Previously it was never evaluated here, so even a valid CatBoost forecast
   // appeared as "Non évalué" on all three full-time result selections.
-  if (/1x2|match odds|full time result|match result|match winner|head to head|\\bh2h\\b|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(m)) {
+  if (/1x2|match odds|full time result|match result|match winner|head to head|\bh2h\b|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(m)) {
     const outcomes = outcomeProbabilities(rates.homeGoals, rates.awayGoals);
     if (["1", "home", "home win", "home team", "w1"].includes(s) || (homeTeam && oddsTeamNamesMatch(selection, homeTeam))) return outcomes.home;
     if (["x", "draw", "tie", "match nul", "egalite"].includes(s)) return outcomes.draw;

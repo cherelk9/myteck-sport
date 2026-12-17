@@ -5120,7 +5120,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
     if (await env.CACHE.get(seasonKey)) continue;
     if (processedSeasons >= maxSeasonsPerRun) break;
     let successfulFiles = 0;
-    for (const league of selectRotatingWindow(leagues, 6, seasonSlot)) {
+    for (const league of leagues) {
       try {
         const dataKey = "m-sports:openfootball:data:" + season + ":" + league;
         let payload: unknown = null;
@@ -5207,7 +5207,7 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   // Import six leagues per training run; the daily slot rotates through the full catalogue.
   // This keeps KV, GitHub and Neon calls under the free Worker subrequest budget.
   let successfulFiles = 0;
-  for (const league of leagues) {
+  for (const league of selectRotatingWindow(leagues, 6, seasonSlot)) {
     try {
       const dataKey = "m-sports:neon-openfootball:data:v3:" + currentSeason + ":" + league;
       let payload: unknown = null;

@@ -216,7 +216,9 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     const tableTitle=table.title||"Données détaillées";
     if(y+15>bottom)addPage();
     pdf.setFont("helvetica","bold");pdf.setFontSize(7);pdf.setTextColor(...ink);pdf.text(tableTitle,m+1,y+4.5);y+=7;
-    const widths=table.headers.map((_,index)=>index===0?(W-2*m)*.42:(W-2*m)*.58/Math.max(1,table.headers.length-1));
+    const widthWeights=table.headers.length===6&&table.headers[0]==="Date"?[12,24,25,12,12,15]:table.headers.length===7&&table.headers[0]==="Date"?[11,20,13,13,11,14,18]:table.headers.map((_,index)=>index===0?42:58/Math.max(1,table.headers.length-1));
+     const weightTotal=widthWeights.reduce((sum,value)=>sum+value,0);
+     const widths=widthWeights.map(value=>(W-2*m)*value/weightTotal);
     const drawTableHeader=()=>{
      pdf.setFillColor(...accent);pdf.roundedRect(m,y,W-2*m,7,1,1,"F");
      let x=m;

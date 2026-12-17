@@ -30,7 +30,7 @@ export function isFullTimeResultMarket(market: unknown): boolean {
   if (!name || /\b(first half|second half|half time|half-time|1st half|2nd half|quarter|period|set|inning|map|double chance|draw no bet|correct score|over under|total|handicap|corners|cards)\b/.test(name)) {
     return false;
   }
-  return /^(1x2|match odds|match result|full time result|full time winner|match winner|game winner|head to head|h2h|moneyline|money line|winner)(?:\\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
+  return /^(1x2|match odds|match result|full time result|full time winner|match winner|game winner|head to head|h2h|moneyline|money line|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
 }
 
 /** Resolve only mutually exclusive 1X2/winner outcomes. 1X and X2 are double-chance markets, not home/away wins. */

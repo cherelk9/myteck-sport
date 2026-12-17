@@ -39,3 +39,23 @@ describe("KV daily write-quota detection", () => {
     expect(isKVDailyWriteLimitError(new Error("KV namespace not found"))).toBe(false);
   });
 });
+
+
+describe("independent scheduler quota pauses", () => {
+  it("pauses D1 work without stopping Neon-backed scheduler work", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(Date.parse("2026-12-18T00:00:30Z"), 0, Date.parse("2026-12-17T12:00:00Z")))
+      .toEqual({ d1Paused: true, kvPaused: false });
+  });
+
+  it("keeps the full scheduler paused only when KV writes are unavailable", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(Date.parse("2026-12-18T00:00:30Z"), Date.parse("2026-12-18T00:00:30Z"), Date.parse("2026-12-17T12:00:00Z")))
+      .toEqual({ d1Paused: true, kvPaused: true });
+  });
+
+  it("does not retain expired quota pauses", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(100, 200, 300)).toEqual({ d1Paused: false, kvPaused: false });
+  });
+});

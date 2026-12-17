@@ -11,7 +11,7 @@ import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { decideReconciliationCheck, ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, selectRotatingWindow } from "./schedulerAlarmPolicy";
 import { normalizeNotificationIds, NOTIFICATION_TOMBSTONE_REASONS } from "./notificationPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
-import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
+import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions, reconcileNeonAiPredictionHistory } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
@@ -5819,6 +5819,40 @@ export class SportsScheduler extends DurableObject<Env> {
           await cachePut(this.env, learningKey, "1", { expirationTtl: 36 * 3600 });
         }
         if (now.getUTCHours() === 6) await generateDailyAnalyses(this.env);
+      }
+
+      // Reconcile completed match results independently of page visits. The
+      // scheduler runs every minute; a durable timestamp bounds Neon work to
+      // one reconciliation cycle every ten minutes, even across Worker restarts.
+      const predictionReconcileKey = "m-sports:prediction-results:last-reconcile";
+      const lastPredictionReconcile = Number(await this.ctx.storage.get<number>(predictionReconcileKey) ?? 0);
+      if (this.env.NEON_DATABASE_URL && now.getTime() - lastPredictionReconcile >= 10 * 60 * 1000) {
+        try {
+          const reconciled = await reconcileNeonAiPredictionHistory(
+            this.env.NEON_DATABASE_URL, "all", now.toISOString()
+          );
+          let feedbackSports = 0;
+          if (reconciled > 0) {
+            for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+              try {
+                await settleNeonPredictionFeedback(this.env.NEON_DATABASE_URL, sport);
+                feedbackSports += 1;
+              } catch (feedbackError) {
+                console.warn("Scheduled M Sports prediction feedback deferred", sport, String(feedbackError).slice(0, 350));
+              }
+            }
+          }
+          await this.ctx.storage.put(predictionReconcileKey, now.getTime());
+          await this.env.CACHE.delete("ai-predictions:v3:history:all").catch(() => undefined);
+          for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+            await this.env.CACHE.delete("ai-predictions:v3:history:" + sport).catch(() => undefined);
+            await this.env.CACHE.delete("m-sports:insights:v2:" + sport).catch(() => undefined);
+          }
+          await this.env.CACHE.delete("m-sports:insights:v2:all").catch(() => undefined);
+          console.log("Scheduled M Sports prediction bilan reconciliation", { reconciled, feedbackSports });
+        } catch (reconcileError) {
+          console.warn("Scheduled M Sports result reconciliation will retry", String(reconcileError).slice(0, 500));
+        }
       }
     } catch (error) {
       if (await pauseD1ForDailyReadQuota(this.env, error)) {

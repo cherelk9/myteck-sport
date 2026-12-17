@@ -96,15 +96,13 @@ export async function getNeonAiPredictionStats(
   };
 }
 
-/** Reconcile and read the M Sports prediction history using Neon fixtures only. */
-export async function listNeonAiPredictionHistory(
-  databaseUrl: string,
-  sport: string,
-  nowIso: string
-): Promise<Array<Record<string, unknown>>> {
+/** Reconcile all pending M Sports 1X2 predictions against verified, completed provider fixtures. */
+export async function reconcileNeonAiPredictionHistory(databaseUrl: string, sport: string, nowIso: string): Promise<number> {
   if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required");
   const sql = neon(databaseUrl);
-  await sql`UPDATE ai_predictions AS p
+  // The Neon learning table contains completed historical fixtures and verified scores.
+  // Restrict this reconciliation to 1X2 markets so totals/corners/etc. are never mis-scored.
+  const updated = await sql`UPDATE ai_predictions AS p
     SET actual_home_score = f.home_score,
         actual_away_score = f.away_score,
         actual_outcome = CASE
@@ -113,42 +111,58 @@ export async function listNeonAiPredictionHistory(
           ELSE 'draw' END,
         prediction_result = CASE
           WHEN lower(trim(p.selection)) IN ('home','1')
-            OR lower(p.selection) = lower(h.name)
-            OR lower(p.selection) LIKE '%' || lower(h.name) || '%'
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.home_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+            OR lower(p.selection) LIKE '%' || lower(f.home_team) || '%'
             THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('away','2')
-            OR lower(p.selection) = lower(a.name)
-            OR lower(p.selection) LIKE '%' || lower(a.name) || '%'
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.away_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+            OR lower(p.selection) LIKE '%' || lower(f.away_team) || '%'
             THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('draw','tie','x','match nul')
+            OR translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy') LIKE '%match nul%'
             THEN CASE WHEN f.home_score = f.away_score THEN 'won' ELSE 'lost' END
           ELSE 'unrated' END,
         result_status = 'settled',
         evaluated_at = CURRENT_TIMESTAMP
-    FROM fixtures AS f
-    JOIN teams AS h ON h.id = f.home_team_id
-    JOIN teams AS a ON a.id = f.away_team_id
+    FROM m_sports_training_fixtures AS f
     WHERE p.provider = 'M Sports local'
       AND p.result_status = 'pending'
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
-      AND (
-        lower(p.game) LIKE '%' || lower(h.name) || '%'
-        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
-          LIKE '%' || regexp_replace(lower(h.name), '[^a-z0-9]+', '', 'g') || '%'
-      )
-      AND (
-        lower(p.game) LIKE '%' || lower(a.name) || '%'
-        OR regexp_replace(lower(p.game), '[^a-z0-9]+', '', 'g')
-          LIKE '%' || regexp_replace(lower(a.name), '[^a-z0-9]+', '', 'g') || '%'
-      )
-      AND (lower(f.status) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed')
-        OR lower(f.status) LIKE '%finished%' OR lower(f.status) LIKE '%full time%')
+      AND f.sport = p.sport
       AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+      AND (
+        translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy')
+          LIKE '%' || translate(lower(f.home_team), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy') || '%'
+        OR regexp_replace(translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(translate(lower(f.home_team), 'áàâäãåéèêëíìîïóöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g') || '%'
+      )
+      AND (
+        translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy')
+          LIKE '%' || translate(lower(f.away_team), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy') || '%'
+        OR regexp_replace(translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+          LIKE '%' || regexp_replace(translate(lower(f.away_team), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g') || '%'
+      )
       AND (lower(p.market) LIKE '%head to head%' OR lower(p.market) LIKE '%1x2%'
-        OR lower(p.market) LIKE '%match result%' OR lower(p.market) LIKE '%winner%')
+        OR lower(p.market) LIKE '%match result%' OR lower(p.market) LIKE '%winner%'
+        OR lower(p.market) LIKE '%résultat du match%')
       AND p.game_time_utc < ${nowIso}
-      AND (${sport} = 'all' OR p.sport = ${sport})`;
+      AND (${sport} = 'all' OR p.sport = ${sport})
+    RETURNING p.id`;
+  return updated.length;
+}
+
+/** Reconcile and read the M Sports prediction history using verified Neon fixtures. */
+export async function listNeonAiPredictionHistory(
+  databaseUrl: string,
+  sport: string,
+  nowIso: string
+): Promise<Array<Record<string, unknown>>> {
+  if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required");
+  await reconcileNeonAiPredictionHistory(databaseUrl, sport, nowIso);
+  const sql = neon(databaseUrl);
   const rows = await sql`SELECT id, sport, league, game,
       game_time_utc AS "gameTimeUtc", market, selection,
       model_probability_pct AS "modelProbabilityPct", fair_odds AS "fairOdds",
@@ -163,7 +177,6 @@ export async function listNeonAiPredictionHistory(
       actual_away_score AS "actualAwayScore", prediction_result AS "predictionResult"
     FROM ai_predictions
     WHERE (${sport} = 'all' OR sport = ${sport})
-    ORDER BY COALESCE(game_time_utc, created_at) DESC
-    LIMIT 300`;
+    ORDER BY COALESCE(game_time_utc, created_at) DESC`;
   return rows as Array<Record<string, unknown>>;
 }

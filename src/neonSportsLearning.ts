@@ -461,9 +461,13 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
         actual_away_score = f.away_score,
         prediction_result = CASE
           WHEN lower(trim(p.selection)) IN ('home','1') OR lower(trim(p.selection)) = lower(trim(f.home_team))
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.home_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
             OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.home_team)) || '%'
             THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('away','2') OR lower(trim(p.selection)) = lower(trim(f.away_team))
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.away_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
             OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.away_team)) || '%'
             THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('draw','tie','x','match nul')
@@ -475,6 +479,10 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
     WHERE p.sport = ${sport}
       AND p.provider = 'M Sports local'
       AND p.result_status = 'pending'
+      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
+      AND (lower(p.market) LIKE '%head to head%' OR lower(p.market) LIKE '%1x2%'
+        OR lower(p.market) LIKE '%match result%' OR lower(p.market) LIKE '%winner%'
+        OR lower(p.market) LIKE '%résultat du match%')
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
       AND (

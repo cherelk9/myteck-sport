@@ -1,3 +1,4 @@
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; marketProbabilityPct: number | null; valueEdgePct: number | null; expectedValuePct: number | null; modelMethod: string | null };
 export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
 export type GoalModelInput = { home: number; draw: number | null; away: number };
@@ -13,11 +14,9 @@ export function deriveHistoricalGoalRates(
   awayHistory: HistoricalGoalFixture[],
   baseline: HistoricalGoalBaseline
 ): GoalModelRates | null {
-  const normalize = (value: string) => value.trim().toLocaleLowerCase();
-  const homeKey = normalize(homeTeam), awayKey = normalize(awayTeam);
   const valid = (row: HistoricalGoalFixture) => Number.isInteger(row.homeScore) && Number.isInteger(row.awayScore) && row.homeScore >= 0 && row.awayScore >= 0;
-  const homeRows = homeHistory.filter(row => valid(row) && normalize(row.homeTeam) === homeKey);
-  const awayRows = awayHistory.filter(row => valid(row) && normalize(row.awayTeam) === awayKey);
+  const homeRows = homeHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.homeTeam, homeTeam));
+  const awayRows = awayHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.awayTeam, awayTeam));
   if (homeRows.length < 5 || awayRows.length < 5 || baseline.sampleCount < 20 ||
       !Number.isFinite(baseline.homeGoals) || !Number.isFinite(baseline.awayGoals) ||
       baseline.homeGoals <= 0 || baseline.awayGoals <= 0) return null;

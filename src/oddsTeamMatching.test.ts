@@ -23,6 +23,15 @@ describe("oddsTeamNamesMatch", () => {
     expect(oddsTeamNamesMatch(left, right)).toBe(false);
   });
 
+  it.each([
+    ["Paris FC", "Paris Saint-Germain"],
+    ["Paris FC", "PSG"],
+    ["United", "Manchester United"],
+    ["Bayer Leverkusen", "Bayern Munich"]
+  ])("rejects ambiguous short labels: %s / %s", (left, right) => {
+    expect(oddsTeamNamesMatch(left, right)).toBe(false);
+  });
+
   it("rejects empty names", () => {
     expect(oddsTeamNamesMatch("", "Bayern")).toBe(false);
   });

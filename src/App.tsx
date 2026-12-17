@@ -2110,6 +2110,10 @@ export default function App() {
             .map(ticket=>({...ticket,items:ticket.items.slice(0,activeDownloadOutcome==="matches"?50:10)}))
         })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
+        if(activeDownloadOutcome==="matches"&&groups.length){
+          sections=groups.map(group=>({title:group.sport,lines:["Rencontres disponibles : "+(group.tickets[0]?.items.length??0),"Période : "+(activeDownloadPeriod==="today"?"Aujourd’hui":activeDownloadPeriod==="3days"?"3 jours":"7 jours"),"Liste exhaustive des pronostics archivés pour la période sélectionnée."],tables:[{title:"Rencontres et pronostics M Sports",headers:["Date","Rencontre","Marché / sélection","Probabilité","Confiance","Cote réelle"],rows:(group.tickets[0]?.items??[]).map(pick=>[pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR"):"—",pick.game,[pick.market,pick.selection].filter(Boolean).join(" · "),pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+" %",pick.confidence||"—",pick.bookmakerOdds==null?"—":Number(pick.bookmakerOdds).toFixed(2)+(pick.bookmakerName?" · "+pick.bookmakerName:"")])}]}));
+          groups=undefined;
+        }
       }else if(activeDownloadKind==="statistics"||activeDownloadKind==="combined"||activeDownloadKind==="basic-statistics"){
 
         const snapshots=activeDownloadKind==="basic-statistics"?[]:await listModelSnapshots("statistics");
@@ -2204,6 +2208,10 @@ export default function App() {
             .map(ticket=>({...ticket,items:ticket.items.slice(0,activeDownloadOutcome==="matches"?50:10)}))
         })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(periodTicketGroups.length)groups=periodTicketGroups;
+        if(activeDownloadOutcome==="matches"&&periodTicketGroups.length){
+          const matchSections=periodTicketGroups.map(group=>({title:group.sport,lines:["Rencontres disponibles : "+(group.tickets[0]?.items.length??0),"Période : "+(activeDownloadPeriod==="today"?"Aujourd’hui":activeDownloadPeriod==="3days"?"3 jours":"7 jours"),"Liste des pronostics archivés pour la période sélectionnée."],tables:[{title:"Rencontres et pronostics M Sports",headers:["Date","Rencontre","Marché / sélection","Probabilité","Confiance","Cote réelle"],rows:(group.tickets[0]?.items??[]).map(pick=>[pick.gameTimeUtc?new Date(pick.gameTimeUtc).toLocaleString("fr-FR"):"—",pick.game,[pick.market,pick.selection].filter(Boolean).join(" · "),pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(1)+" %",pick.confidence||"—",pick.bookmakerOdds==null?"—":Number(pick.bookmakerOdds).toFixed(2)+(pick.bookmakerName?" · "+pick.bookmakerName:"")])}]}));
+          sections=[...(sections??[]),...matchSections];groups=undefined;
+        }
         }
         if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");
       }else if(activeDownloadKind==="bilan"){

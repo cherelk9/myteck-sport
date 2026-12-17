@@ -100,12 +100,22 @@ function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
 }
 
 const ODDS_PAPI_SPORT_IDS: Record<string, number> = { football:10, basketball:11, tennis:12, baseball:13, hockey:15, mma:20, esports:17, boxing:21, "table-tennis":25, cricket:27, volleyball:23, rugby:26, handball:22 };
+function oddsKickoffMatches(actualValue: unknown, expectedValue: unknown): boolean {
+  const actual = Date.parse(String(actualValue ?? ""));
+  const expected = Date.parse(String(expectedValue ?? ""));
+  // Never accept a same-name fixture when either kickoff is missing or invalid.
+  // Keep the established eight-hour provider timezone tolerance.
+  return Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
+}
 function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, away: string, startsAt: string): boolean {
-  const first=normalizeOddsName(fixture.participant1Name ?? fixture.participant1ShortName), second=normalizeOddsName(fixture.participant2Name ?? fixture.participant2ShortName);
-  const h=normalizeOddsName(home), a=normalizeOddsName(away);
-  if(!oddsTeamNamesMatch(first,h)||!oddsTeamNamesMatch(second,a)) return false;
-  const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
-  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+  // Some provider feeds publish an official name and a separate short name.
+  // Try both: a non-empty but differently localized official label must not
+  // prevent a valid short-name match.
+  const firstNames = [fixture.participant1Name, fixture.participant1ShortName].filter(value => typeof value === "string" && value.trim());
+  const secondNames = [fixture.participant2Name, fixture.participant2ShortName].filter(value => typeof value === "string" && value.trim());
+  const firstMatches = firstNames.some(value => oddsTeamNamesMatch(value, home));
+  const secondMatches = secondNames.some(value => oddsTeamNamesMatch(value, away));
+  return firstMatches && secondMatches && oddsKickoffMatches(fixture.startTime, startsAt);
 }
 function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away: string, startsAt: string): boolean {
   const fixture=row.fixture&&typeof row.fixture==="object"?row.fixture as Record<string,unknown>:{};
@@ -115,8 +125,7 @@ function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away
   const actualHome=String(homeRow.name??"");
   const actualAway=String(awayRow.name??"");
   if(!oddsTeamNamesMatch(actualHome,home)||!oddsTeamNamesMatch(actualAway,away)) return false;
-  const actual=Date.parse(String(fixture.date??"")), expected=Date.parse(startsAt);
-  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+  return oddsKickoffMatches(fixture.date, startsAt);
 }
 
 async function loadHistoricalBookmakerGoalRates(env: Env, home: string, away: string, competition: string, startsAt: string): Promise<ReturnType<typeof deriveHistoricalGoalRates>> {
@@ -265,7 +274,7 @@ function oddsApiEventMatches(event: Record<string, unknown>, home: string, away:
   if (startsAt) {
     const eventTime = Date.parse(String(event.commence_time ?? ""));
     const expectedTime = Date.parse(startsAt);
-    if (Number.isFinite(eventTime) && Number.isFinite(expectedTime) && Math.abs(eventTime - expectedTime) > 8 * 60 * 60 * 1000) return false;
+    if (!oddsKickoffMatches(event.commence_time, startsAt)) return false;
   }
   return true;
 }
@@ -2893,15 +2902,10 @@ export default {
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
             const expected = Date.parse(startsAt);
-            const sameTeam = (left: unknown, right: string) => {
-              const a = normalizeOddsName(left), b = normalizeOddsName(right);
-              return a.length > 2 && b.length > 2 && (a === b || a.includes(b) || b.includes(a));
-            };
-            const fixture = fixtures.find(row => {
-              if (!sameTeam(row.home, home) || !sameTeam(row.away, away)) return false;
-              const actual = Date.parse(String(row.startsAt ?? ""));
-              return !Number.isFinite(actual) || !Number.isFinite(expected) || Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
-            });
+            const fixture = fixtures.find(row =>
+              oddsTeamNamesMatch(row.home, home) && oddsTeamNamesMatch(row.away, away) &&
+              oddsKickoffMatches(row.startsAt, startsAt)
+            );
             if (fixture?.id) {
               const marketsResponse = await oddsFetch("https://fixtureodds.com/api/v1/1xbet/fixtures/" + encodeURIComponent(String(fixture.id)) + "/markets",
                 { headers: demoHeaders },2500);

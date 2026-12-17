@@ -11,6 +11,8 @@ describe("bookmaker result market evaluation", () => {
     expect(isFullTimeResultMarket("Full Time Result")).toBe(true);
     expect(isFullTimeResultMarket("Match Winner")).toBe(true);
     expect(isFullTimeResultMarket("Head to Head")).toBe(true);
+    expect(isFullTimeResultMarket("H2H")).toBe(true);
+    expect(isFullTimeResultMarket("Match Odds")).toBe(true);
     expect(isFullTimeResultMarket("Moneyline")).toBe(true);
     expect(isFullTimeResultMarket("Double Chance")).toBe(false);
     expect(isFullTimeResultMarket("1st Half Result")).toBe(false);
@@ -20,6 +22,8 @@ describe("bookmaker result market evaluation", () => {
   it("does not mistake double-chance 1X and X2 selections for outright winners", () => {
     expect(resolveOddsSide("1X", "Manchester City", "Arsenal")).toBeNull();
     expect(resolveOddsSide("X2", "Manchester City", "Arsenal")).toBeNull();
+    expect(resolveOddsSide("Kuwait", "Kuwait SC", "Kazma SC")).toBe("home");
+    expect(resolveOddsSide("Kazma", "Kuwait SC", "Kazma SC")).toBe("away");
     expect(resolveOddsSide("12", "Manchester City", "Arsenal")).toBeNull();
   });
 
@@ -38,6 +42,13 @@ describe("bookmaker result market evaluation", () => {
       market("1X2", [{label:"Home",odd:1.8},{label:"Away",odd:4.2}])
     ], "Club A", "Club B", "home", 55, true);
     expect(result).toBeNull();
+  });
+
+  it("maps provider short names to the canonical 1X2 teams", () => {
+    const result = evaluateBookmakerOdds([
+      market("Match Odds", [{label:"Kuwait",odd:1.82},{label:"Draw",odd:3.4},{label:"Kazma",odd:4.1}])
+    ], "Kuwait SC", "Kazma SC", "home", 58, true);
+    expect(result).toMatchObject({bookmakerOdds:1.82,bookmakerMarket:"Match Odds"});
   });
 
   it("matches full team names only and validates model probabilities", () => {

@@ -8,7 +8,7 @@ import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning
 import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
+import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, schedulerPauseState } from "./schedulerAlarmPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -4102,20 +4102,24 @@ async function isSportNotificationTombstoned(env: Env, eventKey: string): Promis
 /** Expire only parseable timestamps; tombstone and delete are atomic per database. */
 async function expireSportNotifications(env: Env): Promise<{d1:number;neon:number}> {
   let d1Deleted = 0;
-  const oldRows = await env.DB.prepare(
-    "SELECT id FROM sport_notifications WHERE created_at IS NOT NULL AND trim(created_at) <> '' AND datetime(created_at) IS NOT NULL AND datetime(created_at) <= datetime('now','-72 hours')"
-  ).all<{id:string}>();
-  const oldIds = (oldRows.results ?? []).map(row => row.id);
-  for (let offset = 0; offset < oldIds.length; offset += 50) {
-    const ids = oldIds.slice(offset, offset + 50);
-    const statements: D1PreparedStatement[] = [];
-    for (const id of ids) {
-      statements.push(env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-        SELECT event_key,id,CURRENT_TIMESTAMP,'expired_72h' FROM sport_notifications WHERE id = ?`).bind(id));
-      statements.push(env.DB.prepare("DELETE FROM sport_notifications WHERE id = ? AND EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.notification_id = sport_notifications.id)").bind(id));
+  // Neon is the primary notification store. Do not scan D1 while its daily
+  // read quota is paused; Neon retention can still proceed independently.
+  if (!(await isD1DailyQuotaPaused(env))) {
+    const oldRows = await env.DB.prepare(
+      "SELECT id FROM sport_notifications WHERE created_at IS NOT NULL AND trim(created_at) <> '' AND datetime(created_at) IS NOT NULL AND datetime(created_at) <= datetime('now','-72 hours')"
+    ).all<{id:string}>();
+    const oldIds = (oldRows.results ?? []).map(row => row.id);
+    for (let offset = 0; offset < oldIds.length; offset += 50) {
+      const ids = oldIds.slice(offset, offset + 50);
+      const statements: D1PreparedStatement[] = [];
+      for (const id of ids) {
+        statements.push(env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
+          SELECT event_key,id,CURRENT_TIMESTAMP,'expired_72h' FROM sport_notifications WHERE id = ?`).bind(id));
+        statements.push(env.DB.prepare("DELETE FROM sport_notifications WHERE id = ? AND EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.notification_id = sport_notifications.id)").bind(id));
+      }
+      const results = await env.DB.batch(statements);
+      d1Deleted += results.reduce((sum, result) => sum + Number(result.meta?.changes ?? 0), 0);
     }
-    const results = await env.DB.batch(statements);
-    d1Deleted += results.reduce((sum, result) => sum + Number(result.meta?.changes ?? 0), 0);
   }
   let neonDeleted = 0;
   if (env.NEON_DATABASE_URL) {
@@ -5549,18 +5553,18 @@ export class SportsScheduler extends DurableObject<Env> {
     const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
     const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
     const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
-    const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
-    if (pausedUntil > now) {
-      if (d1PausedUntil > now) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
-      if (kvPausedUntil > now) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
+    const { d1Paused, kvPaused } = schedulerPauseState(d1PausedUntil, kvPausedUntil, now);
+    if (d1Paused) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+    if (kvPaused) {
+      await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
       const current = await this.ctx.storage.getAlarm();
-      if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
-      return pausedUntil;
+      if (current !== kvPausedUntil) await this.ctx.storage.setAlarm(kvPausedUntil);
+      return kvPausedUntil;
     }
-    if (storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
     if (storedKvPause) await this.ctx.storage.delete(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY);
-    if (cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
-    if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
+    if (!d1Paused && storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (!d1Paused && cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (!d1Paused && d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
     if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
     const current = await this.ctx.storage.getAlarm();
     const decision = ensureNearTermSchedulerAlarm(current, now);
@@ -5579,17 +5583,19 @@ export class SportsScheduler extends DurableObject<Env> {
     const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
     const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
     const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
-    const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
-    if (pausedUntil > now.getTime()) {
-      if (d1PausedUntil > now.getTime()) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
-      if (kvPausedUntil > now.getTime()) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
-      await this.ctx.storage.setAlarm(pausedUntil);
+    const { d1Paused: d1QuotaPaused, kvPaused: kvQuotaPaused } = schedulerPauseState(d1PausedUntil, kvPausedUntil, now.getTime());
+    if (d1QuotaPaused) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+    // A KV daily write cap can prevent durable scheduler state updates, so it
+    // still pauses the full loop. A D1 read cap pauses D1-only work, not Neon.
+    if (kvQuotaPaused) {
+      await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
+      await this.ctx.storage.setAlarm(kvPausedUntil);
       return;
     }
-    if (storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
     if (storedKvPause) await this.ctx.storage.delete(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY);
-    if (cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
-    if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
+    if (!d1QuotaPaused && storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
+    if (!d1QuotaPaused && cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
+    if (!d1QuotaPaused && d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
     if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
     try {
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
@@ -5629,29 +5635,39 @@ export class SportsScheduler extends DurableObject<Env> {
         // Do not poll D1 for training requests; Neon is the source of truth.
       // Drain the durable D1 outbox on the recurring scheduler, not only when a
       // user opens the predictions page. Unregistered entities remain quarantined.
-      if (this.env.NEON_DATABASE_URL) {
-        try {
-          const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
-          const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
-          const currentState = await readFailoverState(failoverDb);
-          const reconciliationVerified = replay.pending === 0 && replay.conflicts === 0
-            ? await verifyBusinessReconciliation(this.env).catch(error => {
+      if (this.env.NEON_DATABASE_URL && !d1QuotaPaused) {
+        // The journal is durable but does not need to be polled every minute.
+        // A five-minute cadence reduces D1 row reads while keeping recovery prompt.
+        const replayKey = "sports-scheduler:d1-journal-replay:v1";
+        if (!(await this.env.CACHE.get(replayKey).catch(() => "deferred"))) {
+          try {
+            const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
+            const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
+            const currentState = await readFailoverState(failoverDb);
+            const reconciliationKey = "sports-scheduler:business-reconciliation:v1";
+            const cachedVerification = await this.env.CACHE.get(reconciliationKey).catch(() => null);
+            let reconciliationVerified = replay.pending === 0 && replay.conflicts === 0 && cachedVerification === "verified";
+            if (replay.pending === 0 && replay.conflicts === 0 && cachedVerification !== "verified") {
+              reconciliationVerified = await verifyBusinessReconciliation(this.env).catch(error => {
                 console.warn("Independent D1/Neon reconciliation check deferred", String(error));
                 return false;
-              })
-            : false;
-          const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified});
-          await persistFailoverState(failoverDb,mode,true);
-          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
-        } catch (replayError) {
-          const quotaPaused = await pauseD1ForDailyReadQuota(this.env, replayError);
-          if (quotaPaused) {
-            console.warn("Scheduled sports journal replay paused until the D1 UTC quota reset");
-          } else {
-            if (isTransientDatabaseFailure(replayError)) {
-              await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_fallback",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
+              });
+              await cachePut(this.env, reconciliationKey, reconciliationVerified ? "verified" : "unverified", { expirationTtl: 15 * 60 }).catch(() => undefined);
             }
-            console.warn("Scheduled sports journal replay deferred", String(replayError));
+            const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified});
+            await persistFailoverState(failoverDb,mode,true);
+            if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
+            await cachePut(this.env, replayKey, "1", { expirationTtl: 5 * 60 }).catch(() => undefined);
+          } catch (replayError) {
+            const quotaPaused = await pauseD1ForDailyReadQuota(this.env, replayError);
+            if (quotaPaused) {
+              console.warn("Scheduled sports journal replay paused until the D1 UTC quota reset");
+            } else {
+              if (isTransientDatabaseFailure(replayError)) {
+                await persistFailoverState(this.env.DB as unknown as D1FailoverDatabase,"d1_fallback",false).catch(stateError=>console.warn("Could not persist D1 fallback state",String(stateError)));
+              }
+              console.warn("Scheduled sports journal replay deferred", String(replayError));
+            }
           }
         }
       }
@@ -5722,12 +5738,15 @@ export class SportsScheduler extends DurableObject<Env> {
       const storedKvPause = Number(await this.ctx.storage.get<number>(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY) ?? 0);
       const d1PausedUntil = Math.max(storedD1Pause, cachedD1Pause, d1DailyQuotaPausedUntilMemory);
       const kvPausedUntil = Math.max(storedKvPause, kvDailyWritePausedUntilMemory);
-      const pausedUntil = Math.max(d1PausedUntil, kvPausedUntil);
-      if (pausedUntil > Date.now()) {
-        if (d1PausedUntil > Date.now()) await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
-        if (kvPausedUntil > Date.now()) await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
-        await this.ctx.storage.setAlarm(pausedUntil);
+      if (d1PausedUntil > Date.now()) {
+        await this.ctx.storage.put("d1-daily-read-limit-paused-until", d1PausedUntil);
+      }
+      if (kvPausedUntil > Date.now()) {
+        await this.ctx.storage.put(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY, kvPausedUntil);
+        await this.ctx.storage.setAlarm(kvPausedUntil);
       } else {
+        // Keep the scheduler alive for Neon-only training and provider refreshes
+        // while D1 waits for its free daily read quota to reset.
         await this.ctx.storage.setAlarm(Math.floor(Date.now() / 60000 + 1) * 60000);
       }
     }

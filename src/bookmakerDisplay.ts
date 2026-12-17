@@ -10,7 +10,7 @@ export function normalizeOddsOutcome(value: unknown): string {
 export function bookmakerMarketKind(label: string): "correct-score" | "three-way" | "totals" | "generic" {
   const value = normalizeOddsOutcome(bookmakerMarketLabel(label));
   if (/correct score|score correct|score exact/.test(value)) return "correct-score";
-  if (/(^| )(1x2|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
+  if (/(^| )(1x2|match odds|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
   if (/over under|totals?|total goals|goals over|team total|corners|cards/.test(value)) return "totals";
   return "generic";
 }

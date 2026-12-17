@@ -2901,7 +2901,6 @@ export default {
             if (!fixturesResponse.ok) throw new Error("FixtureOdds demo fixtures HTTP " + fixturesResponse.status);
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
-            const expected = Date.parse(startsAt);
             const fixture = fixtures.find(row =>
               oddsTeamNamesMatch(row.home, home) && oddsTeamNamesMatch(row.away, away) &&
               oddsKickoffMatches(row.startsAt, startsAt)

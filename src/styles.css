@@ -2499,3 +2499,80 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
 .lab-clean-status{margin:12px 0;color:var(--accent);font-size:10px;line-height:1.6}
 .lab-clean-footnote{margin:15px 0;color:var(--muted);font-size:9px;line-height:1.6}
 @media(max-width:640px){.lab-clean-hero{align-items:flex-start;flex-direction:column}.lab-clean-model-mark{min-width:0;padding-left:11px}.lab-clean-panel{padding:18px 0}.lab-clean-heading,.lab-clean-training-head{align-items:flex-start;flex-direction:column}.lab-clean-form{grid-template-columns:1fr}.lab-clean-form button{width:100%}.lab-clean-probabilities{gap:10px}.lab-clean-probabilities b{font-size:22px}.lab-clean-teams{grid-template-columns:1fr;gap:4px}.lab-clean-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.lab-clean-training-head button{width:100%}.lab-clean-result-head{align-items:flex-start;flex-direction:column}}
+
+
+/* Pronostic IA — category switcher and horizontal alternative-outcome rail. */
+.ai-outcome-tabs{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;
+ margin:12px 0 18px;padding:6px;border:1px solid #e4ebe6;border-radius:15px;
+ background:#f0f4f1;
+}
+.ai-outcome-tabs button{
+ display:grid;justify-items:center;gap:4px;min-width:0;padding:12px 6px;
+ border:1px solid transparent;border-radius:11px;background:transparent;
+ color:#64746a;font-size:12px;font-weight:850;
+}
+.ai-outcome-tabs button span{font-size:13px}
+.ai-outcome-tabs button small{color:#87938b;font-size:9px;font-weight:650}
+.ai-outcome-tabs button.active{
+ border-color:#d2e5d8;background:#fff;color:#176b52;
+ box-shadow:0 3px 12px rgba(20,65,42,.07);
+}
+.ai-outcome-tabs button.active small{color:#54816a}
+.ai-outcome-section-heading,.ai-other-outcomes-heading{
+ display:flex;align-items:flex-end;justify-content:space-between;gap:14px;
+ margin:8px 0 10px;
+}
+.ai-outcome-section-heading h2,.ai-other-outcomes-heading h2{
+ margin:4px 0;color:#1c2e24;font:800 20px Manrope,sans-serif;letter-spacing:-.035em;
+}
+.ai-outcome-section-heading p,.ai-other-outcomes-heading p{
+ max-width:600px;margin:0;color:#77837b;font-size:11px;line-height:1.55;
+}
+.ai-outcome-ticket-total,.ai-other-outcomes-heading>span{
+ flex:0 0 auto;padding:7px 10px;border-radius:9px;background:#edf5ef;
+ color:#286a49;font-size:10px;font-weight:850;white-space:nowrap;
+}
+.ai-ticket-track>.ai-ticket-card{flex:0 0 min(92%,560px);width:min(92%,560px)}
+.ai-ticket-card .ai-ticket-match-main>p{display:none}
+.ai-other-outcomes{
+ margin:16px 0 4px;padding:15px 0 4px;border-top:1px solid #e6ece8;
+}
+.ai-other-outcomes-heading{align-items:center;margin-bottom:12px}
+.ai-other-outcomes-heading h2{font-size:18px}
+.ai-other-outcomes-rail{
+ display:flex;flex-wrap:nowrap;gap:11px;width:100%;min-width:0;
+ overflow-x:auto;overflow-y:hidden;padding:2px 2px 13px;
+ scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;
+ overscroll-behavior-x:contain;scrollbar-width:thin;
+}
+.ai-other-outcome-card{
+ display:grid;align-content:start;gap:9px;flex:0 0 min(78%,290px);
+ min-width:0;padding:14px;border:1px solid #e2eae4;border-radius:15px;
+ background:#fff;box-shadow:0 5px 16px rgba(20,45,29,.035);
+ scroll-snap-align:start;
+}
+.ai-other-outcome-top,.ai-other-outcome-bottom{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.ai-other-outcome-top span{
+ padding:5px 7px;border-radius:7px;background:#f0f5f1;
+ color:#537060;font-size:9px;font-weight:800;
+}
+.ai-other-outcome-top b{color:#176b52;font:850 17px Manrope,sans-serif}
+.ai-other-outcome-card>strong{color:#23362a;font-size:12px;line-height:1.4}
+.ai-other-outcome-card>small{color:#849087;font-size:9px;line-height:1.5}
+.ai-other-outcome-bottom{padding-top:8px;border-top:1px solid #edf1ee}
+.ai-other-outcome-bottom span{color:#5d6d62;font-size:9px;font-weight:750}
+.ai-other-outcome-bottom span:last-child{color:#879188;font-weight:600}
+@media(max-width:560px){
+ .ai-outcome-tabs{gap:5px;margin:10px 10px 16px;padding:5px}
+ .ai-outcome-tabs button{padding:11px 3px}
+ .ai-outcome-section-heading,.ai-other-outcomes-heading{margin-right:10px;margin-left:10px}
+ .ai-ticket-rail{padding:0}
+ .ai-ticket-track{gap:12px;padding:6px 10px 16px}
+ .ai-ticket-track>.ai-ticket-card{flex:0 0 calc(100% - 18px);width:calc(100% - 18px)}
+ .ai-other-outcomes{margin-top:12px;padding-top:13px}
+ .ai-other-outcomes-rail{padding-right:10px;padding-left:10px}
+ .ai-other-outcome-card{flex-basis:78%}
+}

@@ -57,3 +57,31 @@ describe("rotating provider request windows", () => {
     expect(selectRotatingWindow([], 2, 0)).toEqual([]);
   });
 });
+
+ 
+describe("database reconciliation scheduler budget", () => {
+  it("uses a cached successful reconciliation until it expires", async () => {
+    const { decideReconciliationCheck } = await import("./schedulerAlarmPolicy");
+    expect(decideReconciliationCheck({pending:0,conflicts:0,applied:0},"1")).toEqual({
+      shouldRun:false,verified:true,invalidateCache:false
+    });
+  });
+
+  it("rechecks immediately after replay applies changes", async () => {
+    const { decideReconciliationCheck } = await import("./schedulerAlarmPolicy");
+    expect(decideReconciliationCheck({pending:0,conflicts:0,applied:2},"1").shouldRun).toBe(true);
+  });
+
+  it("invalidates cached verification while pending writes or conflicts remain", async () => {
+    const { decideReconciliationCheck } = await import("./schedulerAlarmPolicy");
+    expect(decideReconciliationCheck({pending:1,conflicts:0,applied:0},"1")).toEqual({
+      shouldRun:false,verified:false,invalidateCache:true
+    });
+    expect(decideReconciliationCheck({pending:0,conflicts:2,applied:0},"1").invalidateCache).toBe(true);
+  });
+
+  it("runs the first verification when no cached result exists", async () => {
+    const { decideReconciliationCheck } = await import("./schedulerAlarmPolicy");
+    expect(decideReconciliationCheck({pending:0,conflicts:0,applied:0},null).shouldRun).toBe(true);
+  });
+});

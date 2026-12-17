@@ -1803,8 +1803,8 @@ export default {
         ? await loadActiveFootballModelVersion(env)
         : getSportModelProfile(sport)?.version || "unknown";
       // A model promotion must never keep serving predictions from the prior model.
-      const cacheKey="m-sports:picks:v11:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
-      const staleCacheKey="m-sports:picks:last-success:v2:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw);
+      const cacheKey="m-sports:picks:v12:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
+      const staleCacheKey="m-sports:picks:last-success:v3:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {
@@ -3070,10 +3070,10 @@ export default {
         let homeWins=0,draws=0,awayWins=0,scoreSum=0;
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
-        const insightFootballVersion=await loadActiveFootballModelVersion(env);
-        const insightFootballArtifact=await loadFootballBoostingArtifact(env);
         const insightPredictionRows = future.slice(0, INSIGHTS_PREDICTION_LIMIT);
         const footballInsightRows=insightPredictionRows.filter(row=>row.sport==="football");
+        const insightFootballVersion=footballInsightRows.length ? await loadActiveFootballModelVersion(env) : undefined;
+        const insightFootballArtifact=footballInsightRows.length ? await loadFootballBoostingArtifact(env) : null;
         const insightFootballHistory=footballInsightRows.length
           ? await loadFootballHistoryForTeams(env,footballInsightRows.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
         const insightFootballHistoryIndex=footballInsightRows.length ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
@@ -3157,8 +3157,8 @@ export default {
         }).filter((row): row is NonNullable<typeof row> => row !== null);
         return Response.json({ modelVersion: activeVersion, requested: matches.length, predicted: predictions.length, predictions }, { headers: JSON_HEADERS });
       } catch (error) {
-        console.error("Football batch CatBoost predictions unavailable", error);
-        return Response.json({ error: "Le moteur CatBoost football est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+        console.error("Football hybrid predictions unavailable", error);
+        return Response.json({ error: "Les moteurs de pronostics football sont momentanément indisponibles." }, { status: 503, headers: JSON_HEADERS });
       }
     }
 

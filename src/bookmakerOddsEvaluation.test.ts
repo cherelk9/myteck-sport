@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
+import { collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
 
 const market = (name: string, values: Array<{label:string;odd:number}>) => ({
   bookmaker: "Test bookmaker", market: name, updatedAt: "2026-12-17T09:00:00Z", provider: "test", values
@@ -45,4 +45,16 @@ describe("bookmaker result market evaluation", () => {
     expect(evaluateBookmakerOdds([], "Same FC", "Same FC", "home", 50, false)).toBeNull();
     expect(evaluateBookmakerOdds([], "Home FC", "Away FC", "home", 101, false)).toBeNull();
   });
+});
+
+describe("complete bookmaker quote extraction",()=>{
+ it("retains only complete full-time 1X2 price sets",()=>{
+  const result=collectBookmakerOutcomeOdds([
+   market("1X2",[{label:"Home",odd:2.1},{label:"Draw",odd:3.2},{label:"Away",odd:3.5}]),
+   market("Double Chance",[{label:"1X",odd:1.2},{label:"X2",odd:1.7}]),
+   {...market("1X2",[{label:"Home",odd:1.9},{label:"Away",odd:4.2}]),bookmaker:"Incomplete"}
+  ],"Manchester City","Arsenal");
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({bookmakerName:"Test bookmaker",home:2.1,draw:3.2,away:3.5,provider:"test"});
+ });
 });

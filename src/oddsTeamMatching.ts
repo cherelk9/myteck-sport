@@ -48,5 +48,5 @@ export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {
     (token.length >= 4 && candidate.startsWith(token)) ||
     (candidate.length >= 4 && token.startsWith(candidate))
   ));
-  return covered && shorter.some(token => token.length >= 4);
+  return covered && shorter.some(token => token.length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(token));
 }

@@ -5832,12 +5832,14 @@ export class SportsScheduler extends DurableObject<Env> {
             this.env.NEON_DATABASE_URL, "all", now.toISOString()
           );
           let feedbackSports = 0;
-          for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
-            try {
-              await settleNeonPredictionFeedback(this.env.NEON_DATABASE_URL, sport);
-              feedbackSports += 1;
-            } catch (feedbackError) {
-              console.warn("Scheduled M Sports prediction feedback deferred", sport, String(feedbackError).slice(0, 350));
+          if (reconciled > 0) {
+            for (const sport of Object.keys(SPORT_MODEL_REGISTRY)) {
+              try {
+                await settleNeonPredictionFeedback(this.env.NEON_DATABASE_URL, sport);
+                feedbackSports += 1;
+              } catch (feedbackError) {
+                console.warn("Scheduled M Sports prediction feedback deferred", sport, String(feedbackError).slice(0, 350));
+              }
             }
           }
           await this.ctx.storage.put(predictionReconcileKey, now.getTime());

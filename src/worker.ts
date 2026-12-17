@@ -1019,8 +1019,7 @@ export default {
         const footballSmokeProbabilities = footballArtifact
           ? predictFootballBoosting(
               footballArtifact,
-              Array(FOOTBALL_BOOSTING_FEATURES.length).fill(0),
-              [1 / 3, 1 / 3, 1 / 3]
+              Array(FOOTBALL_BOOSTING_FEATURES.length).fill(0)
             )
           : null;
         const footballProbabilityTotal = footballSmokeProbabilities?.reduce((sum, value) => sum + value, 0) ?? 0;

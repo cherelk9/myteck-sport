@@ -36,7 +36,32 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "numpy<3" "pandas>=2.2,<3" "scikit-learn>=1.5,<2" "psycopg[binary]>=3.2,<4" "xgboost>=2.1,<4" "lightgbm>=4.5,<5" "catboost>=1.2,<2"
-      - name: Train and evaluate candidates against chronological Elo holdout
+      - name: Train candidates without automatic production promotion
         env:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
-        run: python scripts/train_football_boosting.py
+        run: |
+          # Keep the existing production model untouched until multi-window
+          # validation and TypeScript inference parity have both passed.
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("scripts/train_football_boosting.py")
+          source = path.read_text()
+          old = 'blend_result["productionEligible"] = bool(blend_result["beatsSameHoldoutBaseline"])'
+          if old not in source:
+              raise SystemExit("Expected promotion gate not found; refusing to run an unsafe training script.")
+          source = source.replace(old, 'blend_result["productionEligible"] = False')
+          old_publish = 'if blend_result["productionEligible"]:'
+          if old_publish not in source:
+              raise SystemExit("Expected artifact publication gate not found; refusing to run an unsafe training script.")
+          source = source.replace(old_publish, 'if False and blend_result["productionEligible"]:', 1)
+          source = source.replace(
+              'report["productionArtifactPublished"] = bool(report["candidates"].get("catboost_elo_blend", {}).get("productionEligible", False))',
+              'report["productionArtifactPublished"] = False'
+          )
+          source = source.replace(
+              'report["productionModelChanged"] = report["productionArtifactPublished"]',
+              'report["productionModelChanged"] = False'
+          )
+          path.write_text(source)
+          PY
+          python scripts/train_football_boosting.py

@@ -2107,7 +2107,7 @@ export default function App() {
           sport:sportName(group.sport),
           period:group.period,
           tickets:(activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"]:[activeDownloadOutcome==="matches"?"matches":activeDownloadOutcome]).map(id=>group.tickets.get(id)??({id,name:id==="draws"?"Matchs nuls":id==="wins"?"Pronostics victoire":id==="mixed"?"Ticket mixte":id==="matches"?"Toutes les rencontres":id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="draws"?"MATCH NUL":id==="wins"?"VICTOIRE":id==="mixed"?"MIXTE":id==="matches"?"RENCONTRES":id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette catégorie et cette période.",items:[]} as TicketSnapshot))
-            .map(ticket=>({...ticket,items:ticket.items.slice(0,activeDownloadOutcome==="matches"?50:10)}))
+            .map(ticket=>({...ticket,items:activeDownloadOutcome==="matches"?ticket.items:ticket.items.slice(0,10)}))
         })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(!groups.length)throw new Error("Aucun ticket ne contient de sélection fiable pour les périodes archivées. Aucun pronostic vide ne sera ajouté au PDF.");
         if(activeDownloadOutcome==="matches"&&groups.length){

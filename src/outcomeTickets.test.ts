@@ -20,7 +20,7 @@ describe("outcome ticket groups",()=>{
 
 describe("outcome ticket profiles",()=>{
  it("always offers four profiles and caps each ticket at ten real selections",()=>{
-  const picks=Array.from({length:18},(_,i)=>({...pick("fixture-"+i,55-i,25,20),game:"Club "+i+" – Club "+(i+1),gameTimeUtc:"2026-12-"+String(18+i).padStart(2,"0")+"T15:00:00Z",competition:i%3===0?"League A":i%3===1?"League B":"League C",confidence:i<4?"bonne":i<12?"modérée":"faible"}));
+  const picks=Array.from({length:18},(_,i)=>({...pick("fixture-"+i,55-i,25,20),game:"Club "+i+" – Club "+(i+1),gameTimeUtc:"2026-12-18T"+String(i).padStart(2,"0")+":00:00Z",competition:i%3===0?"League A":i%3===1?"League B":"League C",confidence:i<4?"bonne":i<12?"modérée":"faible"}));
   const group=buildOutcomeTicketGroups(picks).groups.find(x=>x.id==="wins")!;
   const cards=buildOutcomeTicketCards(group);
   expect(cards.map(card=>card.name)).toEqual(["Prudent","Équilibré","Meilleures probabilités","Diversifié"]);

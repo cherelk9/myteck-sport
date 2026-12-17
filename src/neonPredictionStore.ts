@@ -132,6 +132,7 @@ export async function reconcileNeonAiPredictionHistory(databaseUrl: string, spor
       AND p.game_time_utc IS NOT NULL
       AND p.game_time_utc::timestamptz::date = f.starts_at::timestamptz::date
       AND f.sport = p.sport
+      AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL
       AND (
         translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy')
           LIKE '%' || translate(lower(f.home_team), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy') || '%'

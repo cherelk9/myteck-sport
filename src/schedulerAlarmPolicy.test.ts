@@ -85,3 +85,19 @@ describe("database reconciliation scheduler budget", () => {
     expect(decideReconciliationCheck({pending:0,conflicts:0,applied:0},null).shouldRun).toBe(true);
   });
 });
+
+
+describe("independent D1 and KV scheduler pauses", () => {
+  it("keeps Neon scheduler work active during a D1 read pause", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(200, 0, 100)).toEqual({ d1Paused: true, kvPaused: false });
+  });
+  it("pauses the complete scheduler only when KV writes are unavailable", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(200, 300, 100)).toEqual({ d1Paused: true, kvPaused: true });
+  });
+  it("clears expired pause states", async () => {
+    const { schedulerPauseState } = await import("./schedulerAlarmPolicy");
+    expect(schedulerPauseState(10, 20, 30)).toEqual({ d1Paused: false, kvPaused: false });
+  });
+});

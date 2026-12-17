@@ -39,7 +39,8 @@ describe("bookmaker market-aware selection mapping", () => {
 
   it("does not guess a side from a partial team-name fragment", () => {
     expect(oddsOutcomeSide("Chiangr", home, away)).toBeNull();
-    expect(oddsOutcomeSide("Mahasarakham", home, away)).toBeNull();
+    expect(oddsOutcomeSide("Mahasara", home, away)).toBeNull();
+    expect(oddsOutcomeSide("Mahasarakham", home, away)).toBe("away");
   });
 
   it("orders a three-way market by home, draw, away rather than provider array order", () => {

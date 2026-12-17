@@ -3515,19 +3515,29 @@ export default {
       const sport = (url.searchParams.get("sport") || "all").toLowerCase();
       const view = url.searchParams.get("view") === "picks" ? "picks" : url.searchParams.get("view") === "history" ? "history" : "stats";
       try {
+        const cacheKey = "ai-predictions:v3:" + view + ":" + sport;
+        const cachedFallback = await env.CACHE.get(cacheKey).catch(() => null);
+        const staleFallback = () => cachedFallback
+          ? new Response(cachedFallback, { headers: { ...JSON_HEADERS, "X-M-Sports-Data": "stale-fallback" } })
+          : Response.json({ error: "Les statistiques sont temporairement indisponibles et aucun instantané récent n’est conservé." }, { status: 503, headers: JSON_HEADERS });
         if (view === "picks") {
           if (env.NEON_DATABASE_URL) {
             try {
               const predictions = await listNeonAiPredictions(env.NEON_DATABASE_URL, sport, new Date().toISOString());
-              return Response.json({ predictions, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
+              const body = JSON.stringify({ predictions, sport, view, storage: "neon" });
+              await cachePut(env, cacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+              return new Response(body, { headers: JSON_HEADERS });
             } catch (error) {
               if (!isTransientDatabaseFailure(error)) throw error;
               console.warn("Neon prediction picks read unavailable; using D1 fallback", String(error));
             }
           }
+          if (await isD1DailyQuotaPaused(env)) return staleFallback();
           const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, CASE WHEN bookmaker_odds IS NULL THEN 'Cote réelle indisponible' WHEN COALESCE(value_edge_pct,0)>=2 AND COALESCE(expected_value_pct,0)>=3 THEN 'Écart positif à surveiller' WHEN COALESCE(expected_value_pct,0)>0 THEN 'Potentiel positif faible' ELSE 'Pas de valeur détectée' END AS valueSignal, confidence, verdict, created_at AS createdAt FROM ai_predictions WHERE game_time_utc > ? AND provider = 'M Sports local' AND (sport <> 'football' OR model_version = '2.0.0') AND (? = 'all' OR sport = ?) ORDER BY game_time_utc ASC LIMIT 100")
             .bind(new Date().toISOString(), sport, sport).all();
-          return Response.json({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view }, { headers: JSON_HEADERS });
+          const body = JSON.stringify({ predictions: (rows.results ?? []).map(({provider: _provider, ...row}) => row), sport, view });
+          await cachePut(env, cacheKey, body, { expirationTtl: 300 }).catch(() => undefined);
+          return new Response(body, { headers: JSON_HEADERS });
         }
         if (view === "history") {
           if (env.NEON_DATABASE_URL) {
@@ -3544,12 +3554,15 @@ export default {
                 }
               }
               const history = await listNeonAiPredictionHistory(env.NEON_DATABASE_URL, sport, new Date().toISOString());
-              return Response.json({ history, sport, view, storage: "neon" }, { headers: JSON_HEADERS });
+              const body = JSON.stringify({ history, sport, view, storage: "neon" });
+              await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+              return new Response(body, { headers: JSON_HEADERS });
             } catch (error) {
               if (!isTransientDatabaseFailure(error)) throw error;
               console.warn("Neon prediction history read unavailable; using D1 fallback", String(error));
             }
           }
+          if (await isD1DailyQuotaPaused(env)) return staleFallback();
           const now = new Date().toISOString();
           // Reconcile only completed 1X2 / head-to-head picks against fixtures
           // already stored in D1. Ambiguous names and unsupported markets stay pending.
@@ -3626,23 +3639,30 @@ export default {
           }
           const rows = await env.DB.prepare("SELECT id, sport, league, game, game_time_utc AS gameTimeUtc, market, selection, model_probability_pct AS modelProbabilityPct, fair_odds AS fairOdds, bookmaker_odds AS bookmakerOdds, bookmaker_name AS bookmakerName, bookmaker_market AS bookmakerMarket, bookmaker_probability_pct AS bookmakerProbabilityPct, value_edge_pct AS valueEdgePct, expected_value_pct AS expectedValuePct, odds_provider AS oddsProvider, odds_updated_at AS oddsUpdatedAt, confidence, verdict, provider, created_at AS createdAt, model_version AS modelVersion, COALESCE(result_status, 'pending') AS resultStatus, actual_outcome AS actualOutcome, actual_home_score AS actualHomeScore, actual_away_score AS actualAwayScore, prediction_result AS predictionResult FROM ai_predictions WHERE (? = 'all' OR sport = ?) ORDER BY COALESCE(game_time_utc, created_at) DESC LIMIT 300")
             .bind(sport, sport).all();
-          return Response.json({ history: rows.results ?? [], sport, view }, { headers: JSON_HEADERS });
+          const body = JSON.stringify({ history: rows.results ?? [], sport, view });
+          await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+          return new Response(body, { headers: JSON_HEADERS });
         }
         if (env.NEON_DATABASE_URL) {
           try {
             const stats = await getNeonAiPredictionStats(env.NEON_DATABASE_URL, new Date().toISOString());
-            return Response.json({ ...stats, note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view, storage: "neon" }, { headers: JSON_HEADERS });
+            const body = JSON.stringify({ ...stats, note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view, storage: "neon" });
+            await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+            return new Response(body, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
             console.warn("Neon prediction statistics unavailable; using D1 fallback", String(error));
           }
         }
+        if (await isD1DailyQuotaPaused(env)) return staleFallback();
         const [totals, bySport, upcoming] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS total FROM ai_predictions").first<{ total: number }>(),
           env.DB.prepare("SELECT sport, COUNT(*) AS total, SUM(CASE WHEN game_time_utc > ? THEN 1 ELSE 0 END) AS upcoming FROM ai_predictions GROUP BY sport ORDER BY total DESC").bind(new Date().toISOString()).all(),
           env.DB.prepare("SELECT COUNT(*) AS total FROM ai_predictions WHERE game_time_utc > ?").bind(new Date().toISOString()).first<{ total: number }>()
         ]);
-        return Response.json({ total: totals?.total ?? 0, upcoming: upcoming?.total ?? 0, bySport: bySport.results ?? [], note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view }, { headers: JSON_HEADERS });
+        const body = JSON.stringify({ total: totals?.total ?? 0, upcoming: upcoming?.total ?? 0, bySport: bySport.results ?? [], note: "Le taux de réussite reste masqué tant que les résultats officiels ne sont pas rapprochés de chaque pronostic.", sport, view });
+        await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
+        return new Response(body, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("AI prediction archive unavailable", error);
         return Response.json({ error: "M Statistics et M Predictions sont momentanément indisponibles." }, { status: 503, headers: JSON_HEADERS });

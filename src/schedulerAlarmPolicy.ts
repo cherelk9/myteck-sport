@@ -26,3 +26,11 @@ export function isKVDailyWriteLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
   return message.toLowerCase().includes("kv put() limit exceeded for the day") || /daily write limit/i.test(message);
 }
+
+
+/** Distinguish a D1 read-quota pause from a KV write-quota pause.
+ * D1-dependent work must pause, but Neon-only scheduler work can continue.
+ */
+export function schedulerPauseState(d1PausedUntil: number, kvPausedUntil: number, now: number): { d1Paused: boolean; kvPaused: boolean } {
+  return { d1Paused: d1PausedUntil > now, kvPaused: kvPausedUntil > now };
+}

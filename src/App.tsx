@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { bookmakerMarketKind, bookmakerMarketLabel, bookmakerSelectionLabel, normalizeOddsOutcome, oddsOutcomeSide, oddsProbabilityBand, sortBookmakerOutcomes, type OddsSide } from "./bookmakerDisplay";
 import { formatPredictionSelection } from "./predictionDisplay";
 import { buildOutcomeTicketGroups } from "./outcomeTickets";
+import { summarizePredictionBilan } from "./predictionBilan";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
 import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
@@ -929,6 +930,37 @@ export default function App() {
     void load();
     return () => { cancelled = true; };
   }, [activePage, aiCenterTab, aiCenterSport, online]);
+
+  useEffect(() => {
+    const shouldRefreshHistory = activePage === "bilan";
+    const shouldRefreshInsights = activePage === "ai-center" && aiCenterTab === "stats";
+    if ((!shouldRefreshHistory && !shouldRefreshInsights) || !online || authStatus !== "authenticated") return;
+    let cancelled = false;
+    const refreshVisibleMetrics = async () => {
+      try {
+        if (shouldRefreshHistory) {
+          const response = await fetch("/api/ai-predictions?view=history&sport=" + encodeURIComponent(aiCenterSport), { cache: "no-store" });
+          const payload = await response.json() as { history?: typeof aiCenterHistory; error?: string };
+          if (!response.ok) throw new Error(payload.error || "Historique momentanément indisponible.");
+          if (cancelled || !Array.isArray(payload.history)) return;
+          setAiCenterHistory(payload.history);
+          void saveModelSnapshot("bilan", aiCenterSport, payload.history).catch(error => console.warn("Prediction history archive unavailable", error));
+        }
+        if (shouldRefreshInsights) {
+          const response = await fetch("/api/intelligence/insights?sport=" + encodeURIComponent(aiCenterSport) + "&refresh=1", { cache: "no-store" });
+          const payload = await response.json() as MModelInsights & { error?: string };
+          if (!response.ok) throw new Error(payload.error || "Statistiques momentanément indisponibles.");
+          if (cancelled) return;
+          setMModelInsights(payload);
+          void saveModelSnapshot("statistics", aiCenterSport, payload).catch(error => console.warn("Statistics archive unavailable", error));
+        }
+      } catch (error) {
+        if (!cancelled) console.warn("Automatic M Sports performance refresh deferred", error);
+      }
+    };
+    const timer = window.setInterval(() => void refreshVisibleMetrics(), 5 * 60 * 1000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activePage, aiCenterTab, aiCenterSport, online, authStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2517,6 +2549,7 @@ export default function App() {
         const losses = resolved.length - wins;
         const hitRate = resolved.length ? Math.round(wins / resolved.length * 100) : null;
         const pending = filtered.length - resolved.length;
+        const outcomeBilan = summarizePredictionBilan(filtered);
         const latest = aiCenterSport === "all" ? "Consulte chaque modèle séparément" : mSportsStatus?.versionMatches === false ? "Version active " + (mSportsStatus.activeModelVersion || "non publiée") + " · validation à compléter" : mSportsStatus?.trainedAt ? new Date(mSportsStatus.trainedAt).toLocaleString("fr-FR") : "Pas encore entraîné";
         return <section className="daily-analysis-page section intelligence-page bilan-page">
           <div className="bilan-hero"><div><div className="eyebrow">M PREDICTIONS · CENTRE DE PERFORMANCE</div><h1>Bilan <span>M Predictions</span></h1><p>Mesure les prédictions confrontées aux résultats réels et suis la progression du moteur M Sports. Les données non confirmées ne sont jamais comptées comme des succès.</p></div><button className="bilan-refresh" type="button" disabled={aiCenterLoading} aria-busy={aiCenterLoading} onClick={async()=>{setAiCenterError("");setAiCenterRefreshMessage("");setAiCenterLoading(true);const query="sport="+encodeURIComponent(aiCenterSport)+"&refresh=1";const requestJson=async<T,>(url:string,label:string):Promise<T>=>{const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),45000);try{const response=await fetch(url,{cache:"no-store",headers:{"Accept":"application/json"},signal:controller.signal});const raw=await response.text();let payload:Record<string,unknown>;try{payload=raw?JSON.parse(raw) as Record<string,unknown>:{};}catch{throw new Error(label+": réponse serveur illisible (HTTP "+response.status+").");}if(!response.ok)throw new Error(label+": "+String(payload.error||payload.message||"HTTP "+response.status));return payload as T;}catch(error){if(error instanceof DOMException&&error.name==="AbortError")throw new Error(label+": délai dépassé après 45 secondes.");throw error instanceof Error?error:new Error(label+": erreur réseau.");}finally{window.clearTimeout(timer);}};try{const tasks=await Promise.allSettled([requestJson<{history?:typeof aiCenterHistory}>("/api/ai-predictions?view=history&"+query,"Historique"),requestJson<MModelInsights>("/api/intelligence/insights?"+query,"Bilan statistique"),requestJson<NonNullable<typeof mSportsStatus>>("/api/intelligence/status?sport="+encodeURIComponent(aiCenterSport)+"&refresh=1","État du modèle")]);const labels=["Historique","Bilan statistique","État du modèle"];const failures:string[]=[];let successes=0;tasks.forEach((task,index)=>{if(task.status==="rejected"){failures.push(task.reason instanceof Error?task.reason.message:labels[index]+": échec inconnu");return;}successes++;if(index===0){const rows=(task.value as {history?:typeof aiCenterHistory}).history??[];setAiCenterHistory(rows);void saveModelSnapshot("bilan",aiCenterSport,rows).catch(error=>console.warn("Prediction history archive unavailable",error));}else if(index===1){const insights=task.value as MModelInsights;setMModelInsights(insights);void saveModelSnapshot("statistics",aiCenterSport,insights).catch(error=>console.warn("Statistics archive unavailable",error));}else setMSportsStatus(task.value as NonNullable<typeof mSportsStatus>);});if(failures.length){setAiCenterError((successes?"Actualisation partielle. ":"Actualisation impossible. ")+failures.join(" · "));}else{setAiCenterRefreshMessage("Bilan actualisé avec les dernières données disponibles.");}}finally{setAiCenterLoading(false);}}}>{aiCenterLoading?"Actualisation…":"↻ Actualiser"}</button></div>
@@ -2527,7 +2560,12 @@ export default function App() {
           </div>
           {aiCenterLoading&&<div className="empty-state">Synchronisation des résultats et des prédictions…</div>}
           {!aiCenterLoading&&!aiCenterError&&<>
-            <div className="bilan-kpi-grid"><article><small>PRÉDICTIONS AFFICHÉES</small><b>{filtered.length}</b><span>Dans la période et les filtres choisis</span></article><article><small>RÉSULTATS ÉVALUÉS</small><b>{resolved.length}</b><span>{wins} réussie(s) · {losses} échouée(s)</span></article><article className="bilan-kpi-highlight"><small>TAUX DE RÉUSSITE OBSERVÉ</small><b>{hitRate===null?"—":hitRate+" %"}</b><span>{resolved.length?"Calculé sur "+resolved.length+" résultats vérifiés":"Pas encore assez de résultats vérifiés"}</span></article><article><small>EN ATTENTE</small><b>{pending}</b><span>Résultat absent ou marché non comparable</span></article></div>
+            <div className="bilan-kpi-grid"><article><small>PRÉDICTIONS AFFICHÉES</small><b>{filtered.length}</b><span>Dans la période et les filtres choisis</span></article><article><small>RÉSULTATS ÉVALUÉS</small><b>{resolved.length}</b><span>{wins} réussie(s) · {losses} échouée(s)</span></article><article className="bilan-kpi-highlight"><small>TAUX DE RÉUSSITE OBSERVÉ</small><b>{hitRate===null?"—":hitRate+" %"}</b><span>{resolved.length?"Calculé sur "+resolved.length+" résultats vérifiés":"Pas encore assez de résultats vérifiés"}</span></article><article><small>EN ATTENTE</small><b>{pending}</b><span>Résultat absent ou marché non comparable</span></article></div><div className="bilan-outcome-grid">
+              <article className="bilan-outcome-card draw"><div className="bilan-outcome-head"><span className="bilan-outcome-symbol">X</span><div><small>CATÉGORIE 01</small><h3>Matchs nuls</h3></div><b>{outcomeBilan.draws.accuracyPct===null?"—":outcomeBilan.draws.accuracyPct+"%"}</b></div><div className="bilan-outcome-kpis"><div><small>Pronostics</small><b>{outcomeBilan.draws.total}</b></div><div><small>Réussis</small><b>{outcomeBilan.draws.won}</b></div><div><small>Échoués</small><b>{outcomeBilan.draws.lost}</b></div><div><small>En attente</small><b>{outcomeBilan.draws.pending}</b></div></div><div className="bilan-outcome-foot"><span>{outcomeBilan.draws.evaluated} résultat(s) vérifié(s)</span><span>{outcomeBilan.draws.unrated} non évalué(s)</span></div></article>
+              <article className="bilan-outcome-card wins"><div className="bilan-outcome-head"><span className="bilan-outcome-symbol">1·2</span><div><small>CATÉGORIE 02</small><h3>Victoires</h3></div><b>{outcomeBilan.wins.accuracyPct===null?"—":outcomeBilan.wins.accuracyPct+"%"}</b></div><div className="bilan-outcome-kpis"><div><small>Pronostics</small><b>{outcomeBilan.wins.total}</b></div><div><small>Réussis</small><b>{outcomeBilan.wins.won}</b></div><div><small>Échoués</small><b>{outcomeBilan.wins.lost}</b></div><div><small>En attente</small><b>{outcomeBilan.wins.pending}</b></div></div><div className="bilan-outcome-split"><span><b>{outcomeBilan.wins.home.total}</b> domicile</span><span><b>{outcomeBilan.wins.away.total}</b> extérieur</span></div><div className="bilan-outcome-foot"><span>{outcomeBilan.wins.evaluated} résultat(s) vérifié(s)</span><span>{outcomeBilan.wins.unrated} non évalué(s)</span></div></article>
+              <article className="bilan-outcome-card mixed"><div className="bilan-outcome-head"><span className="bilan-outcome-symbol">1X2</span><div><small>CATÉGORIE 03</small><h3>Mixte</h3></div><b>{outcomeBilan.mixed.accuracyPct===null?"—":outcomeBilan.mixed.accuracyPct+"%"}</b></div><div className="bilan-outcome-kpis"><div><small>Pronostics</small><b>{outcomeBilan.mixed.total}</b></div><div><small>Réussis</small><b>{outcomeBilan.mixed.won}</b></div><div><small>Échoués</small><b>{outcomeBilan.mixed.lost}</b></div><div><small>En attente</small><b>{outcomeBilan.mixed.pending}</b></div></div><div className="bilan-outcome-foot"><span>Matchs nuls + victoires</span><span>{outcomeBilan.mixed.unrated} non évalué(s)</span></div></article>
+            </div>
+            
             <section className="bilan-performance"><div className="bilan-section-heading"><div><div className="eyebrow">RÉSULTATS CONTRÔLÉS</div><h2>Performance des prédictions</h2></div><span>{resolved.length} évaluation(s)</span></div><div className="bilan-progress"><div className="bilan-progress-track"><i style={{width:(hitRate??0)+"%"}}/></div><div><span>✓ {wins} réussies</span><span>✕ {losses} échouées</span></div></div>
               <div className="bilan-model-stats"><article><small>Cotes bookmaker archivées</small><b>{filtered.filter(p=>p.bookmakerOdds!=null).length}</b><span>Observations réelles conservées avec leur source</span></article><article><small>Précision de validation du modèle</small><b>{aiCenterSport==="all"?"Voir par sport":mSportsStatus?.accuracyPct==null?(mSportsStatus?.status==="needs_validation"?"Validation à compléter":mSportsStatus?.status==="trained"||mSportsStatus?.status==="completed"?"Validation insuffisante":"En collecte"):mSportsStatus.accuracyPct.toFixed(1)+" %"}</b><span>Test chronologique séparé de l'entraînement</span></article><article><small>Score de Brier</small><b>{aiCenterSport==="all"?"Voir par sport":mSportsStatus?.brierScore==null?"—":mSportsStatus.brierScore.toFixed(4)}</b><span>Plus bas = probabilités mieux calibrées</span></article><article><small>Matchs utilisés</small><b>{aiCenterSport==="all"?"—":mSportsStatus?.sampleCount??0}</b><span>{aiCenterSport==="all"?"Échantillons propres à chaque modèle":(mSportsStatus?.trainCount??0)+" entraînement · "+(mSportsStatus?.validationCount??0)+" validation"}</span></article><article><small>Équipes notées</small><b>{mSportsStatus?.teamCount??0}</b><span>{mSportsStatus?.trainingFixtureCount??mSportsStatus?.openFootballFixtureCount??0} résultats historiques · {mSportsStatus?.finishedFixtureCount??0} résultats API</span></article></div>
             </section>

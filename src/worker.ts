@@ -588,8 +588,7 @@ function footballBoostingProbabilities(
         homeMatches, awayMatches
       });
   if (!features) return null;
-  const eloHomeDrawAway = legacyFootballEloProbabilities(homeRating ?? 1500, awayRating ?? 1500);
-  return predictFootballBoosting(artifact, features, [eloHomeDrawAway[2], eloHomeDrawAway[1], eloHomeDrawAway[0]]);
+  return predictFootballBoosting(artifact, features);
 }
 
 async function checkFootballFeatureInference(
@@ -3090,19 +3089,20 @@ export default {
         let homeWins=0,draws=0,awayWins=0,scoreSum=0;
         for(const row of results){const hs=Number(row.homeScore),as=Number(row.awayScore);scoreSum+=hs+as;if(hs>as)homeWins++;else if(hs===as)draws++;else awayWins++;const key=row.competition||"Compétition non précisée";const comp=competitionMap.get(key)||{name:key,matches:0,homeWins:0,draws:0,awayWins:0,scoreSum:0};comp.matches++;comp.scoreSum+=hs+as;if(hs>as)comp.homeWins++;else if(hs===as)comp.draws++;else comp.awayWins++;competitionMap.set(key,comp);}
         const ratingFor=(name:string,sportKey:string)=>ratingRows.find(row=>row.sport===sportKey&&teamIdentity(row.team)===teamIdentity(name));
-        const insightFootballVersion=sport==="football"?await loadActiveFootballModelVersion(env):undefined;
-        const insightFootballArtifact=sport==="football"?await loadFootballBoostingArtifact(env):null;
+        const insightFootballVersion=await loadActiveFootballModelVersion(env);
+        const insightFootballArtifact=await loadFootballBoostingArtifact(env);
         const insightPredictionRows = future.slice(0, INSIGHTS_PREDICTION_LIMIT);
-        const insightFootballHistory=sport==="football"
-          ? await loadFootballHistoryForTeams(env,insightPredictionRows.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
-        const insightFootballHistoryIndex=sport==="football" ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
+        const footballInsightRows=insightPredictionRows.filter(row=>row.sport==="football");
+        const insightFootballHistory=footballInsightRows.length
+          ? await loadFootballHistoryForTeams(env,footballInsightRows.flatMap(row=>[row.home,row.away]),new Date().toISOString()) : [];
+        const insightFootballHistoryIndex=footballInsightRows.length ? buildFootballBoostingHistoryIndex(insightFootballHistory) : undefined;
         const state=Object.fromEntries(modelStateRows.map(row=>[row.key,decodeNeonModelStateValue(row.value)]));
         let validationBySport:Record<string,{sampleCount:number;accuracyPct:number;baselineAccuracyPct:number;balancedAccuracyPct:number;brierScore:number}>={};try{validationBySport=JSON.parse(state.validation_by_sport||"{}");}catch{}
         const insightSports = [...new Set(insightPredictionRows.map(row=>row.sport))];
         const insightValidationBySport = new Map(insightSports.map(key => [key, predictionValidationContextFromState(state, key)] as const));
         const modelPredictions=insightPredictionRows.flatMap(row=>{
           const h=ratingFor(row.home,row.sport),a=ratingFor(row.away,row.sport);
-          const boostingProbabilities=sport==="football"
+          const boostingProbabilities=row.sport==="football"
             ? footballBoostingProbabilities(insightFootballArtifact,insightFootballHistory,row.home,row.away,row.startsAt,
                 h?.rating,a?.rating,h?.matches,a?.matches,insightFootballHistoryIndex) : null;
           const prediction=buildPrediction({

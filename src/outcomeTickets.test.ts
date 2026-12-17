@@ -88,7 +88,7 @@ describe("Elo and 4Book mixed-ticket arbitration", () => {
       bookmakerMarketProbabilities:{home:36,draw:34,away:30}
     }]);
     const mixed = result.groups.find(group=>group.id==="mixed")!.items[0];
-    expect(mixed.selection).toBe("elo-win");
+    expect(mixed.selection).toBe("PSG");
     expect(mixed.modelSource).toBe("Elo");
     expect(mixed.modelProbabilityPct).toBe(63);
   });

@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
+
+const market = (name: string, values: Array<{label:string;odd:number}>) => ({
+  bookmaker: "Test bookmaker", market: name, updatedAt: "2026-12-17T09:00:00Z", provider: "test", values
+});
+
+describe("bookmaker result market evaluation", () => {
+  it("accepts full-time 1X2 and winner markets only", () => {
+    expect(isFullTimeResultMarket("1X2")).toBe(true);
+    expect(isFullTimeResultMarket("Full Time Result")).toBe(true);
+    expect(isFullTimeResultMarket("Match Winner")).toBe(true);
+    expect(isFullTimeResultMarket("Moneyline")).toBe(true);
+    expect(isFullTimeResultMarket("Double Chance")).toBe(false);
+    expect(isFullTimeResultMarket("1st Half Result")).toBe(false);
+    expect(isFullTimeResultMarket("Correct Score")).toBe(false);
+  });
+
+  it("does not mistake double-chance 1X and X2 selections for outright winners", () => {
+    expect(resolveOddsSide("1X", "Manchester City", "Arsenal")).toBeNull();
+    expect(resolveOddsSide("X2", "Manchester City", "Arsenal")).toBeNull();
+    expect(resolveOddsSide("12", "Manchester City", "Arsenal")).toBeNull();
+  });
+
+  it("uses the full-time 1X2 market and ignores double-chance and half-time prices", () => {
+    const result = evaluateBookmakerOdds([
+      market("Double Chance", [{label:"1X",odd:1.2},{label:"X2",odd:1.7},{label:"12",odd:1.3}]),
+      market("First Half Result", [{label:"Home",odd:1.4},{label:"Draw",odd:2.5},{label:"Away",odd:4.0}]),
+      market("Full Time Result", [{label:"Home",odd:2.1},{label:"Draw",odd:3.2},{label:"Away",odd:3.5}])
+    ], "Manchester City", "Arsenal", "home", 52, true);
+    expect(result?.bookmakerMarket).toBe("Full Time Result");
+    expect(result?.bookmakerOdds).toBe(2.1);
+  });
+
+  it("does not calculate a football 1X2 probability without all three outcomes", () => {
+    const result = evaluateBookmakerOdds([
+      market("1X2", [{label:"Home",odd:1.8},{label:"Away",odd:4.2}])
+    ], "Club A", "Club B", "home", 55, true);
+    expect(result).toBeNull();
+  });
+
+  it("matches full team names only and validates model probabilities", () => {
+    expect(resolveOddsSide("Manchester", "Manchester City", "Arsenal")).toBeNull();
+    expect(resolveOddsSide("Manchester City", "Manchester City", "Arsenal")).toBe("home");
+    expect(evaluateBookmakerOdds([], "Same FC", "Same FC", "home", 50, false)).toBeNull();
+    expect(evaluateBookmakerOdds([], "Home FC", "Away FC", "home", 101, false)).toBeNull();
+  });
+});

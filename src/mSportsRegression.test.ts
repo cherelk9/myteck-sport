@@ -51,10 +51,14 @@ describe("M Sports confidence and current-season context", () => {
   });
 });
 
-describe("M Football no-Elo-fallback policy", () => {
-  it("does not publish a football forecast from form or Elo alone", () => {
-    const match = { status: "Scheduled", home_team: "Home FC", away_team: "Away FC", home_form: "WWWWW", away_form: "LLLLL", model_validation_ready: true };
-    expect(buildPrediction(match, "football")).toBeNull();
+describe("M Football Elo fallback policy", () => {
+  it("publishes one low-confidence Elo forecast when the new-model artifact is unavailable", () => {
+    const match = { status: "Scheduled", home_team: "Home FC", away_team: "Away FC", home_elo_rating: 1700, away_elo_rating: 1500, home_elo_matches: 362, away_elo_matches: 362, model_validation_ready: true };
+    const prediction = buildPrediction(match, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction!.engine).toContain("Elo prioritaire");
+    expect(prediction!.confidence).toBe("faible");
+    expect(prediction!.home + (prediction!.draw ?? 0) + prediction!.away).toBe(100);
   });
 });
 

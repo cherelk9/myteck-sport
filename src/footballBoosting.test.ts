@@ -113,10 +113,10 @@ describe("football Elo / new-model arbitration", () => {
     expect(result.source).toBe("elo");
     expect(result.probabilities).toEqual([0.64, 0.16, 0.20]);
   });
-  it("uses the new model's side if Elo itself selects a draw", () => {
+  it("keeps Elo's draw when the new model predicts a non-draw side", () => {
     const result = arbitrateFootballProbabilities([0.25, 0.52, 0.23], [0.58, 0.22, 0.20]);
-    expect(result.source).toBe("new-model");
-    expect(result.probabilities).toEqual([0.58, 0.22, 0.20]);
+    expect(result.source).toBe("elo");
+    expect(result.probabilities).toEqual([0.25, 0.52, 0.23]);
   });
   it("falls back to Elo if the new model is unavailable", () => {
     const result = arbitrateFootballProbabilities([0.6, 0.2, 0.2], null);

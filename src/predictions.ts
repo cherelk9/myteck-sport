@@ -3,7 +3,7 @@ import {contextualRatingAdjustment,seasonProgress,weatherDrawAdjustment,type Mat
 import {bayesianShrinkRating,calibrateProbabilities,eloOutcomeProbabilities} from "./mSportsLearning";
 import {isFinishedMatch,isLiveMatch} from "./mSportsIntelligence";
 import { getSportModelProfile } from "./mSportsModels";
-export type Prediction={home:number;draw:number|null;away:number;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
+export type Prediction={home:number;draw:number|null;away:number;eloMarketProbabilities:{home:number;draw:number|null;away:number}|null;favorite:"home"|"draw"|"away";label:string;confidence:"faible"|"modérée"|"bonne";sampleSize:number;explanation:string;engine:string;modelId:string;modelName:string;modelVersion:string};
 type Match=Record<string,unknown>;
 function strength(f:string):number{const a=[...f].map((x,i)=>({p:x==="W"?1:x==="D"?.5:0,w:i+1})),s=a.reduce((t,x)=>t+x.w,0);return s?a.reduce((t,x)=>t+x.p*x.w,0)/s:.5;}
 function num(m:Match,...ks:string[]):number|undefined{for(const k of ks){const v=m[k];if(typeof v==="number"&&Number.isFinite(v))return v;if(typeof v==="string"&&v.trim()&&Number.isFinite(Number(v)))return Number(v);}return undefined;}
@@ -45,7 +45,7 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const homeFeatureAdjustment=num(m,"home_performance_adjustment","homePerformanceAdjustment") ?? 0;
  const awayFeatureAdjustment=num(m,"away_performance_adjustment","awayPerformanceAdjustment") ?? 0;
  let eloCalibratedOutcomes:number[]|null=null;
- if(sport!=="football"){
+ if(sport!=="football"||elo){
   const adj=elo
    ? contextualRatingAdjustment(c)
    : contextualRatingAdjustment({...c,homeRecentForm:undefined,awayRecentForm:undefined});
@@ -73,5 +73,6 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const missing=["xG et occasions","blessures/suspensions confirmées","compositions officielles","météo locale","déplacements et fatigue"].filter((factor)=>!available.some(value=>factor==="blessures/suspensions confirmées"?value==="blessures"||value==="suspensions":factor==="compositions officielles"?value==="compositions":factor==="météo locale"?value==="météo":factor==="déplacements et fatigue"?value==="déplacements"||value==="récupération"||value==="charge du calendrier":false));
  const explanation=(sport==="football"?"M Football CatBoost · ensemble probabiliste complet pour victoire, nul et défaite. ":elo?"Indice Elo de force historique · "+sample+" matchs d’historique disponibles pour l’équipe la moins documentée. ":"Forme récente · "+hf.length+" résultats domicile et "+af.length+" extérieur. ")+"Modèle : "+profile.algorithm+". Avantage domicile spécifique intégré. Phase de saison : "+(c.seasonProgress===undefined?"non déterminée":Math.round(c.seasonProgress*100)+" %")+". Facteurs disponibles : "+(available.join(", ")||"aucun")+"."+(missing.length?" Données non disponibles pour ce match : "+missing.join(", ")+".":"")+(validated?" Validation indépendante : "+validationSample+" matchs, précision "+validationAccuracy+" % (référence "+validationBaseline+" %), précision équilibrée "+(validationBalanced===undefined?"non communiquée":validationBalanced+" %")+(validationBaselineBalanced===undefined?"":" (référence "+validationBaselineBalanced+" %)")+", Brier "+validationBrier+".":" Confiance plafonnée : aucune validation indépendante récente et vérifiée n’est associée à cette prédiction.")+(validated&&!accuracyImproved?" L’équilibre entre les classes progresse, mais la précision globale reste sous la référence ; la confiance est donc plafonnée à modérée.":"");
  const predictionVersion=profile.version;
- return{home,draw,away,favorite,label,confidence,sampleSize:sample,explanation,engine,modelId:profile.id,modelName:profile.name,modelVersion:predictionVersion};
+ const eloPercentages=eloCalibratedOutcomes?.length===3?pct(eloCalibratedOutcomes):null;
+ return{home,draw,away,eloMarketProbabilities:eloPercentages?{home:eloPercentages[0],draw:eloPercentages[1],away:eloPercentages[2]}:null,favorite,label,confidence,sampleSize:sample,explanation,engine,modelId:profile.id,modelName:profile.name,modelVersion:predictionVersion};
 }

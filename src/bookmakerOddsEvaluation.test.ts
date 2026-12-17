@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
+import { bookmakerConsensusProbabilities, collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
 
 const market = (name: string, values: Array<{label:string;odd:number}>) => ({
   bookmaker: "Test bookmaker", market: name, updatedAt: "2026-12-17T09:00:00Z", provider: "test", values
@@ -58,4 +58,31 @@ describe("complete bookmaker quote extraction",()=>{
   expect(result).toHaveLength(1);
   expect(result[0]).toMatchObject({bookmakerName:"Test bookmaker",home:2.1,draw:3.2,away:3.5,provider:"test"});
  });
+});
+
+
+describe("bookmaker 1X2 consensus", () => {
+  it("removes each bookmaker margin before averaging market probabilities", () => {
+    const result = bookmakerConsensusProbabilities([
+      {bookmakerName:"Book A",market:"1X2",provider:"OddsPapi",updatedAt:"2026-12-17T10:00:00Z",home:2,draw:3.5,away:4},
+      {bookmakerName:"Book B",market:"1X2",provider:"OddsPapi",updatedAt:"2026-12-17T10:00:00Z",home:2.1,draw:3.4,away:3.8}
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.home + result!.draw + result!.away).toBeCloseTo(100,1);
+    expect(result!.home).toBeGreaterThan(result!.away);
+  });
+  it("does not invent probabilities when no complete real 1X2 prices exist", () => {
+    expect(bookmakerConsensusProbabilities([])).toBeNull();
+  });
+});
+
+
+describe("OddsPapi French 1X2 labels", () => {
+  it("recognizes translated full-time markets and the French draw shorthand", () => {
+    expect(isFullTimeResultMarket("Résultat du match")).toBe(true);
+    expect(isFullTimeResultMarket("Résultat final")).toBe(true);
+    expect(resolveOddsSide("N", "Équipe A", "Équipe B")).toBe("draw");
+    expect(resolveOddsSide("1", "Équipe A", "Équipe B")).toBe("home");
+    expect(resolveOddsSide("2", "Équipe A", "Équipe B")).toBe("away");
+  });
 });

@@ -28,7 +28,7 @@ export function isFullTimeResultMarket(market: unknown): boolean {
   if (!name || /\b(first half|second half|half time|half-time|1st half|2nd half|quarter|period|set|inning|map|double chance|draw no bet|correct score|over under|total|handicap|corners|cards)\b/.test(name)) {
     return false;
   }
-  return /^(1x2|match result|full time result|full time winner|match winner|game winner|head to head|moneyline|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
+  return /^(1x2|match result|full time result|full time winner|match winner|game winner|head to head|moneyline|winner|resultat du match|resultat final|resultat 1x2|vainqueur du match)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime|temps reglementaire))?$/.test(name);
 }
 
 /** Resolve only mutually exclusive 1X2/winner outcomes. 1X and X2 are double-chance markets, not home/away wins. */
@@ -36,7 +36,7 @@ export function resolveOddsSide(label: unknown, home: string, away: string): Odd
   const value = normalize(label);
   const h = normalize(home);
   const a = normalize(away);
-  if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
+  if (["draw", "tie", "x", "n", "nul", "the draw", "match nul", "egalite"].includes(value)) return "draw";
   if (["home", "home team", "1"].includes(value) || (h.length > 2 && value === h)) return "home";
   if (["away", "away team", "2"].includes(value) || (a.length > 2 && value === a)) return "away";
   return null;
@@ -125,4 +125,43 @@ export function collectBookmakerOutcomeOdds(
     });
   }
   return collected;
+}
+
+
+/** Converts complete real 1X2 bookmaker prices into a de-vigged market probability consensus. */
+export function bookmakerConsensusProbabilities(
+  quotes: BookmakerOutcomeOdds[]
+): { home: number; draw: number; away: number } | null {
+  const byBookmaker = new Map<string, { home: number; draw: number; away: number; updatedAt: number }>();
+  const normalizeName = (value: string) => normalize(value);
+  for (const quote of quotes) {
+    const key = normalizeName(quote.bookmakerName);
+    if (!key || ![quote.home, quote.draw, quote.away].every(value => Number.isFinite(value) && value > 1)) continue;
+    const updatedAt = Date.parse(quote.updatedAt);
+    const previous = byBookmaker.get(key);
+    if (previous && Number.isFinite(updatedAt) && previous.updatedAt >= updatedAt) continue;
+    const raw = [1 / quote.home, 1 / quote.draw, 1 / quote.away];
+    const total = raw.reduce((sum, value) => sum + value, 0);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    byBookmaker.set(key, {
+      home: raw[0] / total,
+      draw: raw[1] / total,
+      away: raw[2] / total,
+      updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0
+    });
+  }
+  if (!byBookmaker.size) return null;
+  const rows = [...byBookmaker.values()];
+  const average = {
+    home: rows.reduce((sum, row) => sum + row.home, 0) / rows.length,
+    draw: rows.reduce((sum, row) => sum + row.draw, 0) / rows.length,
+    away: rows.reduce((sum, row) => sum + row.away, 0) / rows.length
+  };
+  const total = average.home + average.draw + average.away;
+  if (!Number.isFinite(total) || total <= 0) return null;
+  return {
+    home: Math.round(average.home / total * 1000) / 10,
+    draw: Math.round(average.draw / total * 1000) / 10,
+    away: Math.round(average.away / total * 1000) / 10
+  };
 }

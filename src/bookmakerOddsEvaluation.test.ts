@@ -10,6 +10,7 @@ describe("bookmaker result market evaluation", () => {
     expect(isFullTimeResultMarket("1X2")).toBe(true);
     expect(isFullTimeResultMarket("Full Time Result")).toBe(true);
     expect(isFullTimeResultMarket("Match Winner")).toBe(true);
+    expect(isFullTimeResultMarket("Head to Head")).toBe(true);
     expect(isFullTimeResultMarket("Moneyline")).toBe(true);
     expect(isFullTimeResultMarket("Double Chance")).toBe(false);
     expect(isFullTimeResultMarket("1st Half Result")).toBe(false);

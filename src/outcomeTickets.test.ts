@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {buildOutcomeTicketCards,buildOutcomeTicketGroups} from "./outcomeTickets";
+import {buildOutcomeTicketCards,buildOutcomeTicketGroups,combinedBookmakerQuote} from "./outcomeTickets";
 const pick=(id:string,home:number,draw:number,away:number)=>({id,game:id==="a"?"Canon Yaoundé – Coton Sport":"PSG – Marseille",gameTimeUtc:id==="a"?"2026-12-18T15:00:00Z":"2026-12-18T18:00:00Z",market:"1X2",selection:id==="a"?"Canon Yaoundé":"PSG",modelProbabilityPct:home,fairOdds:100/home,confidence:"bonne",verdict:"model",marketProbabilities:{home,draw,away}});
 describe("outcome ticket groups",()=>{
  it("creates separate draw, win and mixed ticket types",()=>{
@@ -16,6 +16,26 @@ describe("outcome ticket groups",()=>{
   expect(result.additional).toHaveLength(2);
   expect(result.additional.every(x=>!result.groups[2].items.some(y=>y.id===x.id))).toBe(true);
  });
+
+ it("attaches the matching real bookmaker price to each 1X2 outcome",()=>{
+  const source={bookmakerName:"Book A",market:"1X2",provider:"Odds feed",updatedAt:"2026-12-17T09:00:00Z",home:2.1,draw:3.2,away:3.5};
+  const result=buildOutcomeTicketGroups([{...pick("a",42,38,20),bookmakerOutcomeOdds:[source]}]);
+  const all=[...result.groups.flatMap(group=>group.items),...result.additional];
+  expect(all.find(item=>item.id==="a::home")?.bookmakerOdds).toBe(2.1);
+  expect(all.find(item=>item.id==="a::draw")?.bookmakerOdds).toBe(3.2);
+  expect(all.find(item=>item.id==="a::away")?.bookmakerOdds).toBe(3.5);
+ });
+ it("calculates a combined quote only from one bookmaker present on every leg",()=>{
+  const quote=(bookmakerName:string,odd:number)=>({bookmakerName,market:"1X2",provider:"Odds feed",updatedAt:"2026-12-17T09:00:00Z",odd});
+  const rows=[
+   {...pick("a",42,38,20),selection:"Match nul",bookmakerOddsByBookmaker:[quote("Book A",3.2),quote("Book B",3.1)]},
+   {...pick("b",25,50,25),selection:"PSG",bookmakerOddsByBookmaker:[quote("Book A",2.4),quote("Book C",2.7)]}
+  ];
+  expect(combinedBookmakerQuote(rows)?.bookmakerName).toBe("Book A");
+  expect(combinedBookmakerQuote(rows)?.odds).toBe(7.68);
+  expect(combinedBookmakerQuote([rows[0],{...rows[1],bookmakerOddsByBookmaker:[quote("Book C",2.7)]}])).toBeNull();
+ });
+
 });
 
 describe("outcome ticket profiles",()=>{

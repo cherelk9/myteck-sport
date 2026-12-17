@@ -108,6 +108,9 @@ export async function listLocalDocuments():Promise<LocalDocument[]>{
 export async function deleteLocalDocument(id:string):Promise<void>{
  const db=await openArchive();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DOCUMENTS,"readwrite");tx.objectStore(DOCUMENTS).delete(id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});db.close();
 }
+export async function clearLocalDocuments():Promise<void>{
+ const db=await openArchive();await new Promise<void>((resolve,reject)=>{const tx=db.transaction(DOCUMENTS,"readwrite");tx.objectStore(DOCUMENTS).clear();tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});db.close();
+}
 export type ReportSection={title:string;lines:string[];chart?:{title:string;items:Array<{label:string;value:number;display?:string}>};tables?:Array<{title:string;headers:string[];rows:string[][]}>};
 export type ReportInput={title:string;subtitle:string;sport:string;period?:string;sections?:ReportSection[];ticketGroups?:Array<{sport:string;period?:string;tickets:TicketSnapshot[]}>};
 export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)=>void):Promise<Blob>{

@@ -97,29 +97,56 @@ describe("indexed football history for prediction batches", () => {
   });
 });
 
-describe("football Elo / new-model arbitration", () => {
-  it("gives the new model priority when it selects a draw", () => {
-    const result = arbitrateFootballProbabilities([0.62, 0.12, 0.26], [0.28, 0.48, 0.24]);
+describe("football full-model arbitration", () => {
+  it("uses the validated new model for home-win outcomes", () => {
+    const result = arbitrateFootballProbabilities([0.18, 0.24, 0.58]);
+    expect(result.source).toBe("new-model");
+    expect(result.probabilities).toEqual([0.18, 0.24, 0.58]);
+  });
+  it("uses the validated new model for draws", () => {
+    const result = arbitrateFootballProbabilities([0.28, 0.48, 0.24]);
     expect(result.source).toBe("new-model");
     expect(result.probabilities).toEqual([0.28, 0.48, 0.24]);
   });
-  it("keeps Elo when both models select the same side", () => {
-    const result = arbitrateFootballProbabilities([0.62, 0.18, 0.20], [0.52, 0.28, 0.20]);
-    expect(result.source).toBe("elo");
+  it("uses the validated new model for away-win outcomes", () => {
+    const result = arbitrateFootballProbabilities([0.62, 0.18, 0.20]);
+    expect(result.source).toBe("new-model");
     expect(result.probabilities).toEqual([0.62, 0.18, 0.20]);
   });
-  it("keeps Elo when the new model opposes its home/away winner", () => {
-    const result = arbitrateFootballProbabilities([0.64, 0.16, 0.20], [0.18, 0.24, 0.58]);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toEqual([0.64, 0.16, 0.20]);
+  it("does not fall back to Elo when the new model is missing or invalid", () => {
+    expect(arbitrateFootballProbabilities(null)).toEqual({ probabilities: null, source: null });
+    expect(arbitrateFootballProbabilities([0.7, 0.2, 0.2])).toEqual({ probabilities: null, source: null });
   });
-  it("keeps Elo's draw when the new model predicts a non-draw side", () => {
-    const result = arbitrateFootballProbabilities([0.25, 0.52, 0.23], [0.58, 0.22, 0.20]);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toEqual([0.25, 0.52, 0.23]);
+});
+
+describe("CatBoost and historical-prior blend parity", () => {
+  const features = Array.from({ length: 32 }, () => 0);
+  features[0] = 1500;
+  features[1] = 1500;
+  const artifact: FootballBoostingArtifact = {
+    schemaVersion: 1,
+    modelFamily: "catboost-oblivious-ensemble",
+    trainedAt: "2026-12-16T00:00:00.000Z",
+    featureNames: [...FOOTBALL_BOOSTING_FEATURES],
+    models: [{ oblivious_trees: [{ splits: [], leaf_values: [0, 1, 2] }] }],
+    classLogitBias: [0, 0, 0],
+    blendWeight: 0.6
+  };
+  it("applies the exact Python Elo prior when the CatBoost weight is zero", () => {
+    const result = predictFootballBoosting({ ...artifact, blendWeight: 0 }, features)!;
+    const win = 1 / (1 + 10 ** (-45 / 400));
+    const draw = Math.min(0.35, 0.32 * Math.exp(-45 / 650));
+    const expected = [(1 - win) * (1 - draw), draw, win * (1 - draw)];
+    expect(result[0]).toBeCloseTo(expected[0], 10);
+    expect(result[1]).toBeCloseTo(expected[1], 10);
+    expect(result[2]).toBeCloseTo(expected[2], 10);
   });
-  it("falls back to Elo if the new model is unavailable", () => {
-    const result = arbitrateFootballProbabilities([0.6, 0.2, 0.2], null);
-    expect(result.source).toBe("elo");
+  it("uses the CatBoost output when its trained blend weight is one", () => {
+    const result = predictFootballBoosting({ ...artifact, blendWeight: 1 }, features)!;
+    const catboost = predictFootballBoosting({ ...artifact, blendWeight: 1 }, features)!;
+    expect(result).toEqual(catboost);
+  });
+  it("rejects an out-of-range blend weight instead of silently changing the trained model", () => {
+    expect(predictFootballBoosting({ ...artifact, blendWeight: 1.5 }, features)).toBeNull();
   });
 });

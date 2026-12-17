@@ -2609,50 +2609,45 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
 }
 
 
-/* One complete ticket (or complementary prediction) per horizontal swipe. */
+
+/* Restore the original flat ticket appearance; only the swipe geometry changes. */
 .ai-ticket-rail,
 .ai-other-outcomes-rail{
  width:100%;max-width:100%;min-width:0;overflow:hidden;
 }
 .ai-ticket-track,
 .ai-other-outcomes-rail{
- display:flex;flex-wrap:nowrap;align-items:stretch;gap:0;
- width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;
- padding:8px 0 18px;scroll-snap-type:x mandatory;scroll-padding-inline:0;
- scroll-behavior:smooth;scrollbar-width:thin;-webkit-overflow-scrolling:touch;
- overscroll-behavior-x:contain;
+ display:flex;flex-wrap:nowrap;align-items:flex-start;gap:0;
+ width:100%;max-width:100%;min-width:0;box-sizing:border-box;
+ padding:6px 0 16px;overflow-x:auto;overflow-y:hidden;
+ scroll-snap-type:x mandatory;scroll-padding-inline:0;
+ scroll-behavior:smooth;scrollbar-width:thin;
+ -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
 }
 .ai-ticket-track>.ai-ticket-card,
 .ai-other-outcomes-rail>.ai-ticket-card{
- box-sizing:border-box;flex:0 0 100%;width:100%;max-width:100%;min-width:100%;
- margin:0;padding:20px;border:1px solid #e0e9e2;border-radius:18px;
- background:#fff;box-shadow:0 8px 24px rgba(20,45,29,.055);
+ box-sizing:border-box;flex:0 0 100%;width:100%;min-width:100%;
+ max-width:none;margin:0;height:auto;align-self:flex-start;
  scroll-snap-align:start;scroll-snap-stop:always;overflow-wrap:anywhere;
 }
-.ai-ticket-track>.ai-ticket-card+ .ai-ticket-card,
-.ai-other-outcomes-rail>.ai-ticket-card+ .ai-ticket-card{margin-left:0}
-.ai-ticket-additional-card .ai-ticket-match{grid-template-columns:30px minmax(0,1fr) 112px}
-.ai-ticket-additional-card .ai-ticket-match-metrics{grid-template-columns:1fr;justify-items:end}
-.ai-other-outcomes{margin-top:14px;padding-top:14px}
-.ai-other-outcomes-heading{display:flex;justify-content:space-between;gap:12px;align-items:center}
-.ai-other-outcomes-heading>span{flex:0 0 auto;padding:7px 10px;border-radius:10px;background:#eef5f0;color:#286847;font-size:10px;font-weight:850}
+/* Keep the established flat ticket design: no new border, radius, background or shadow. */
+.ai-ticket-additional-card .ai-ticket-match{min-width:0}
+.ai-ticket-additional-card .ai-ticket-match-main,
+.ai-ticket-additional-card .ai-ticket-match-metrics{min-width:0}
+.ai-other-outcomes{margin-top:12px;padding-top:13px}
 @media(max-width:560px){
- .ai-ticket-track,
- .ai-other-outcomes-rail{gap:0;padding:7px 0 15px}
+ .ai-ticket-track,.ai-other-outcomes-rail{gap:0;padding:6px 0 15px}
  .ai-ticket-track>.ai-ticket-card,
  .ai-other-outcomes-rail>.ai-ticket-card{
-  flex-basis:100%;width:100%;min-width:100%;padding:15px 13px;
-  border-radius:15px;
+  flex-basis:100%;width:100%;min-width:100%;padding:15px 0;
  }
  .ai-ticket-track .ai-ticket-match,
- .ai-other-outcomes-rail .ai-ticket-match{grid-template-columns:22px minmax(0,1fr) 78px;gap:7px}
+ .ai-other-outcomes-rail .ai-ticket-match{grid-template-columns:22px minmax(0,1fr) 74px;gap:6px}
  .ai-ticket-track .ai-ticket-match-main>small,
  .ai-other-outcomes-rail .ai-ticket-match-main>small{font-size:9px}
  .ai-ticket-track .ai-ticket-match-metrics>b,
  .ai-other-outcomes-rail .ai-ticket-match-metrics>b{font-size:13px}
  .ai-ticket-track .ai-ticket-match-metrics>small,
  .ai-other-outcomes-rail .ai-ticket-match-metrics>small{font-size:8px}
- .ai-ticket-additional-card .ai-ticket-match{grid-template-columns:22px minmax(0,1fr) 78px}
  .ai-other-outcomes-heading{align-items:flex-start}
- .ai-other-outcomes-heading>span{font-size:9px}
 }

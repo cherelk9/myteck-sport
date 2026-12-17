@@ -2474,12 +2474,16 @@ export default function App() {
         const days = aiTicketPeriod === "today" ? 1 : aiTicketPeriod === "3days" ? 3 : 7;
         const end = aiTicketPeriod === "today" ? (()=>{const midnight=new Date();midnight.setHours(24,0,0,0);return midnight.getTime();})() : now + days * 86400000;
         const periodPicks = picks.filter(pick => { const stamp=pick.gameTimeUtc?Date.parse(pick.gameTimeUtc):NaN; return Number.isFinite(stamp)&&stamp>=now&&stamp<end&&pick.modelProbabilityPct!==null&&pick.modelProbabilityPct>0; });
+        const confidenceRank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
         const sorted=[...periodPicks].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
+        // Tickets are composed only from actual, successful model predictions.
+        // Profiles rank the same verified model output differently; no hard probability
+        // cut-off can silently turn an analysed slate into four empty tickets.
         const ticketDefinitions=[
-          {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Les sélections les mieux évaluées par le modèle, avec un seuil de confiance renforcé.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=65).slice(0,10)},
-          {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Un compromis entre probabilité estimée et diversité des rencontres.",items:sorted.filter(p=>Number(p.modelProbabilityPct)>=55).slice(0,10)},
-          {id:"ambitious",name:"Ticket ambitieux",tag:"COTE THÉORIQUE PLUS ÉLEVÉE",description:"Des choix plus audacieux, retenus uniquement parmi les probabilités calculables.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=45)].sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0)).slice(0,10)},
-          {id:"strategy",name:"Ticket stratégique",tag:"SÉLECTION OPTIMISÉE",description:"Une sélection distincte privilégiant les meilleures notes de confiance et la qualité des données.",items:[...sorted.filter(p=>Number(p.modelProbabilityPct)>=52)].sort((a,b)=>{const rank=(v:string)=>v==="bonne"?3:v==="modérée"?2:1;return rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)}).slice(0,10)}
+          {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Les choix les mieux évalués par le modèle, classés par probabilité puis confiance.",items:[...sorted].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
+          {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Un compromis entre probabilité du modèle, confiance et valeur observée lorsqu’une cote existe.",items:[...sorted].sort((a,b)=>((b.modelProbabilityPct??0)+(b.valueEdgePct??0)*0.25)-((a.modelProbabilityPct??0)+(a.valueEdgePct??0)*0.25)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
+          {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Les sélections calculées offrant les cotes équitables les plus élevées, sans inventer de choix.",items:[...sorted].sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)).slice(0,10)},
+          {id:"strategy",name:"Ticket stratégique",tag:"SÉLECTION OPTIMISÉE",description:"Les choix privilégiant la confiance du modèle, la probabilité et la disponibilité de données vérifiées.",items:[...sorted].sort((a,b)=>confidenceRank(b.confidence)-confidenceRank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)||Number(b.bookmakerOdds!=null)-Number(a.bookmakerOdds!=null)).slice(0,10)}
         ];
         const sportName=SPORT_CATALOG.find(s=>s.slug===picksSport)?.name??picksSport;
         return <section className="ai-ticket-page section">

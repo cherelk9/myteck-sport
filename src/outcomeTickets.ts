@@ -2,6 +2,7 @@ export type OutcomeTicketPick = {
   id:string; game:string; competition?:string; gameTimeUtc:string|null; sport?:string;
   market:string; selection:string; modelProbabilityPct:number|null; fairOdds:number|null;
   bookmakerOdds?:number|null; bookmakerName?:string|null; oddsProvider?:string|null;
+  bookmakerOddsByBookmaker?:Array<{bookmakerName:string;market:string;provider:string;updatedAt:string;odd:number}>;
   confidence:string; verdict:string; valueEdgePct?:number|null; expectedValuePct?:number|null;
   marketProbabilities?:{home:number;draw:number|null;away:number}|null;
 };
@@ -16,7 +17,9 @@ function teams(game:string):{home:string;away:string}{
 function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number):OutcomeTicketPick{
  const names=teams(p.game);
  const selection=side==="home"?(names.home||"Victoire domicile"):side==="away"?(names.away||"Victoire extérieur"):"Match nul";
- return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:null,bookmakerName:null,oddsProvider:null,valueEdgePct:null,expectedValuePct:null,verdict:"Probabilité issue de la distribution 1X2 du modèle M Sports. Cote bookmaker non attribuée à cette sélection."};
+ const quotes=(p.bookmakerOutcomeOdds??[]).map(quote=>({bookmakerName:quote.bookmakerName,market:quote.market,provider:quote.provider,updatedAt:quote.updatedAt,odd:quote[side]})).filter(quote=>Number.isFinite(quote.odd)&&quote.odd>1);
+ const best=[...quotes].sort((a,b)=>b.odd-a.odd)[0];
+ return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,verdict:p.verdict||"Probabilité issue de la distribution 1X2 du modèle M Sports."};
 }
 
 
@@ -89,4 +92,38 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
   {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Pour chaque rencontre, l'équipe gagnante la plus probable selon le modèle.",items:wins},
   {id:"mixed",name:"Tickets Mixtes",tag:"MÉLANGE 1X2",description:"Pour chaque rencontre, le résultat le plus probable parmi victoire domicile, nul et victoire extérieure.",items:mixed}
  ],additional};
+}
+
+
+export type CombinedBookmakerQuote = {odds:number;bookmakerName:string;providers:string[];updatedAt:string|null};
+
+/** A real combined price exists only when one named bookmaker quotes every selection. */
+export function combinedBookmakerQuote(items:OutcomeTicketPick[]):CombinedBookmakerQuote|null {
+ if(!items.length)return null;
+ const normalized=(value:string)=>value.normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const common=new Map<string,{name:string;odds:number;providers:Set<string>;timestamps:string[]}>();
+ for(let index=0;index<items.length;index++){
+  const item=items[index];
+  const byBookmaker=new Map<string,{name:string;odd:number;provider:string;updatedAt:string}>();
+  for(const quote of item.bookmakerOddsByBookmaker??[]){
+   const key=normalized(quote.bookmakerName);
+   if(!key||!Number.isFinite(quote.odd)||quote.odd<=1)continue;
+   const previous=byBookmaker.get(key);
+   if(!previous||quote.odd>previous.odd)byBookmaker.set(key,{name:quote.bookmakerName,odd:quote.odd,provider:quote.provider,updatedAt:quote.updatedAt});
+  }
+  if(index===0){
+   for(const [key,quote] of byBookmaker)common.set(key,{name:quote.name,odds:quote.odd,providers:new Set([quote.provider]),timestamps:[quote.updatedAt]});
+  }else{
+   for(const [key,entry] of common){
+    const quote=byBookmaker.get(key);
+    if(!quote){common.delete(key);continue;}
+    entry.odds*=quote.odd;entry.providers.add(quote.provider);entry.timestamps.push(quote.updatedAt);
+   }
+  }
+  if(!common.size)return null;
+ }
+ const best=[...common.values()].sort((a,b)=>b.odds-a.odds)[0];
+ if(!best||!Number.isFinite(best.odds))return null;
+ const validTimes=best.timestamps.map(value=>Date.parse(value)).filter(Number.isFinite);
+ return {odds:Number(best.odds.toFixed(3)),bookmakerName:best.name,providers:[...best.providers],updatedAt:validTimes.length?new Date(Math.min(...validTimes)).toISOString():null};
 }

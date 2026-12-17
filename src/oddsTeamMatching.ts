@@ -1,3 +1,5 @@
+const AMBIGUOUS_SINGLE_TEAM_NAMES = new Set(["manchester", "city", "united", "real", "athletic", "inter", "national", "racing", "dynamo", "dinamo", "olympique", "olympic", "town", "rovers", "wanderers", "albion"]);
+
 const GENERIC_TEAM_TOKENS = new Set([
   "fc", "sc", "afc", "cf", "cfc", "sfc", "fk", "sk", "ac", "as", "ssc",
   "club", "football", "soccer", "the", "al", "el", "de", "del", "of"
@@ -30,8 +32,8 @@ export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {
   if (keyA === keyB) return true;
 
   // Common provider short names: Bayern vs Bayern Munich, Kuwait vs Kuwait SC.
-  if (a.length === 1 && a[0].length >= 4 && b.some(token => token === a[0] || token.startsWith(a[0]))) return true;
-  if (b.length === 1 && b[0].length >= 4 && a.some(token => token === b[0] || token.startsWith(b[0]))) return true;
+  if (a.length === 1 && a[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(a[0]) && b.some(token => token === a[0] || token.startsWith(a[0]))) return true;
+  if (b.length === 1 && b[0].length >= 4 && !AMBIGUOUS_SINGLE_TEAM_NAMES.has(b[0]) && a.some(token => token === b[0] || token.startsWith(b[0]))) return true;
 
   // Initial-based names such as PSG vs Paris Saint-Germain.
   const acronymA = initials(a);

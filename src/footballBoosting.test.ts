@@ -149,7 +149,9 @@ describe("CatBoost and historical-prior inference parity", () => {
     const expectedTotal = expected.reduce((sum, value) => sum + value, 0);
     result.forEach((value, index) => expect(value).toBeCloseTo(expected[index] / expectedTotal, 10));
   });
-  it("rejects an out-of-range blend weight", () => {
+  it("rejects missing and out-of-range blend metadata", () => {
+    const { blendWeight: _blendWeight, ...legacyArtifact } = artifact;
+    expect(predictFootballBoosting(legacyArtifact as FootballBoostingArtifact, features)).toBeNull();
     expect(predictFootballBoosting({ ...artifact, blendWeight: 1.5 }, features)).toBeNull();
   });
 });

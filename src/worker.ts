@@ -17,6 +17,7 @@ import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
 import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 import { evaluateBookmakerOdds, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
+import { buildMSportChatFallback } from "./mSportChatFallback";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -1221,7 +1222,9 @@ export default {
           }
           return Response.json({answer},{headers:JSON_HEADERS});
         }
-        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) return Response.json({ error: "M Hello est momentanément indisponible." }, { status: 503, headers: JSON_HEADERS });
+        if (!env.AI && !env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.OPENROUTER_API_KEY) {
+          return Response.json(buildMSportChatFallback(sport, context), { headers: JSON_HEADERS });
+        }
         const history = Array.isArray(body.history) ? body.history.slice(-8).map((message) => ({
           role: message.role === "assistant" ? "assistant" : "user",
           content: typeof message.content === "string" ? message.content.slice(0, 1200) : ""
@@ -1235,7 +1238,7 @@ export default {
         return Response.json({ answer: completion.answer }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
-        return Response.json({ error: "M Hello ne peut pas répondre pour le moment." }, { status: 503, headers: JSON_HEADERS });
+        return Response.json(buildMSportChatFallback(sport, context), { headers: JSON_HEADERS });
       }
     }
 

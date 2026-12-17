@@ -84,8 +84,14 @@ describe("indexed football history for prediction batches", () => {
     const scanned = buildFootballBoostingFeatures({ fixtures, ...input });
     expect(indexed).toEqual(scanned);
     expect(indexed).toHaveLength(32);
-    expect(buildFootballBoostingFeaturesFromIndex(index, {
-      ...input, home: "Chelsea", away: "Liverpool"
-    })).toBeNull();
+    const coldStart = buildFootballBoostingFeaturesFromIndex(index, {
+      ...input, home: "Svay Rieng", away: "Lion City Sailors", homeMatches: 0, awayMatches: 0
+    });
+    expect(coldStart).toHaveLength(32);
+    expect(coldStart!.every(Number.isFinite)).toBe(true);
+    expect(coldStart![11]).toBe(0);
+    expect(coldStart![12]).toBe(0);
+    expect(coldStart![13]).toBe(7);
+    expect(coldStart![14]).toBe(7);
   });
 });

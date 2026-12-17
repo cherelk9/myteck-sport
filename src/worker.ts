@@ -1106,11 +1106,15 @@ export default {
     if (url.pathname === "/api/m-sport/chat" && request.method === "POST") {
       const length = Number(request.headers.get("content-length") || 0);
       if (length > 12000) return Response.json({ error: "Conversation trop volumineuse." }, { status: 413, headers: JSON_HEADERS });
+      let fallbackSport = "multisport";
+      let fallbackContext = "";
       try {
         const body = await request.json() as { question?: string; sport?: string; context?: string; history?: Array<{ role: string; content: string }> };
         const question = typeof body.question === "string" ? body.question.trim().slice(0, 1200) : "";
         const sport = typeof body.sport === "string" ? body.sport.slice(0, 30) : "multisport";
         const context = typeof body.context === "string" ? body.context.slice(0, 3500) : "";
+        fallbackSport = sport;
+        fallbackContext = context;
         if (question.length < 2) return Response.json({ error: "Écris une question pour M SPORT." }, { status: 400, headers: JSON_HEADERS });
         const localSport = SPORTS[sport] ? sport : "";
         const modelProfile = getSportModelProfile(localSport);
@@ -1238,7 +1242,7 @@ export default {
         return Response.json({ answer: completion.answer }, { headers: JSON_HEADERS });
       } catch (error) {
         console.error("M SPORT chat failed", error);
-        return Response.json(buildMSportChatFallback(sport, context), { headers: JSON_HEADERS });
+        return Response.json(buildMSportChatFallback(fallbackSport, fallbackContext), { headers: JSON_HEADERS });
       }
     }
 

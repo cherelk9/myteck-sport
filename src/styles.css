@@ -2738,3 +2738,53 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
 /* Ensure the merged ticket presentation is picked up by the production workflow. */
 
 /* Ticket spacing production rollout marker. */
+
+
+/* MyTeck Sport — refined outcome switcher and transparent ticket analysis. */
+.ai-outcome-tabs{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;
+ margin:14px 0 20px;padding:7px;border:1px solid #dfe9e2;border-radius:17px;
+ background:linear-gradient(145deg,#f1f6f2,#eaf1ec);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 5px 18px rgba(24,55,38,.035);
+}
+.ai-outcome-tabs button{
+ display:grid;align-content:center;justify-items:start;gap:5px;
+ min-width:0;min-height:66px;padding:11px 13px;text-align:left;
+ border:1px solid transparent;border-radius:12px;background:transparent;
+ color:#52665a;font-size:12px;font-weight:850;transition:background .18s ease,color .18s ease,box-shadow .18s ease,transform .18s ease;
+}
+.ai-outcome-tabs button span{font-size:13px;line-height:1.2}
+.ai-outcome-tabs button small{
+ display:inline-flex;align-items:center;min-height:18px;padding:2px 7px;
+ border-radius:20px;background:rgba(28,83,55,.07);color:#718278;
+ font-size:9px;font-weight:750;letter-spacing:.01em;
+}
+.ai-outcome-tabs button.active{
+ border-color:#176b52;background:linear-gradient(135deg,#1d795b,#10563f);
+ color:#fff;box-shadow:0 6px 16px rgba(20,91,62,.2),inset 0 1px 0 rgba(255,255,255,.18);
+ transform:translateY(-1px);
+}
+.ai-outcome-tabs button.active small{background:rgba(255,255,255,.16);color:#f1faf4}
+.ai-outcome-tabs button:focus-visible{outline:3px solid #83b79a;outline-offset:2px}
+.ai-ticket-reason{margin-top:9px;min-width:0}
+.ai-ticket-reason summary{
+ display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none;
+ color:#176b52;font-size:9px;font-weight:850;
+}
+.ai-ticket-reason summary::-webkit-details-marker{display:none}
+.ai-ticket-reason summary:after{content:"＋";font-size:11px;font-weight:800}
+.ai-ticket-reason[open] summary:after{content:"−"}
+.ai-ticket-reason p{
+ margin:8px 0 2px;padding:9px 10px;border-left:2px solid #8db8a0;
+ background:#f3f7f4;color:#5c6a61;font-size:10px;line-height:1.65;
+ white-space:normal;overflow-wrap:anywhere;
+}
+.ai-ticket-match-metrics small{max-width:100%;overflow-wrap:anywhere}
+.ai-ticket-totals>div:first-child>small:last-child{display:block;margin-top:4px;max-width:260px;color:#718078;font-size:8px;line-height:1.45}
+@media(max-width:560px){
+ .ai-outcome-tabs{gap:4px;margin:12px 10px 17px;padding:5px;border-radius:14px}
+ .ai-outcome-tabs button{min-height:62px;padding:9px 8px;border-radius:10px}
+ .ai-outcome-tabs button span{font-size:11px}
+ .ai-outcome-tabs button small{font-size:8px;padding:2px 6px}
+ .ai-ticket-reason p{font-size:9px}
+}

@@ -3063,6 +3063,9 @@ export default {
         let ratingRows:InsightRatingRow[]=[];
         let modelStateRows:InsightStateRow[]=[];
         const loadD1Insights=async()=>{
+          // D1 is only a degraded fallback. Never issue a large fallback scan after
+          // its free daily read budget has already been exhausted.
+          if (await isD1DailyQuotaPaused(env)) throw new Error("D1 daily read quota is paused; Neon remains the primary insights store.");
           const [finished,upcoming,ratings,stateRows]=await Promise.all([
             env.DB.prepare("SELECT id,sport,startsAt,homeScore,awayScore,home,away,competition FROM (SELECT fixture_key AS id,sport,starts_at AS startsAt,home_score AS homeScore,away_score AS awayScore,home_team AS home,away_team AS away,competition FROM m_sports_training_fixtures WHERE (?='all' OR sport=?) AND starts_at>=datetime('now','-365 days') UNION SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,f.home_score AS homeScore,f.away_score AS awayScore,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND lower(trim(f.status)) IN ('ft','aet','pen','finished','full time','final','ended','complete','completed','after extra time','after penalties','match finished') AND f.home_score IS NOT NULL AND f.away_score IS NOT NULL AND f.starts_at>=datetime('now','-365 days')) ORDER BY startsAt DESC LIMIT 3000").bind(sport,sport,sport,sport).all<InsightFinishedRow>(),
             env.DB.prepare("SELECT f.id,f.sport_id AS sport,f.starts_at AS startsAt,h.name AS home,a.name AS away,c.name AS competition FROM fixtures f JOIN teams h ON h.id=f.home_team_id JOIN teams a ON a.id=f.away_team_id LEFT JOIN competitions c ON c.id=f.competition_id WHERE (?='all' OR f.sport_id=?) AND f.starts_at>? AND f.home_score IS NULL AND f.away_score IS NULL AND lower(trim(f.status)) NOT IN ('cancelled','canceled','postponed','abandoned','ft','aet','pen','finished','complete','completed') ORDER BY f.starts_at LIMIT 300").bind(sport,sport,new Date().toISOString()).all<InsightUpcomingRow>(),
@@ -4280,8 +4283,38 @@ async function recordProviderSyncState(env: Env, provider: string, status: "ok" 
     console.warn("D1 provider sync-state mirror deferred",provider,String(error).slice(0,300));
   }
 }
+/** Batch provider-health writes so one fixture sync consumes one Neon request, not one per source. */
+async function recordProviderSyncStates(env: Env, providers: string[], status: "ok" | "error", errorMessage: string | null = null): Promise<void> {
+  const names = [...new Set(providers.map(value => value.trim()).filter(Boolean))];
+  if (!names.length) return;
+  const payload = names.map(provider => ({ provider, status, error_message: errorMessage }));
+  if (env.NEON_DATABASE_URL) {
+    try {
+      const sql = neon(env.NEON_DATABASE_URL);
+      await sql`INSERT INTO provider_sync_state (provider,last_success_at,status,error_message)
+        SELECT x.provider, CASE WHEN x.status='ok' THEN CURRENT_TIMESTAMP::text ELSE NULL END, x.status, x.error_message
+        FROM jsonb_to_recordset(${JSON.stringify(payload)}::jsonb) AS x(provider text,status text,error_message text)
+        ON CONFLICT (provider) DO UPDATE SET
+          last_success_at=CASE WHEN EXCLUDED.status='ok' THEN EXCLUDED.last_success_at ELSE provider_sync_state.last_success_at END,
+          status=EXCLUDED.status,error_message=EXCLUDED.error_message`;
+    } catch (error) {
+      console.warn("Neon batched provider sync-state update deferred", String(error).slice(0, 300));
+    }
+  }
+  if (await isD1DailyQuotaPaused(env)) return;
+  try {
+    await env.DB.batch(names.map(provider => env.DB.prepare(
+      "INSERT INTO provider_sync_state (provider,last_success_at,status,error_message) VALUES (?,CASE WHEN ?='ok' THEN CURRENT_TIMESTAMP ELSE NULL END,?,?) ON CONFLICT(provider) DO UPDATE SET last_success_at=CASE WHEN excluded.status='ok' THEN excluded.last_success_at ELSE provider_sync_state.last_success_at END,status=excluded.status,error_message=excluded.error_message"
+    ).bind(provider,status,status,errorMessage)));
+  } catch (error) {
+    if (await pauseD1ForDailyReadQuota(env,error)) return;
+    console.warn("D1 batched provider sync-state mirror deferred", String(error).slice(0, 300));
+  }
+}
+
 async function syncLiveEvents(env: Env) {
   let notificationsCreated = 0;
+  const syncedProviders = new Set<string>();
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), ...Object.keys(API_SPORTS_GAMES)])) {
     try {
       let matches: FeedMatch[] = [];
@@ -4315,7 +4348,7 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length) continue;
       await persistProviderFixtures(env, sport, matchProvider, matches);
-      await recordProviderSyncState(env, matchProvider, "ok");
+      syncedProviders.add(matchProvider);
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
@@ -4354,6 +4387,7 @@ async function syncLiveEvents(env: Env) {
       console.error("Sports event sync failed", sport, error);
     }
   }
+  if (syncedProviders.size) await recordProviderSyncStates(env, [...syncedProviders], "ok");
 }
 
 
@@ -5007,19 +5041,14 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
       await cachePut(env, stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
-        for (const providerName of [...new Set([...providers, provider])]) {
-          await recordProviderSyncState(env, providerName, "ok");
-        }
+        await recordProviderSyncStates(env, [...providers, provider], "ok");
       }
     } catch (error) {
       if (await pauseD1ForDailyReadQuota(env, error)) break;
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
       await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
-      const failedProviders = [...new Set(provider.split(" + ").map(value => value.trim()).filter(Boolean))];
-      for (const failedProvider of [...new Set([...failedProviders, provider])]) {
-        await recordProviderSyncState(env, failedProvider, "error", String(error).slice(0, 500));
-      }
+      await recordProviderSyncStates(env, [provider], "error", String(error).slice(0, 500));
     }
   }
 }
@@ -5692,6 +5721,7 @@ export class SportsScheduler extends DurableObject<Env> {
     // Do not return on a D1 quota pause: Neon remains healthy and is the source
     // of truth for model training, predictions and the primary sports feed.
     try {
+        let trainingJobHandled = false;
         const trainingSports = ["football", "basketball", "tennis", "cricket", "baseball", "hockey", "motorsport", "rugby"];
         // Neon is the source of truth for model training requests. This queue is
         // intentionally independent of D1 so a D1 outage cannot block learning.
@@ -5713,6 +5743,7 @@ export class SportsScheduler extends DurableObject<Env> {
             const retryKey = "neon-training-retry-until:" + requestedSport;
             const retryUntil = Number(await this.ctx.storage.get<number>(retryKey) ?? 0);
             if (retryUntil > Date.now()) continue;
+            trainingJobHandled = true;
             try {
               await runMSportsTraining(this.env, requestedSport, true);
               await neon(this.env.NEON_DATABASE_URL)`UPDATE m_sports_model_state
@@ -5726,6 +5757,10 @@ export class SportsScheduler extends DurableObject<Env> {
             }
             break;
           }
+          // Training can perform full-history reads, ingestion and atomic publish.
+          // Yield this alarm before journal replay, reconciliation and provider fan-out;
+          // the finally block schedules the next minute for the remaining work.
+          if (trainingJobHandled) return;
         }
         // Do not poll D1 for training requests; Neon is the source of truth.
       // Drain the durable D1 outbox on the recurring scheduler, not only when a

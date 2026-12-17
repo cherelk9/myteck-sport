@@ -101,3 +101,12 @@ describe("football full-model arbitration", () => {
     expect(arbitrateFootballProbabilities([0.7, 0.2, 0.2])).toEqual({ probabilities: null, source: null });
   });
 });
+
+
+describe("Elo comparison probabilities", () => {
+  it("exposes a calibrated Elo 1X2 distribution alongside the football ensemble", () => {
+    const prediction = buildPrediction(baseFootballMatch, "football");
+    expect(prediction?.eloMarketProbabilities).not.toBeNull();
+    expect(prediction?.eloMarketProbabilities?.home! + prediction?.eloMarketProbabilities?.draw! + prediction?.eloMarketProbabilities?.away!).toBeCloseTo(100,1);
+  });
+});

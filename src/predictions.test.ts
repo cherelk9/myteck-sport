@@ -38,9 +38,12 @@ describe("prediction confidence from version-matched model validation", () => {
     expect(prediction?.confidence).toBe("faible");
   });
 
-  it("does not publish predictions when validation metadata is missing", () => {
+  it("falls back to Elo when football validation metadata is missing", () => {
     const { model_validation_ready: _validationReady, ...unvalidatedMatch } = baseFootballMatch;
-    expect(buildPrediction(unvalidatedMatch, "football")).toBeNull();
+    const prediction = buildPrediction(unvalidatedMatch, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.engine).toContain("Elo prioritaire");
+    expect(prediction?.confidence).toBe("faible");
   });
 
   it("does not publish non-football predictions from an unvalidated model version", () => {

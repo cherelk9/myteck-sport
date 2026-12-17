@@ -1,7 +1,7 @@
 export type OutcomeTicketPick = {
   id:string; game:string; competition?:string; gameTimeUtc:string|null; sport?:string;
   market:string; selection:string; modelProbabilityPct:number|null; fairOdds:number|null;
-  bookmakerOdds?:number|null; bookmakerName?:string|null; oddsProvider?:string|null;
+  bookmakerOdds?:number|null; bookmakerName?:string|null; oddsProvider?:string|null; bookmakerOddsUpdatedAt?:string|null;
   bookmakerOutcomeOdds?:Array<{bookmakerName:string;market:string;provider:string;updatedAt:string;home:number;draw:number;away:number}>;
   bookmakerOddsByBookmaker?:Array<{bookmakerName:string;market:string;provider:string;updatedAt:string;odd:number}>;
   confidence:string; verdict:string; valueEdgePct?:number|null; expectedValuePct?:number|null;
@@ -20,7 +20,7 @@ function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:num
  const selection=side==="home"?(names.home||"Victoire domicile"):side==="away"?(names.away||"Victoire extérieur"):"Match nul";
  const quotes=(p.bookmakerOutcomeOdds??[]).map(quote=>({bookmakerName:quote.bookmakerName,market:quote.market,provider:quote.provider,updatedAt:quote.updatedAt,odd:quote[side]})).filter(quote=>Number.isFinite(quote.odd)&&quote.odd>1);
  const best=[...quotes].sort((a,b)=>b.odd-a.odd)[0];
- return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,verdict:p.verdict||"Probabilité issue de la distribution 1X2 du modèle M Sports."};
+ return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsUpdatedAt:best?.updatedAt??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,verdict:p.verdict||"Probabilité issue de la distribution 1X2 du modèle M Sports."};
 }
 
 

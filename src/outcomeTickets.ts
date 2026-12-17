@@ -92,7 +92,7 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
    if(total<98||total>102)continue;
    const scale=100/total;
    for(const side of ["home","draw","away"] as const){
-    const probability=Number((probs[side]*scale).toFixed(1));
+    const probability=Number((Number(probs[side])*scale).toFixed(1));
     const previous=bestBySide.get(side);
     if(!previous||probability>previous.probability)bestBySide.set(side,{probability,source:source.name});
    }

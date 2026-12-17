@@ -84,3 +84,45 @@ export function evaluateBookmakerOdds(
   }
   return best;
 }
+
+
+export type BookmakerOutcomeOdds = {
+  bookmakerName: string;
+  market: string;
+  provider: string;
+  updatedAt: string;
+  home: number;
+  draw: number;
+  away: number;
+};
+
+/** Preserve complete, real 1X2 price sets so a ticket can use one bookmaker for every leg. */
+export function collectBookmakerOutcomeOdds(
+  markets: OddsMarketInput[],
+  home: string,
+  away: string
+): BookmakerOutcomeOdds[] {
+  const collected: BookmakerOutcomeOdds[] = [];
+  for (const market of markets) {
+    if (!isFullTimeResultMarket(market.market)) continue;
+    const prices: Partial<Record<OddsSide, number>> = {};
+    for (const value of market.values) {
+      const side = resolveOddsSide(value.label, home, away);
+      if (side && Number.isFinite(value.odd) && value.odd > 1) {
+        prices[side] = Math.max(prices[side] ?? 0, value.odd);
+      }
+    }
+    if (!prices.home || !prices.draw || !prices.away) continue;
+    if (!market.bookmaker.trim() || !market.provider.trim() || !market.updatedAt) continue;
+    collected.push({
+      bookmakerName: market.bookmaker,
+      market: market.market,
+      provider: market.provider,
+      updatedAt: market.updatedAt,
+      home: Math.round(prices.home * 1000) / 1000,
+      draw: Math.round(prices.draw * 1000) / 1000,
+      away: Math.round(prices.away * 1000) / 1000
+    });
+  }
+  return collected;
+}

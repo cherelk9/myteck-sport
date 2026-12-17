@@ -38,7 +38,7 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
  const wins=fixtures.map(g=>g.filter(p=>p.selection!=="Match nul").sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))[0]).filter(Boolean).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
  const mixed=fixtures.map(g=>[...g].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))[0]).filter(Boolean).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
  const chosen=new Set(mixed.map(p=>p.id));
- const additional=rows.filter(p=>!chosen.has(p.id)).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
+ const additional:AdditionalOutcomePick[]=rows.filter(p=>!chosen.has(p.id)).map(p=>({...p,suggestionType:p.selection==="Match nul"?"Match nul" as const:(p.selection===teams(p.game).home?"Victoire domicile" as const:"Victoire extérieur" as const)})).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
  return {groups:[
   {id:"draws",name:"Tickets Match nul",tag:"SCÉNARIOS NULS",description:"Rencontres classées selon la probabilité de match nul estimée par le modèle.",items:draws.slice(0,10)},
   {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Pour chaque rencontre, l'équipe gagnante la plus probable selon le modèle.",items:wins.slice(0,10)},

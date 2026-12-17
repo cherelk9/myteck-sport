@@ -10,3 +10,9 @@ export type NotificationTombstoneReason =
 export function isNotificationTombstoneReason(value: string): value is NotificationTombstoneReason {
   return Object.values(NOTIFICATION_TOMBSTONE_REASONS).includes(value as NotificationTombstoneReason);
 }
+
+ 
+/** Normalize IDs before tombstoning or journaling bulk deletes. */
+export function normalizeNotificationIds(ids: readonly unknown[]): string[] {
+  return [...new Set(ids.map(value => String(value ?? "").trim()).filter(Boolean))].sort();
+}

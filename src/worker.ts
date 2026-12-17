@@ -9,7 +9,7 @@ import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootbal
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
 import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, selectRotatingWindow } from "./schedulerAlarmPolicy";
-import { NOTIFICATION_TOMBSTONE_REASONS } from "./notificationPolicy";
+import { normalizeNotificationIds, NOTIFICATION_TOMBSTONE_REASONS } from "./notificationPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -2299,6 +2299,16 @@ export default {
           }
         }
         const d1Ids: string[] = [];
+        if (!(await isD1DailyQuotaPaused(env))) {
+          try {
+            const localRows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
+            d1Ids.push(...normalizeNotificationIds((localRows.results ?? []).map(row => row.id)));
+          } catch (localReadError) {
+            if (!(await pauseD1ForDailyReadQuota(env, localReadError))) {
+              console.warn("D1 notification IDs unavailable during bulk clear", String(localReadError));
+            }
+          }
+        }
         const d1MutationsFor = (ids: string[]) => {
           const mutations: D1PreparedStatement[] = [];
           for (let offset = 0; offset < ids.length; offset += 100) {
@@ -2309,7 +2319,7 @@ export default {
         };
         try {
           const neonRows = await sql`SELECT id FROM sport_notifications` as unknown as Array<{id:string}>;
-          const ids = [...new Set([...d1Ids, ...neonRows.map(row => row.id)])].sort();
+          const ids = normalizeNotificationIds([...d1Ids, ...neonRows.map(row => row.id)]);
           if (!ids.length) return Response.json({ deleted: 0, all: true }, { headers: JSON_HEADERS });
           await tombstoneSportNotificationIds(env, ids, NOTIFICATION_TOMBSTONE_REASONS.userDelete);
           const deleted = await sql`DELETE FROM sport_notifications WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)) RETURNING id`;
@@ -2327,7 +2337,7 @@ export default {
           // A failed Neon bulk delete must not turn a successful local clear into
           // a user-facing failure. Tombstone and journal the D1 side for replay.
           console.warn("Neon bulk notification deletion deferred; using D1 journal fallback", String(error));
-          const ids = [...new Set(d1Ids)].sort();
+          const ids = normalizeNotificationIds(d1Ids);
           if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: true }, { headers: JSON_HEADERS });
           await tombstoneSportNotificationIds(env, ids, NOTIFICATION_TOMBSTONE_REASONS.userDelete, false);
           const mutations = d1MutationsFor(ids);
@@ -4063,7 +4073,7 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 }
 
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
-  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  const uniqueIds = normalizeNotificationIds(ids);
   if (!uniqueIds.length) return;
   let neonCommitted = false;
   if (includeNeon && env.NEON_DATABASE_URL) {

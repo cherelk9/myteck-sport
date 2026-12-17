@@ -13,3 +13,11 @@ describe("notification tombstone reason contract", () => {
     expect(isNotificationTombstoneReason("expired_72h")).toBe(false);
   });
 });
+
+ 
+describe("notification ID normalization", () => {
+  it("drops blank IDs, trims values, deduplicates and sorts", async () => {
+    const { normalizeNotificationIds } = await import("./notificationPolicy");
+    expect(normalizeNotificationIds([" b ", "", null, "a", "b", undefined, "  "])).toEqual(["a", "b"]);
+  });
+});

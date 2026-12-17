@@ -17,27 +17,28 @@ export function arbitrateFootballProbabilities(
     values.every(value => Number.isFinite(value) && value >= 0) &&
     Math.abs(values.reduce((sum, value) => sum + value, 0) - 1) < 0.002;
   if (!valid(elo) && !valid(model)) return { probabilities: null, source: null };
-  if (!valid(model)) return { probabilities: elo, source: "elo" };
-  if (!valid(elo)) return { probabilities: model, source: "new-model" };
   const winner = (values: number[]) => values.indexOf(Math.max(...values));
-  const modelOutcome = winner(model!);
-  const eloOutcome = winner(elo!);
-  if (modelOutcome === 1) return { probabilities: model, source: "new-model" };
-  if (eloOutcome !== 1) return { probabilities: elo, source: "elo" };
-  return { probabilities: model, source: "new-model" };
+  // The new model has one override: when its strongest outcome is a draw,
+  // it wins the arbitration. Every non-draw decision remains Elo-led.
+  if (valid(model) && winner(model!) === 1) return { probabilities: model!, source: "new-model" };
+  if (valid(elo)) return { probabilities: elo, source: "elo" };
+  // Resilience fallback: use the new model only when Elo is unavailable.
+  return { probabilities: model!, source: "new-model" };
 }
 
 export function buildPrediction(m:Match,sport:string):Prediction|null{
  const profile=getSportModelProfile(sport);if(!profile)return null;
  // Do not publish probabilities from a model version without a matching reliable holdout.
- if(m.model_validation_ready!==true)return null;
+ // Football keeps its Elo fallback even when boosting has no current validation record.
+ // An unvalidated boosting artifact is never allowed to participate in arbitration.
+ if(m.model_validation_ready!==true&&sport!=="football")return null;
  if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
  const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;
  if(["home_score","homeScore","intHomeScore","score_home","away_score","awayScore","intAwayScore","score_away"].some(k=>m[k]!==undefined&&m[k]!==null&&m[k]!==""))return null;
  const hf=recentForm(m,"home"),af=recentForm(m,"away"),hr=num(m,"home_elo_rating","homeEloRating"),ar=num(m,"away_elo_rating","awayEloRating"),hm=num(m,"home_elo_matches","homeEloMatches")??0,am=num(m,"away_elo_matches","awayEloMatches")??0,elo=hr!==undefined&&ar!==undefined;
  const activeFootballVersion=String(m.football_model_version??m.footballModelVersion??"");
  const suppliedBoosting=Array.isArray(m.football_boosting_probabilities)?(m.football_boosting_probabilities as unknown[]).map(Number):[];
- const footballBoostingReady=sport==="football"&&activeFootballVersion===`${profile.id} ${profile.version}`&&suppliedBoosting.length===3&&suppliedBoosting.every(value=>Number.isFinite(value)&&value>=0)&&Math.abs(suppliedBoosting.reduce((sum,value)=>sum+value,0)-1)<0.002;
+ const footballBoostingReady=sport==="football"&&m.model_validation_ready===true&&activeFootballVersion===`${profile.id} ${profile.version}`&&suppliedBoosting.length===3&&suppliedBoosting.every(value=>Number.isFinite(value)&&value>=0)&&Math.abs(suppliedBoosting.reduce((sum,value)=>sum+value,0)-1)<0.002;
  const footballModelEligible=footballBoostingReady&&m.football_elo_only!==true;
  if(!footballModelEligible&&!elo&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;if(!footballModelEligible&&elo&&Math.min(hm,am)<profile.minimumTeamMatches&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;
  const hs=m.home_historical_form_available===true?0.5:strength(hf),as=m.away_historical_form_available===true?0.5:strength(af),w=m.weather&&typeof m.weather==="object"?m.weather as Record<string,unknown>:{};

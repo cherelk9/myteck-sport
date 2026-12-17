@@ -75,3 +75,14 @@ describe("bookmaker 1X2 consensus", () => {
     expect(bookmakerConsensusProbabilities([])).toBeNull();
   });
 });
+
+
+describe("OddsPapi French 1X2 labels", () => {
+  it("recognizes translated full-time markets and the French draw shorthand", () => {
+    expect(isFullTimeResultMarket("Résultat du match")).toBe(true);
+    expect(isFullTimeResultMarket("Résultat final")).toBe(true);
+    expect(resolveOddsSide("N", "Équipe A", "Équipe B")).toBe("draw");
+    expect(resolveOddsSide("1", "Équipe A", "Équipe B")).toBe("home");
+    expect(resolveOddsSide("2", "Équipe A", "Équipe B")).toBe("away");
+  });
+});

@@ -1961,12 +1961,11 @@ export default {
             ? footballBoostingProbabilities(footballArtifact, footballGoalHistory, f.home_team, f.away_team, f.start_time,
                 h?.rating, a?.rating, h?.matches, a?.matches, footballHistoryIndex)
             : null;
-          const prediction=buildPrediction({
+          const predictionContext={
             ...validationContext,
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:activeFootballModelVersion,
             football_boosting_probabilities:boostingProbabilities,
-            football_elo_only:sport==="football",
             home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
             away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
             home_rest_days:sport==="football"?homeFeatures?.restDays:undefined,away_rest_days:sport==="football"?awayFeatures?.restDays:undefined,
@@ -1976,11 +1975,16 @@ export default {
             home_venue_goals_against_10:homeFeatures?.venueMatchesUsed ? shrinkVenueRate(homeFeatures.venueGoalsAgainst10,homeFeatures.venueMatchesUsed,1.15) : undefined,
             away_venue_goals_for_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsFor10,awayFeatures.venueMatchesUsed,1.15) : undefined,
             away_venue_goals_against_10:awayFeatures?.venueMatchesUsed ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10,awayFeatures.venueMatchesUsed,1.45) : undefined
-          },sport);
+          };
+          // Ticket selection remains Elo-led. The bookmaker comparison receives the
+          // hybrid probabilities, so draw markets are evaluated by the new model.
+          const prediction=buildPrediction({...predictionContext,football_elo_only:sport==="football"},sport);
+          const marketPrediction=sport==="football"?buildPrediction(predictionContext,sport):prediction;
+          const oddsPrediction=marketPrediction??prediction;
           if(!prediction)return[];
           const outcome=prediction.favorite,selection=outcome==="home"?f.home_team:outcome==="away"?f.away_team:"draw",probability=outcome==="home"?prediction.home:outcome==="away"?prediction.away:prediction.draw??0;
           if(probability<=0)return[];
-          return [{id:f.id,sport,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,outcome,line:null,homeTeam:f.home_team,awayTeam:f.away_team,marketProbabilities:{home:prediction.home,draw:prediction.draw,away:prediction.away},providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,drawExpected:prediction.draw!==null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];
+          return [{id:f.id,sport,game:f.home_team+" – "+f.away_team,gameTimeUtc:f.start_time,competition:f.competition,market:sport==="football"||sport==="rugby"?"1X2":"Head to Head",selection,outcome,line:null,homeTeam:f.home_team,awayTeam:f.away_team,marketProbabilities:{home:oddsPrediction.home,draw:oddsPrediction.draw,away:oddsPrediction.away},providerFixtureId:f.providerFixtureId,fixtureProvider:f.provider,drawExpected:prediction.draw!==null,modelProbabilityPct:probability,fairOdds:Number((100/probability).toFixed(2)),confidence:prediction.confidence,verdict:prediction.explanation,modelId:prediction.modelId,modelName:prediction.modelName,modelVersion:prediction.modelVersion,leanOnly:false,provider:prediction.modelName}];
         });
         const apiSportsRows: Array<{ rows: Array<Record<string, unknown>>; fetchedAt: string }> = [];
         if (sport === "football" && env.API_SPORTS_KEY) {

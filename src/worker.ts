@@ -3607,35 +3607,44 @@ export default {
       }
       if (selectedSport !== "all" && !SPORTS[selectedSport]) return Response.json({ error: "Discipline non prise en charge." }, { status: 400, headers: JSON_HEADERS });
       const selectedSports = selectedSport === "all" ? ["football", "basketball", "tennis", "cricket", "rugby", "baseball", "motorsport", "hockey"] : [selectedSport];
-      const cacheKey = "upcoming:v4:" + from + ":" + to + ":" + selectedSport;
+      const cacheKey = "upcoming:v5:" + from + ":" + to + ":" + selectedSport;
       const cached = await env.CACHE.get(cacheKey);
       if (cached) return new Response(cached, { headers: JSON_HEADERS });
       const allMatches: Array<FeedMatch & { sport: string; source: string }> = [];
-      let thesportsdbRequestCount = 0;
-      const maxTheSportsDbRequests = 8;
       const dates = Array.from({ length: Math.floor((toMs - fromMs) / 86400000) + 1 }, (_, index) => new Date(fromMs + index * 86400000).toISOString().slice(0, 10));
+      // Aggregate available calendars instead of treating a partial provider
+      // response as complete. This prevents one provider's limited coverage
+      // from hiding fixtures present in another free/connected source.
       for (const sport of selectedSports) {
-        let matches: FeedMatch[] = [];
-        let source = "";
+        const providerBatches: Array<{ source: string; matches: FeedMatch[] }> = [];
         if (sport === "football" && env.API_SPORTS_KEY) {
-          try { matches = await fetchApiSportsFootball(env, from, to); if (matches.length) source = "API-SPORTS · API Football"; }
-          catch (error) { console.warn("API-SPORTS agenda fallback", error); }
-        }        else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
-          try { matches = await fetchApiSportsGames(env, sport, from, to); if (matches.length) source = "API-SPORTS · " + sport; }
-          catch (error) { console.warn("API-SPORTS agenda fallback", sport, error); }
+          try {
+            const rows = await fetchApiSportsFootball(env, from, to);
+            if (rows.length) providerBatches.push({ source: "API-SPORTS · API Football", matches: rows });
+          } catch (error) { console.warn("API-SPORTS agenda unavailable", error); }
+        } else if (API_SPORTS_GAMES[sport] && env.API_SPORTS_KEY) {
+          try {
+            const rows = await fetchApiSportsGames(env, sport, from, to);
+            if (rows.length) providerBatches.push({ source: "API-SPORTS · " + sport, matches: rows });
+          } catch (error) { console.warn("API-SPORTS agenda unavailable", sport, error); }
         }
-        if (!matches.length && ESPN_FEEDS[sport]) {
-          try { matches = await fetchEspnMatches(sport, from + "-" + to); if (matches.length) source = "ESPN · flux public non officiel"; }
-          catch { /* use the schedule provider below */ }
+        if (ESPN_FEEDS[sport]) {
+          try {
+            const rows = await fetchEspnMatches(sport, from + "-" + to);
+            if (rows.length) providerBatches.push({ source: "ESPN · flux public non officiel", matches: rows });
+          } catch (error) { console.warn("ESPN agenda unavailable", sport, error); }
         }
-        if (!matches.length && DAILY_SCHEDULE_SPORTS.has(sport) && (!ESPN_FEEDS[sport] || sport === "football")) {
+        // TheSportsDB is an additional calendar, not merely an all-or-nothing
+        // fallback. The old global cap of 8 requests starved later sports/days.
+        if (DAILY_SCHEDULE_SPORTS.has(sport)) {
           const daily = await Promise.all(dates.map(async (date) => {
             const dayKey = "thesportsdb:day:" + sport + ":" + date;
             try {
               const stored = await env.CACHE.get(dayKey);
-              if (stored) { const parsed = JSON.parse(stored) as { events?: FeedMatch[] }; return Array.isArray(parsed.events) ? parsed.events : []; }
-              if (thesportsdbRequestCount >= maxTheSportsDbRequests) return [];
-              thesportsdbRequestCount += 1;
+              if (stored) {
+                const parsed = JSON.parse(stored) as { events?: FeedMatch[] };
+                return Array.isArray(parsed.events) ? parsed.events : [];
+              }
               const endpoint = "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=" + date + "&s=" + encodeURIComponent(SPORTS[sport]);
               const response = await fetchWithTimeout(endpoint, { headers: { Accept: "application/json" } });
               if (!response.ok) return [];
@@ -3643,15 +3652,22 @@ export default {
               const events = Array.isArray(payload.events) ? payload.events : [];
               await cachePut(env, dayKey, JSON.stringify({ events }), { expirationTtl: 3600 }).catch(() => undefined);
               return events;
-            } catch { return []; }
+            } catch (error) {
+              console.warn("TheSportsDB agenda unavailable", sport, date, error);
+              return [];
+            }
           }));
-          matches = daily.flat();
-          if (matches.length) source = "TheSportsDB · calendrier gratuit (couverture limitée)";
+          const rows = daily.flat();
+          if (rows.length) providerBatches.push({ source: "TheSportsDB · calendrier gratuit", matches: rows });
         }
-        for (const match of matches) {
-          const eventDate = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10);
-          const teams = feedTeams(match);
-          if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") allMatches.push({ ...match, sport, source: source || "Source sportive connectée" });
+        for (const batch of providerBatches) {
+          for (const match of batch.matches) {
+            const eventDate = feedText(match.start_time ?? match.dateEvent ?? match.date ?? match.date_utc, "").slice(0, 10);
+            const teams = feedTeams(match);
+            if (eventDate >= from && eventDate <= to && teams.home !== "Équipe à confirmer" && teams.away !== "Équipe à confirmer") {
+              allMatches.push({ ...match, sport, source: batch.source });
+            }
+          }
         }
       }
       // Merge the already-verified local schedule so an upstream outage or
@@ -3660,7 +3676,7 @@ export default {
         const nextDay = new Date(toMs + 86400000).toISOString().slice(0, 10);
         const placeholders = selectedSports.map(() => "?").join(",");
         const saved = await env.DB.prepare(
-          "SELECT f.id, f.provider_fixture_id, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id IN (" + placeholders + ") AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at LIMIT 500"
+          "SELECT f.id, f.provider_fixture_id, f.sport_id AS sport, f.starts_at AS start_time, f.status, f.home_score, f.away_score, h.name AS home_team, h.logo_url AS home_team_logo, a.name AS away_team, a.logo_url AS away_team_logo, c.name AS competition FROM fixtures f LEFT JOIN teams h ON h.id = f.home_team_id LEFT JOIN teams a ON a.id = f.away_team_id LEFT JOIN competitions c ON c.id = f.competition_id WHERE f.sport_id IN (" + placeholders + ") AND f.starts_at >= ? AND f.starts_at < ? ORDER BY f.starts_at"
         ).bind(...selectedSports, from + "T00:00:00", nextDay + "T00:00:00").all<FeedMatch & {sport:string;provider_fixture_id?:string}>();
         for (const row of saved.results ?? []) {
           allMatches.push({ ...row, id: row.provider_fixture_id ?? row.id, source: "local-snapshot" });

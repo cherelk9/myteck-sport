@@ -5652,20 +5652,10 @@ export class SportsScheduler extends DurableObject<Env> {
     if (!d1Paused && d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
     if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
     const current = await this.ctx.storage.getAlarm();
-      if (current !== pausedUntil) await this.ctx.storage.setAlarm(pausedUntil);
-      return pausedUntil;
-    }
-    if (storedD1Pause) await this.ctx.storage.delete("d1-daily-read-limit-paused-until");
-    if (storedKvPause) await this.ctx.storage.delete(KV_DAILY_QUOTA_PAUSE_STORAGE_KEY);
-    if (cachedD1Pause) await this.env.CACHE.delete(D1_DAILY_QUOTA_PAUSE_KEY).catch(() => undefined);
-    if (d1DailyQuotaPausedUntilMemory) d1DailyQuotaPausedUntilMemory = 0;
-    if (kvDailyWritePausedUntilMemory) kvDailyWritePausedUntilMemory = 0;
-    const current = await this.ctx.storage.getAlarm();
     const decision = ensureNearTermSchedulerAlarm(current, now);
     if (decision.reset) await this.ctx.storage.setAlarm(decision.alarmAt);
     return decision.alarmAt;
   }
-
   async status(): Promise<number | null> {
     return this.ctx.storage.getAlarm();
   }

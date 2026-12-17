@@ -21,6 +21,7 @@ import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY
 import { fetchSportsDataHqTrainingHistory } from "./sportsDataHq";
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 import { teamIdentity } from "./analysis";
+import { mergeFeaturedFootballCompetitions } from "./competitionCatalog";
 import { isLiveMatch, isFinishedMatch } from "./mSportsIntelligence";
 import { buildPushPayload, type PushSubscription as WebPushSubscription, type VapidKeys } from "@block65/webcrypto-web-push";
 interface Env {
@@ -339,7 +340,7 @@ const MATCH_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tenni
 // not 3 requests per day; cache each sport/day response to avoid repeated upstream calls.
 const DAILY_SCHEDULE_SPORTS = new Set(Object.keys(SPORTS));
 const ESPN_FEEDS: Record<string, { sport: string; league: string | string[] }> = {
-  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "esp.copa_del_rey", "ger.1", "ger.dfb_pokal", "ita.1", "ita.coppa_italia", "fra.1", "fra.coupe_de_france", "ned.1", "por.1", "sco.1", "tur.1", "ksa.1", "usa.1", "bra.1", "arg.1", "mex.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores"] },
+  football: { sport: "soccer", league: ["eng.1", "eng.league_cup", "eng.fa", "esp.1", "esp.copa_del_rey", "ger.1", "ger.dfb_pokal", "ita.1", "ita.coppa_italia", "fra.1", "fra.coupe_de_france", "ned.1", "por.1", "sco.1", "tur.1", "ksa.1", "usa.1", "bra.1", "arg.1", "mex.1", "uefa.champions", "uefa.europa", "uefa.europa.conf", "uefa.euro", "fifa.world", "caf.nations", "conmebol.america", "caf.champions", "conmebol.libertadores"] },
   basketball: { sport: "basketball", league: ["nba", "mens-college-basketball", "wnba", "womens-college-basketball", "euroleague", "eurocup", "fiba", "nbl"] },
   baseball: { sport: "baseball", league: "mlb" },
   hockey: { sport: "hockey", league: "nhl" },
@@ -1757,6 +1758,7 @@ export default {
         const mergedCompetitions = new Map(legacyCompetitions.map(row => [row.id, row]));
         for (const row of competitionRows) mergedCompetitions.set(row.id, row);
         competitionRows = [...mergedCompetitions.values()].sort((left,right)=>left.name.localeCompare(right.name));
+        competitionRows = mergeFeaturedFootballCompetitions(sport, competitionRows);
         const competitions = competitionRows.map(row => ({ id: row.id, name: row.name, country: row.country, fixtureCount: Number(row.fixture_count) }));
         const body = JSON.stringify({ sport, competitions, updatedAt: new Date().toISOString(), notice: competitions.length ? null : "Aucune compétition n'est encore enregistrée pour ce sport." });
         await cachePut(env, cacheKey, body, { expirationTtl: 900 }).catch(() => undefined);
@@ -4199,6 +4201,29 @@ function scoreAlertTitle(sport: string): string {
   };
   return labels[sport] ?? "🏆 SCORE !";
 }
+/** Keep provider health in the Neon source of truth and mirror it to D1 when available. */
+async function recordProviderSyncState(env: Env, provider: string, status: "ok" | "error", errorMessage: string | null = null): Promise<void> {
+  if (env.NEON_DATABASE_URL) {
+    try {
+      const sql = neon(env.NEON_DATABASE_URL);
+      await sql`INSERT INTO provider_sync_state (provider,last_success_at,status,error_message)
+        VALUES (${provider},CASE WHEN ${status}='ok' THEN CURRENT_TIMESTAMP::text ELSE NULL END,${status},${errorMessage})
+        ON CONFLICT (provider) DO UPDATE SET
+          last_success_at=CASE WHEN EXCLUDED.status='ok' THEN EXCLUDED.last_success_at ELSE provider_sync_state.last_success_at END,
+          status=EXCLUDED.status,error_message=EXCLUDED.error_message`;
+    } catch (error) {
+      console.warn("Neon provider sync-state update deferred", provider, String(error).slice(0, 300));
+    }
+  }
+  if (await isD1DailyQuotaPaused(env)) return;
+  try {
+    await env.DB.prepare("INSERT INTO provider_sync_state (provider,last_success_at,status,error_message) VALUES (?,CASE WHEN ?='ok' THEN CURRENT_TIMESTAMP ELSE NULL END,?,?) ON CONFLICT(provider) DO UPDATE SET last_success_at=CASE WHEN excluded.status='ok' THEN excluded.last_success_at ELSE provider_sync_state.last_success_at END,status=excluded.status,error_message=excluded.error_message")
+      .bind(provider,status,status,errorMessage).run();
+  } catch (error) {
+    if (await pauseD1ForDailyReadQuota(env,error)) return;
+    console.warn("D1 provider sync-state mirror deferred",provider,String(error).slice(0,300));
+  }
+}
 async function syncLiveEvents(env: Env) {
   let notificationsCreated = 0;
   for (const sport of new Set([...LIVE_SPORTS, ...Object.keys(ESPN_FEEDS), ...Object.keys(API_SPORTS_GAMES)])) {
@@ -4234,8 +4259,7 @@ async function syncLiveEvents(env: Env) {
       }
       if (!matches.length) continue;
       await persistProviderFixtures(env, sport, matchProvider, matches);
-      await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL")
-        .bind(matchProvider).run();
+      await recordProviderSyncState(env, matchProvider, "ok");
       const stateKey = "sport-notify-state:" + sport;
       const previous = JSON.parse(await env.CACHE.get(stateKey) || "{}") as Record<string, LiveState>;
       const next: Record<string, LiveState> = {};
@@ -4925,7 +4949,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       await cachePut(env, stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
         for (const providerName of providers) {
-          await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(providerName).run().catch(error => console.warn("Provider success state write deferred", providerName, String(error)));
+          await recordProviderSyncState(env, providerName, "ok");
         }
       }
     } catch (error) {
@@ -4933,7 +4957,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
       await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
-      await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message").bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
+      await recordProviderSyncState(env, provider, "error", String(error).slice(0, 500));
     }
   }
 }
@@ -4944,7 +4968,7 @@ async function fetchEspnMatches(sport: string, date: string, liveOnly = false, t
   const compactDate = range ? range[1].replace(/-/g, "") + "-" + range[2].replace(/-/g, "") : date.replace(/-/g, "");
   const configuredLeagues = Array.isArray(mapping.league) ? mapping.league : [mapping.league];
   const liveLeagues: Record<string,string[]> = {
-    football: ["eng.1","eng.league_cup","eng.fa","esp.1","esp.copa_del_rey","uefa.champions","uefa.europa"],
+    football: ["eng.1","eng.league_cup","eng.fa","esp.1","esp.copa_del_rey","uefa.champions","uefa.europa","uefa.euro","fifa.world","caf.nations","conmebol.america"],
     basketball: ["nba","euroleague","eurocup","mens-college-basketball"]
   };
   const trainingLeagues: Record<string, string[]> = {

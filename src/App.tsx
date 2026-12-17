@@ -110,7 +110,7 @@ function SidebarIcon({ slug }: { slug: string }) {
   const paths: Record<string, string> = {
     home:"M3 10.5 12 3l9 7.5M5.5 9v11h13V9",spark:"m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z",
     stats:"M4 19V5M4 19h17M8 16v-4M13 16V7M18 16v-7",news:"M5 3h10l4 4v14H5z M14 3v5h5M8 12h8M8 16h8",
-    tv:"M3 6h18v13H3z M8 3l4 3 4-3",football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
+    football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
     basketball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18",
     tennis:"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",cricket:"M7 3l10 18M5 6l5-3M14 21l5-3",
     rugby:"M4 15C4 8 8 4 15 4c3 0 5 2 5 5 0 7-4 11-11 11-3 0-5-2-5-5z M8 16l8-8",

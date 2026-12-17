@@ -12,7 +12,7 @@ export type TicketPick = {
   game:string; competition?:string; gameTimeUtc:string|null; market:string; selection:string;
   modelProbabilityPct:number|null; fairOdds:number|null; bookmakerOdds?:number|null;
   bookmakerName?:string|null; oddsProvider?:string|null; confidence:string; verdict:string;
-  valueEdgePct?:number|null; expectedValuePct?:number|null;
+  valueEdgePct?:number|null; expectedValuePct?:number|null; marketProbabilities?:{home:number;draw:number|null;away:number}|null;
 };
 export type TicketSnapshot = {id:string;name:string;tag:string;description:string;items:TicketPick[]};
 export type PredictionArchive = {

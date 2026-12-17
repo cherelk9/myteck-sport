@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { formatPredictionSelection } from "./predictionDisplay";
 
 const DB_NAME = "myteck-sport-archive";
 const DB_VERSION = 2;
@@ -140,7 +141,7 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    const pad=3,inner=w-2*pad;
    return ticket.items.map((pick,index)=>{
     const game=pdf.splitTextToSize((index+1)+". "+pick.game,inner-1).slice(0,2);
-    const choice=pdf.splitTextToSize([pick.market,pick.selection].filter(Boolean).join(" · ")||"Sélection non précisée",inner-1).slice(0,1);
+    const choice=pdf.splitTextToSize([pick.market,formatPredictionSelection({game:pick.game,market:pick.market,selection:pick.selection})].filter(Boolean).join(" · ")||"Sélection non précisée",inner-1).slice(0,1);
     const meta=pdf.splitTextToSize(["M "+(pick.modelProbabilityPct==null?"—":Number(pick.modelProbabilityPct).toFixed(0)+"%"),pick.bookmakerOdds==null?"Cote —":"x"+Number(pick.bookmakerOdds).toFixed(2),pick.fairOdds==null?"":"Juste x"+Number(pick.fairOdds).toFixed(2)].filter(Boolean).join("  ·  "),inner-1).slice(0,1);
     const h=Math.max(7.2,2+game.length*2+choice.length*1.8+meta.length*1.8+1);
     return {game,choice,meta,h};

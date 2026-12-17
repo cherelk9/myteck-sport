@@ -59,3 +59,19 @@ describe("complete bookmaker quote extraction",()=>{
   expect(result[0]).toMatchObject({bookmakerName:"Test bookmaker",home:2.1,draw:3.2,away:3.5,provider:"test"});
  });
 });
+
+
+describe("bookmaker 1X2 consensus", () => {
+  it("removes each bookmaker margin before averaging market probabilities", () => {
+    const result = bookmakerConsensusProbabilities([
+      {bookmakerName:"Book A",market:"1X2",provider:"OddsPapi",updatedAt:"2026-12-17T10:00:00Z",home:2,draw:3.5,away:4},
+      {bookmakerName:"Book B",market:"1X2",provider:"OddsPapi",updatedAt:"2026-12-17T10:00:00Z",home:2.1,draw:3.4,away:3.8}
+    ]);
+    expect(result).not.toBeNull();
+    expect(result!.home + result!.draw + result!.away).toBeCloseTo(100,1);
+    expect(result!.home).toBeGreaterThan(result!.away);
+  });
+  it("does not invent probabilities when no complete real 1X2 prices exist", () => {
+    expect(bookmakerConsensusProbabilities([])).toBeNull();
+  });
+});

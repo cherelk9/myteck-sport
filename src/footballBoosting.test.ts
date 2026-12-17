@@ -141,10 +141,27 @@ describe("CatBoost and historical-prior blend parity", () => {
     expect(result[1]).toBeCloseTo(expected[1], 10);
     expect(result[2]).toBeCloseTo(expected[2], 10);
   });
-  it("uses the CatBoost output when its trained blend weight is one", () => {
+  it("uses the pure CatBoost output when its trained blend weight is one", () => {
     const result = predictFootballBoosting({ ...artifact, blendWeight: 1 }, features)!;
-    const catboost = predictFootballBoosting({ ...artifact, blendWeight: 1 }, features)!;
-    expect(result).toEqual(catboost);
+    const exp = [1, Math.E, Math.E ** 2];
+    const total = exp.reduce((sum, value) => sum + value, 0);
+    expect(result[0]).toBeCloseTo(exp[0] / total, 10);
+    expect(result[1]).toBeCloseTo(exp[1] / total, 10);
+    expect(result[2]).toBeCloseTo(exp[2] / total, 10);
+  });
+  it("matches the trained CatBoost-to-prior blend before applying calibration", () => {
+    const result = predictFootballBoosting(artifact, features)!;
+    const exp = [1, Math.E, Math.E ** 2];
+    const total = exp.reduce((sum, value) => sum + value, 0);
+    const cat = exp.map(value => value / total);
+    const win = 1 / (1 + 10 ** (-45 / 400));
+    const draw = Math.min(0.35, 0.32 * Math.exp(-45 / 650));
+    const prior = [(1 - win) * (1 - draw), draw, win * (1 - draw)];
+    const expected = cat.map((value, index) => 0.6 * value + 0.4 * prior[index]);
+    const expectedTotal = expected.reduce((sum, value) => sum + value, 0);
+    expect(result[0]).toBeCloseTo(expected[0] / expectedTotal, 10);
+    expect(result[1]).toBeCloseTo(expected[1] / expectedTotal, 10);
+    expect(result[2]).toBeCloseTo(expected[2] / expectedTotal, 10);
   });
   it("rejects an out-of-range blend weight instead of silently changing the trained model", () => {
     expect(predictFootballBoosting({ ...artifact, blendWeight: 1.5 }, features)).toBeNull();

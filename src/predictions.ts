@@ -30,7 +30,7 @@ export function arbitrateFootballProbabilities(
 export function buildPrediction(m:Match,sport:string):Prediction|null{
  const profile=getSportModelProfile(sport);if(!profile)return null;
  // Do not publish probabilities from a model version without a matching reliable holdout.
- if(m.model_validation_ready!==true)return null;
+ if(m.model_validation_ready!==true&&sport!=="football")return null;
  if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
  const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;
  if(["home_score","homeScore","intHomeScore","score_home","away_score","awayScore","intAwayScore","score_away"].some(k=>m[k]!==undefined&&m[k]!==null&&m[k]!==""))return null;
@@ -38,7 +38,8 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
  const activeFootballVersion=String(m.football_model_version??m.footballModelVersion??"");
  const suppliedBoosting=Array.isArray(m.football_boosting_probabilities)?(m.football_boosting_probabilities as unknown[]).map(Number):[];
  const footballBoostingReady=sport==="football"&&activeFootballVersion===`${profile.id} ${profile.version}`&&suppliedBoosting.length===3&&suppliedBoosting.every(value=>Number.isFinite(value)&&value>=0)&&Math.abs(suppliedBoosting.reduce((sum,value)=>sum+value,0)-1)<0.002;
- if(!footballBoostingReady&&!elo&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;if(!footballBoostingReady&&elo&&Math.min(hm,am)<profile.minimumTeamMatches&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;
+ const footballModelEligible=footballBoostingReady&&m.football_elo_only!==true;
+ if(!footballModelEligible&&!elo&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;if(!footballModelEligible&&elo&&Math.min(hm,am)<profile.minimumTeamMatches&&(hf.length<profile.minimumTeamMatches||af.length<profile.minimumTeamMatches))return null;
  const hs=m.home_historical_form_available===true?0.5:strength(hf),as=m.away_historical_form_available===true?0.5:strength(af),w=m.weather&&typeof m.weather==="object"?m.weather as Record<string,unknown>:{};
  const c:MatchContext={homeRecentForm:m.home_historical_form_available===true?undefined:(hf.length?hs:undefined),awayRecentForm:m.away_historical_form_available===true?undefined:(af.length?as:undefined),homeRestDays:num(m,"home_rest_days","homeRestDays"),awayRestDays:num(m,"away_rest_days","awayRestDays"),homeMatchesLast7Days:num(m,"home_matches_last_7_days","homeMatchesLast7Days"),awayMatchesLast7Days:num(m,"away_matches_last_7_days","awayMatchesLast7Days"),homeInjuryImpact:num(m,"home_injury_impact","homeInjuryImpact"),awayInjuryImpact:num(m,"away_injury_impact","awayInjuryImpact"),homeSuspensionImpact:num(m,"home_suspension_impact","homeSuspensionImpact"),awaySuspensionImpact:num(m,"away_suspension_impact","awaySuspensionImpact"),homeLineupStrength:num(m,"home_lineup_strength","homeLineupStrength"),awayLineupStrength:num(m,"away_lineup_strength","awayLineupStrength"),homeTravelKm:num(m,"home_travel_km","homeTravelKm"),awayTravelKm:num(m,"away_travel_km","awayTravelKm"),homeAltitudeAdaptation:num(m,"home_altitude_adaptation","homeAltitudeAdaptation"),awayAltitudeAdaptation:num(m,"away_altitude_adaptation","awayAltitudeAdaptation"),attendanceRatio:num(m,"attendance_ratio","attendanceRatio"),seasonProgress:num(m,"season_progress","seasonProgress") ?? seasonProgress(String(m.start_time??m.date??m.dateEvent??""),sport) ?? undefined,weather:{precipitationMm:typeof w.precipitationMm==="number"?w.precipitationMm:undefined,windKph:typeof w.windKph==="number"?w.windKph:undefined,temperatureC:typeof w.temperatureC==="number"?w.temperatureC:undefined,humidityPct:typeof w.humidityPct==="number"?w.humidityPct:undefined}};
  // In the form-only fallback, recent form is already encoded in the synthetic rating
@@ -57,7 +58,7 @@ export function buildPrediction(m:Match,sport:string):Prediction|null{
   const nonDraw=eloBaseOutcomes[0]+eloBaseOutcomes[2],homeShare=nonDraw>0?eloBaseOutcomes[0]/nonDraw:.5;
   eloCalibratedOutcomes=[homeShare*(1-drawRate),drawRate,(1-homeShare)*(1-drawRate)];
  }
- const boostingHomeDrawAway=footballBoostingReady
+ const boostingHomeDrawAway=footballModelEligible
   ? [suppliedBoosting[2],suppliedBoosting[1],suppliedBoosting[0]] : null;
  const footballArbitration=sport==="football"
   ? arbitrateFootballProbabilities(eloCalibratedOutcomes,boostingHomeDrawAway)

@@ -49,7 +49,7 @@ jobs:
         run: python3 -m py_compile scripts/import_nba_history.py scripts/import_cricsheet_cricket.py scripts/import_world_football_history.py scripts/test_nba_import.py scripts/test_cricsheet_import.py scripts/test_world_football_import.py scripts/import_international_football_history.py scripts/test_international_football_import.py scripts/train_football_boosting.py
       - name: Test historical data importers
         run: python3 -m unittest discover -s scripts -p "test_*.py"
-      - name: Verify real-feature CatBoost inference before merge
+      - name: Verify deployed CatBoost artifact before merge
         if: github.event_name == 'pull_request'
         run: |
           node --input-type=module <<'NODE'
@@ -151,7 +151,9 @@ jobs:
             console.log(model.modelName + ": " + (model.trainingStatus || "status pending") + " · " + model.validationSampleCount + " validation matches · " + model.accuracyPct + "% accuracy");
           }
           const inference = data.footballInference;
-          if (!inference?.ready || !inference.featureInferenceReady || inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
+          if (!inference?.ready || !inference.artifactMatchesActive || !inference.featureInferenceReady ||
+              typeof inference.blendWeight !== "number" || inference.blendWeight < 0 || inference.blendWeight > 1 ||
+              inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
             throw new Error("The promoted CatBoost artifact failed its real-feature production inference smoke test.");
           }
           console.log("M Football CatBoost artifact: " + inference.ensembleMembers + " ensemble members · " + inference.featureCount + " features · synthetic inference valid.");

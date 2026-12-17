@@ -16,6 +16,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 
 from model_state_serialization import serialize_state_value
+from football_team_identity import team_identity
 
 import numpy as np
 import pandas as pd
@@ -115,7 +116,7 @@ def make_features(rows):
     last_played = {}
     features, labels, dates = [], [], []
     for row in rows:
-        home, away = row["home_team"], row["away_team"]
+        home, away = team_identity(row["home_team"]), team_identity(row["away_team"])
         ts = pd.Timestamp(row["starts_at"])
         hscore, ascore = int(row["home_score"]), int(row["away_score"])
         if not home or not away or home.casefold() == away.casefold() or min(hscore, ascore) < 0:
@@ -185,7 +186,7 @@ def elo_baseline(rows):
     counts = defaultdict(int)
     output = []
     for row in rows:
-        home, away = row["home_team"], row["away_team"]
+        home, away = team_identity(row["home_team"]), team_identity(row["away_team"])
         hs, aws = int(row["home_score"]), int(row["away_score"])
         diff = ratings[home] + 45.0 - ratings[away]
         win = 1.0 / (1.0 + 10 ** (-diff / 400.0))
@@ -236,12 +237,13 @@ def main():
         if len(frame) < 500:
             raise RuntimeError(f"Insufficient football history: {len(frame)} matches; at least 500 required.")
         # Keep one event per normalized home/away/date tuple.
-        frame["dedupe"] = (
-            frame.home_team.str.lower().str.strip() + "|" +
-            frame.away_team.str.lower().str.strip() + "|" +
-            frame.starts_at.astype(str).str[:10]
+        frame["home_identity"] = frame.home_team.map(team_identity)
+        frame["away_identity"] = frame.away_team.map(team_identity)
+        frame["dedupe"] = frame.apply(
+            lambda row: "|".join(sorted((row.home_identity, row.away_identity))) + "|" + str(row.starts_at)[:10],
+            axis=1,
         )
-        frame = frame.drop_duplicates("dedupe").drop(columns="dedupe").reset_index(drop=True)
+        frame = frame.drop_duplicates("dedupe").drop(columns=["dedupe", "home_identity", "away_identity"]).reset_index(drop=True)
         frame = frame[(frame.home_team.str.strip() != "") & (frame.away_team.str.strip() != "") &
                       (frame.home_team.str.casefold() != frame.away_team.str.casefold()) &
                       (frame.home_score >= 0) & (frame.away_score >= 0)].reset_index(drop=True)

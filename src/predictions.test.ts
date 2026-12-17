@@ -31,19 +31,13 @@ describe("prediction confidence from version-matched model validation", () => {
     expect(prediction?.explanation).toContain("confiance est donc plafonnée à modérée");
   });
 
-  it("keeps Elo predictions available when football boosting validation is unavailable", () => {
-    const prediction = buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football");
-    expect(prediction).not.toBeNull();
-    expect(prediction?.engine).toContain("Elo prioritaire");
-    expect(prediction?.confidence).toBe("faible");
+  it("does not publish a football forecast when model validation is unavailable", () => {
+    expect(buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football")).toBeNull();
   });
 
-  it("falls back to Elo when football validation metadata is missing", () => {
+  it("does not fall back to Elo when football validation metadata is missing", () => {
     const { model_validation_ready: _validationReady, ...unvalidatedMatch } = baseFootballMatch;
-    const prediction = buildPrediction(unvalidatedMatch, "football");
-    expect(prediction).not.toBeNull();
-    expect(prediction?.engine).toContain("Elo prioritaire");
-    expect(prediction?.confidence).toBe("faible");
+    expect(buildPrediction(unvalidatedMatch, "football")).toBeNull();
   });
 
   it("does not publish non-football predictions from an unvalidated model version", () => {
@@ -86,50 +80,24 @@ describe("prediction confidence from version-matched model validation", () => {
   });
 });
 
-describe("football Elo/new-model arbitration", () => {
-  const eloHome = [0.12, 0.18, 0.70];
-  const eloAway = [0.70, 0.18, 0.12];
-  const modelDraw = [0.22, 0.56, 0.22];
+describe("football full-model arbitration", () => {
   const modelHome = [0.12, 0.18, 0.70];
   const modelAway = [0.70, 0.18, 0.12];
+  const modelDraw = [0.22, 0.56, 0.22];
 
-  it("lets the new model override an Elo home win when it predicts a draw", () => {
-    const result = arbitrateFootballProbabilities(eloHome, modelDraw);
-    expect(result.source).toBe("new-model");
-    expect(result.probabilities).toBe(modelDraw);
+  it("uses the new model for home-win outcomes", () => {
+    expect(arbitrateFootballProbabilities(modelHome)).toEqual({ probabilities: modelHome, source: "new-model" });
   });
-  it("lets the new model override an Elo away win when it predicts a draw", () => {
-    const result = arbitrateFootballProbabilities(eloAway, modelDraw);
-    expect(result.source).toBe("new-model");
-    expect(result.probabilities).toBe(modelDraw);
+  it("uses the new model for away-win outcomes", () => {
+    expect(arbitrateFootballProbabilities(modelAway)).toEqual({ probabilities: modelAway, source: "new-model" });
   });
-  it("keeps Elo when the new model predicts the opposite non-draw outcome", () => {
-    const result = arbitrateFootballProbabilities(eloHome, modelAway);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toBe(eloHome);
+  it("uses the new model for draw outcomes", () => {
+    expect(arbitrateFootballProbabilities(modelDraw)).toEqual({ probabilities: modelDraw, source: "new-model" });
   });
-  it("keeps Elo when both models predict a non-draw outcome", () => {
-    const result = arbitrateFootballProbabilities(eloHome, modelHome);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toBe(eloHome);
+  it("does not substitute an Elo-only result when the new model is unavailable", () => {
+    expect(arbitrateFootballProbabilities(null)).toEqual({ probabilities: null, source: null });
   });
-  it("keeps an Elo draw when the new model predicts a non-draw outcome", () => {
-    const eloDraw = [0.20, 0.60, 0.20];
-    const result = arbitrateFootballProbabilities(eloDraw, modelHome);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toBe(eloDraw);
-  });
-  it("uses Elo if the new model is unavailable", () => {
-    const result = arbitrateFootballProbabilities(eloHome, null);
-    expect(result.source).toBe("elo");
-    expect(result.probabilities).toBe(eloHome);
-  });
-  it("uses the new model only as a fallback if Elo is unavailable", () => {
-    const result = arbitrateFootballProbabilities(null, modelHome);
-    expect(result.source).toBe("new-model");
-    expect(result.probabilities).toBe(modelHome);
-  });
-  it("returns no prediction if both models are unavailable", () => {
-    expect(arbitrateFootballProbabilities(null, null)).toEqual({ probabilities: null, source: null });
+  it("rejects malformed probability vectors", () => {
+    expect(arbitrateFootballProbabilities([0.7, 0.2, 0.2])).toEqual({ probabilities: null, source: null });
   });
 });

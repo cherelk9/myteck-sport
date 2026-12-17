@@ -34,27 +34,25 @@ describe("M Football production inference", () => {
     football_boosting_probabilities: [0.2, 0.3, 0.5]
   };
 
-  it("uses Elo for a side outcome and keeps probabilities normalized", () => {
+  it("uses the validated CatBoost ensemble for a side outcome and keeps probabilities normalized", () => {
     const prediction = buildPrediction({
       ...base,
       weather: { precipitationMm: 90, windKph: 100, temperatureC: -5, humidityPct: 100 }
     }, "football");
     expect(prediction).not.toBeNull();
     expect(prediction!.home + (prediction!.draw ?? 0) + prediction!.away).toBe(100);
-    expect(prediction!.engine).toContain("Elo prioritaire");
+    expect(prediction!.engine).toContain("CatBoost · ensemble 1X2 calibré");
     expect(prediction!.modelVersion).toBe("2.0.0");
   });
 
-  it("falls back to validated Elo when the new-model artifact is missing or version-mismatched", () => {
+  it("does not fall back to Elo when the new-model artifact is missing or version-mismatched", () => {
     const missing = buildPrediction({ ...base, football_boosting_probabilities: undefined }, "football");
     const mismatched = buildPrediction({ ...base, football_model_version: "m-football 1.1.2" }, "football");
-    expect(missing).not.toBeNull();
-    expect(mismatched).not.toBeNull();
-    expect(missing!.engine).toContain("Elo prioritaire");
-    expect(mismatched!.engine).toContain("Elo prioritaire");
+    expect(missing).toBeNull();
+    expect(mismatched).toBeNull();
   });
 
-  it("lets the new model override Elo when it selects a draw", () => {
+  it("uses the new model for a draw regardless of the Elo ratings", () => {
     const drawModel = { ...base, football_boosting_probabilities: [0.2, 0.6, 0.2] };
     const first = buildPrediction({ ...drawModel, home_elo_rating: 1600, away_elo_rating: 1550 }, "football");
     const second = buildPrediction({ ...drawModel, home_elo_rating: 1900, away_elo_rating: 1200 }, "football");
@@ -64,7 +62,7 @@ describe("M Football production inference", () => {
     expect(second!.favorite).toBe("draw");
     expect([first!.home, first!.draw, first!.away]).toEqual([20, 60, 20]);
     expect([second!.home, second!.draw, second!.away]).toEqual([20, 60, 20]);
-    expect(first!.engine).toContain("Nouveau modèle prioritaire");
+    expect(first!.engine).toContain("CatBoost · ensemble 1X2 calibré");
   });
 
   it("keeps non-football sport models independent from the football CatBoost requirement", () => {

@@ -520,7 +520,7 @@ export default function App() {
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; modelVersion?:string; modelName?:string; modelId?:string; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const currentModelPicks = (sport: string, rows: typeof picks): typeof picks => sport === "football" ? rows.filter(pick => pick.modelVersion === "2.0.0") : rows;
-  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "catboost-v2:" : "") + sport + ":" + league;
+  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "hybrid-v3:" : "") + sport + ":" + league;
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
   const skipNextPicksLoadRef = useRef(false);
@@ -1853,7 +1853,7 @@ export default function App() {
         if (controller.signal.aborted) throw centerError;
         console.warn("Shared match center unavailable; continuing with live providers",centerError);
       }
-      // Always request a fresh CatBoost prediction for a football match opened by the user,
+      // Always request a fresh hybrid football prediction for a match opened by the user,
       // including fixtures that were not part of the precomputed picks batch.
       if (selected.sport === "football") {
         try {
@@ -1871,7 +1871,7 @@ export default function App() {
           }
         } catch (predictionError) {
           if (controller.signal.aborted) throw predictionError;
-          console.warn("On-demand CatBoost prediction unavailable for bookmaker analysis", predictionError);
+          console.warn("On-demand hybrid football prediction unavailable for bookmaker analysis", predictionError);
         }
       }
       if (!params.has("modelProb") && selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));

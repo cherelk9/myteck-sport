@@ -2062,7 +2062,7 @@ export default function App() {
             teams.set(key,row);
           }
         }
-        return {title:sportName(sport),tables:[
+        return {title:sportName(sport),chart:{title:"Volume de rencontres par équipe",items:[...teams.values()].sort((a,b)=>b.played-a.played).slice(0,8).map(row=>({label:row.name,value:row.played,display:row.played+" matchs"}))},tables:[
           {title:"Performance par équipe",headers:["Équipe","MJ","V","N","D","BP","BC"],rows:[...teams.values()].sort((a,b)=>b.played-a.played).map(row=>[row.name,String(row.played),String(row.won),String(row.drawn),String(row.lost),String(row.scored),String(row.conceded)])},
           {title:"Rencontres archivées",headers:["Date","Compétition","Rencontre","Score"],rows:matches.map(match=>[match.date,match.competition,match.home+" – "+match.away,match.homeScore+" – "+match.awayScore])}
         ],lines:[
@@ -2197,9 +2197,9 @@ export default function App() {
         const periodTicketGroups=[...predictionGroups.values()].map(group=>({
           sport:sportName(group.sport),
           period:group.period,
-          tickets:["safe","balanced","ambitious","strategy"].map(id=>group.tickets.get(id)??({id,name:id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette période.",items:[]} as TicketSnapshot))
-            .map(ticket=>({...ticket,items:ticket.items.slice(0,10)}))
-        })).filter(group=>group.tickets.length===4&&group.tickets.some(ticket=>ticket.items.length>0));
+          tickets:(activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"]:[activeDownloadOutcome==="matches"?"all":activeDownloadOutcome]).map(id=>group.tickets.get(id)??({id,name:id==="draws"?"Matchs nuls":id==="wins"?"Pronostics victoire":id==="mixed"?"Ticket mixte":id==="all"?"Toutes les rencontres":id==="safe"?"Ticket prudent":id==="balanced"?"Ticket équilibré":id==="ambitious"?"Ticket ambitieux":"Ticket stratégique",tag:id==="draws"?"MATCH NUL":id==="wins"?"VICTOIRE":id==="mixed"?"MIXTE":id==="all"?"RENCONTRES":id==="safe"?"SÉCURITÉ":id==="balanced"?"ÉQUILIBRE":id==="ambitious"?"AUDACE":"STRATÉGIE",description:"Aucune sélection disponible pour cette catégorie et cette période.",items:[]} as TicketSnapshot))
+            .map(ticket=>({...ticket,items:ticket.items.slice(0,activeDownloadOutcome==="matches"?50:10)}))
+        })).filter(group=>group.tickets.some(ticket=>ticket.items.length>0));
         if(periodTicketGroups.length)groups=periodTicketGroups;
         }
         if(!sections?.length&&!groups?.length)throw new Error("Aucune statistique ni aucun pronostic archivé n’est encore disponible pour ce sport. Ouvre d’abord M Statistics ou Pronostic IA, puis réessaie.");
@@ -2227,14 +2227,15 @@ export default function App() {
         sections=[...grouped.entries()].map(([sport,items])=>{
           const settled=items.filter(item=>item.predictionResult==="won"||item.predictionResult==="lost");
           const wins=settled.filter(item=>item.predictionResult==="won").length;
-          return {title:sportName(sport),lines:[
+          const losses=settled.length-wins,pending=items.length-settled.length;
+          return {title:sportName(sport),chart:{title:"Répartition des résultats des pronostics",items:[{label:"Réussis",value:wins,display:String(wins)},{label:"Échoués",value:losses,display:String(losses)},{label:"En attente",value:pending,display:String(pending)}]},tables:[{title:"Historique détaillé des pronostics",headers:["Date","Rencontre","Marché","Sélection","Probabilité","Résultat","Score"],rows:items.map(item=>[item.gameTimeUtc?new Date(item.gameTimeUtc).toLocaleDateString("fr-FR"):"—",item.game,item.market,item.selection,item.modelProbabilityPct==null?"—":item.modelProbabilityPct+"%",item.predictionResult==="won"?"Réussi":item.predictionResult==="lost"?"Échoué":"En attente",item.actualHomeScore==null?"—":item.actualHomeScore+" - "+item.actualAwayScore])}],lines:[
             "Pronostics historisés : "+items.length,
             "Résultats confirmés : "+settled.length,
             "Réussis : "+wins,
-            "Échoués : "+(settled.length-wins),
-            "En attente : "+(items.length-settled.length),
+            "Échoués : "+losses,
+            "En attente : "+pending,
             ...(settled.length?["Taux de réussite confirmé : "+(wins/settled.length*100).toFixed(1)+"%"]:["Taux de réussite : en attente de résultats confirmés"]),
-            ...items.map(item=>[item.game,item.league,item.market,item.selection,"Probabilité M Sports : "+(item.modelProbabilityPct==null?"non renseignée":item.modelProbabilityPct+"%"),"Confiance : "+(item.confidence||"non renseignée"),"Résultat : "+(item.predictionResult??"en attente"),"Score : "+(item.actualHomeScore==null?"non disponible":item.actualHomeScore+" - "+item.actualAwayScore)].join(" · "))
+            "Le diagramme présente les résultats confirmés et les pronostics encore en attente."
           ]};
         });
       }else{

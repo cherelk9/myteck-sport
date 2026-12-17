@@ -5120,7 +5120,7 @@ async function importOpenFootballHistory(env: Env): Promise<number> {
     if (await env.CACHE.get(seasonKey)) continue;
     if (processedSeasons >= maxSeasonsPerRun) break;
     let successfulFiles = 0;
-    for (const league of leagues) {
+    for (const league of selectRotatingWindow(leagues, 6, seasonSlot)) {
       try {
         const dataKey = "m-sports:openfootball:data:" + season + ":" + league;
         let payload: unknown = null;
@@ -5201,8 +5201,11 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   ];
   const fixtures: NeonHistoricalFixture[] = [];
   const cacheTtls = getOpenFootballCacheTtls(currentSeason, currentSeason);
-  const seasonKey = "m-sports:neon-openfootball:imported:v3:" + currentSeason;
+  const seasonSlot = Math.floor(Date.now() / 86400000) % Math.ceil(leagues.length / 6);
+  const seasonKey = "m-sports:neon-openfootball:imported:v3:" + currentSeason + ":window:" + seasonSlot;
   if (await env.CACHE.get(seasonKey)) return fixtures;
+  // Import six leagues per training run; the daily slot rotates through the full catalogue.
+  // This keeps KV, GitHub and Neon calls under the free Worker subrequest budget.
   let successfulFiles = 0;
   for (const league of leagues) {
     try {
@@ -5367,7 +5370,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   if (refreshHistory) {
     const now = new Date();
     const to = now.toISOString().slice(0, 10);
-    const from = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+    const from = new Date(now.getTime() - 2 * 86400000).toISOString().slice(0, 10);
     try {
       let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
       let source = "SportScore-" + selectedSport;
@@ -5419,12 +5422,10 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));
-      const oddsPapiRows = await fetchOddsPapiFootballTrainingHistory(env).catch(error => {
-        console.warn("OddsPapi football training refresh failed; keeping existing Neon history", String(error));
-        return [];
-      });
-      incoming.push(...toNeonTrainingFixtures(selectedSport, oddsPapiRows, "OddsPapi"));
-      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN" + (oddsPapiRows.length ? " + OddsPapi" : "");
+      const existingSources = sourceLabel.startsWith(selectedSport + " · ")
+        ? sourceLabel.slice((selectedSport + " · ").length).split(" + ")
+        : [sourceLabel];
+      sourceLabel = selectedSport + " · " + [...new Set([...existingSources, "OpenFootball CC0"])].filter(Boolean).join(" + ");
     }
   }
   const result = await trainAndPublishNeonSportModel(

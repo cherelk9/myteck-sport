@@ -16,7 +16,7 @@ import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOve
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
 import { oddsTeamNamesMatch } from "./oddsTeamMatching";
-import { evaluateBookmakerOdds, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
+import { collectBookmakerOutcomeOdds, evaluateBookmakerOdds, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
 import { buildMSportChatFallback } from "./mSportChatFallback";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
@@ -2031,7 +2031,7 @@ export default {
             if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: oddsApiFetchedAt || market.updatedAt }));
           }
           const odds = evaluateBookmakerOdds(markets, p.homeTeam, p.awayTeam, p.outcome, p.modelProbabilityPct, p.drawExpected);
-          return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };
+          return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, bookmakerOutcomeOdds: collectBookmakerOutcomeOdds(markets,p.homeTeam,p.awayTeam), valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };
         });
         const predictedIds=new Set(picks.map(p=>p.id));
         const watchlist=candidates.filter(f=>!predictedIds.has(f.id)).slice(0,20).map(f=>({

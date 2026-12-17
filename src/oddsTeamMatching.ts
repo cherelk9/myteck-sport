@@ -82,7 +82,7 @@ export function oddsTeamNamesMatch(left: unknown, right: unknown): boolean {
 /** Raw lowercase provider spellings suitable for indexed SQL equality filters. */
 export function oddsTeamNameVariants(value: unknown): string[] {
   const raw = String(value ?? "").trim().toLocaleLowerCase();
-  const ascii = raw.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+  const ascii = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const key = teamTokens(value).join(" ");
   const canonical = TEAM_NAME_ALIASES[key] ?? key;
   const aliases = Object.entries(TEAM_NAME_ALIASES)
@@ -98,6 +98,6 @@ export function oddsTeamNameVariants(value: unknown): string[] {
   ];
   return [...new Set(candidates.flatMap(candidate => {
     const normalized = candidate.trim().toLocaleLowerCase();
-    return normalized ? [normalized, normalized.replace(/\\s+/g, "-")] : [];
+    return normalized ? [normalized, normalized.replace(/\s+/g, "-")] : [];
   }))];
 }

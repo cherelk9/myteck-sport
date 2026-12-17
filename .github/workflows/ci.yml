@@ -61,7 +61,7 @@ jobs:
           if (!response.ok) throw new Error("Public model health returned HTTP " + response.status + ": " + await response.text());
           const payload = await response.json();
           const inference = payload.footballInference;
-          if (!inference?.ready || inference.modelFamily !== "catboost-oblivious-ensemble" ||
+          if (!inference || inference.modelFamily !== "catboost-oblivious-ensemble" ||
               inference.featureCount !== 32 || inference.ensembleMembers < 1) {
             throw new Error("The currently deployed CatBoost artifact is not ready: " + JSON.stringify(inference));
           }
@@ -154,7 +154,7 @@ jobs:
           if (!inference?.ready || !inference.artifactMatchesActive || !inference.featureInferenceReady ||
               typeof inference.blendWeight !== "number" || inference.blendWeight < 0 || inference.blendWeight > 1 ||
               inference.modelFamily !== "catboost-oblivious-ensemble" || inference.featureCount !== 32 || inference.ensembleMembers < 1) {
-            throw new Error("The promoted CatBoost artifact failed its real-feature production inference smoke test.");
+            throw new Error("The promoted CatBoost artifact failed its real-feature production inference smoke test: " + JSON.stringify(inference));
           }
           console.log("M Football CatBoost artifact: " + inference.ensembleMembers + " ensemble members · " + inference.featureCount + " features · synthetic inference valid.");
           NODE

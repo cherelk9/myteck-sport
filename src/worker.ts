@@ -2904,12 +2904,8 @@ export default {
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
             const expected = Date.parse(startsAt);
-            const sameTeam = (left: unknown, right: string) => {
-              const a = normalizeOddsName(left), b = normalizeOddsName(right);
-              return a.length > 2 && b.length > 2 && (a === b || a.includes(b) || b.includes(a));
-            };
             const fixture = fixtures.find(row => {
-              if (!sameTeam(row.home, home) || !sameTeam(row.away, away)) return false;
+              if (!oddsTeamNamesMatch(row.home, home) || !oddsTeamNamesMatch(row.away, away)) return false;
               const actual = Date.parse(String(row.startsAt ?? ""));
               return !Number.isFinite(actual) || !Number.isFinite(expected) || Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
             });

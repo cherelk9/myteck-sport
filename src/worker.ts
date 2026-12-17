@@ -355,11 +355,10 @@ const API_SPORTS_GAMES: Record<string, string> = {
   rugby: "https://v1.rugby.api-sports.io"
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
+// Keep only model IDs verified in the live Cloudflare Workers AI catalog.
 const M_SPORT_AI_MODELS = [
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/zai-org/glm-4.7-flash",
-  "@cf/qwen/qwen3-30b-a3b-fp8",
-  "@cf/meta/llama-3.1-8b-instruct-fp8"
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 ] as const;
 
 type AIMessage = { role: string; content: string };
@@ -436,12 +435,17 @@ function isMDialogueInScope(question: string, history: AIMessage[]): boolean {
 async function runMDialogueAI(env: Env, messages: AIMessage[], maxTokens: number, temperature: number) {
   // Separate conversational engine. M Hello keeps its existing route and routing order.
   if (env.AI) {
-    try {
-      const result = await env.AI.run("@cf/qwen/qwen3-30b-a3b-fp8", { messages, max_tokens: maxTokens, temperature });
-      const payload = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-      const answer = payload.choices?.[0]?.message?.content ?? payload.response ?? "";
-      if (answer.trim()) return answer.trim();
-    } catch (error) { console.warn("M Dialogue primary model unavailable", String(error)); }
+    for (const model of M_SPORT_AI_MODELS) {
+      try {
+        const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature });
+        const payload = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        const answer = payload.choices?.[0]?.message?.content ?? payload.response ?? "";
+        if (answer.trim()) return answer.trim();
+        throw new Error("Réponse IA vide pour " + model);
+      } catch (error) {
+        console.warn("M Dialogue Workers AI fallback unavailable", model, String(error));
+      }
+    }
   }
   const fallbacks: Array<() => Promise<{answer:string;model:string}>> = [];
   if (env.GEMINI_API_KEY) fallbacks.push(() => runGeminiAI(env.GEMINI_API_KEY!, messages, maxTokens, temperature));

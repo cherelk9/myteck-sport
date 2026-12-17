@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {buildOutcomeTicketGroups} from "./outcomeTickets";
-const pick=(id:string,home:number,draw:number,away:number)=>({id,game:"Canon Yaoundé – Coton Sport",gameTimeUtc:"2026-12-18T15:00:00Z",market:"1X2",selection:"Canon Yaoundé",modelProbabilityPct:home,fairOdds:100/home,confidence:"bonne",verdict:"model",marketProbabilities:{home,draw,away}});
+const pick=(id:string,home:number,draw:number,away:number)=>({id,game:id==="a"?"Canon Yaoundé – Coton Sport":"PSG – Marseille",gameTimeUtc:id==="a"?"2026-12-18T15:00:00Z":"2026-12-18T18:00:00Z",market:"1X2",selection:id==="a"?"Canon Yaoundé":"PSG",modelProbabilityPct:home,fairOdds:100/home,confidence:"bonne",verdict:"model",marketProbabilities:{home,draw,away}});
 describe("outcome ticket groups",()=>{
  it("creates separate draw, win and mixed ticket types",()=>{
   const result=buildOutcomeTicketGroups([pick("a",42,38,20),pick("b",25,50,25)]);

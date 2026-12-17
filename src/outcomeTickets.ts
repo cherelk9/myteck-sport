@@ -18,12 +18,12 @@ function teams(game:string):{home:string;away:string}{
  const parts=String(game??"").split(/\s+(?:–|—|-|vs\.?|v)\s+/i).map(x=>x.trim()).filter(Boolean);
  return parts.length>=2?{home:parts[0],away:parts[1]}:{home:"",away:""};
 }
-function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number,source:string):OutcomeTicketPick{
+function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number,source:string,comparison:string):OutcomeTicketPick{
  const names=teams(p.game);
  const selection=side==="home"?(names.home||"Victoire domicile"):side==="away"?(names.away||"Victoire extérieur"):"Match nul";
  const quotes=(p.bookmakerOutcomeOdds??[]).map(quote=>({bookmakerName:quote.bookmakerName,market:quote.market,provider:quote.provider,updatedAt:quote.updatedAt,odd:quote[side]})).filter(quote=>Number.isFinite(quote.odd)&&quote.odd>1);
  const best=[...quotes].sort((a,b)=>b.odd-a.odd)[0];
- const details=[p.verdict||"Probabilité issue d'une distribution 1X2 vérifiée.", "Source retenue : "+source+" ("+probability.toFixed(1)+" %)."];
+ const details=[p.verdict||"Probabilité issue d'une distribution 1X2 vérifiée.", "Comparaison des modèles pour cette issue : "+comparison+".", "Source retenue : "+source+" ("+probability.toFixed(1)+" %)."];
  return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsUpdatedAt:best?.updatedAt??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,modelSource:source,verdict:details.join(" ")};
 }
 
@@ -97,7 +97,7 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
     if(!previous||probability>previous.probability)bestBySide.set(side,{probability,source:source.name});
    }
   }
-  for(const [side,best] of bestBySide)rows.push(asOutcome(p,side,best.probability,best.source));
+  for(const [side,best] of bestBySide){const comparison=sources.map(source=>{const value=source.probabilities?.[side];return source.name+" "+(value===null||value===undefined?"—":Number(value).toFixed(1)+" %");}).join(" · ");rows.push(asOutcome(p,side,best.probability,best.source,comparison));}
  }
  const byFixture=new Map<string,OutcomeTicketPick[]>();
  for(const p of rows){const key=[p.game,p.gameTimeUtc??""].join("::");const group=byFixture.get(key)??[];group.push(p);byFixture.set(key,group);}

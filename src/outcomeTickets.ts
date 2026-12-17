@@ -19,6 +19,51 @@ function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:num
  return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:null,bookmakerName:null,oddsProvider:null,valueEdgePct:null,expectedValuePct:null,verdict:"Probabilité issue de la distribution 1X2 du modèle M Sports. Cote bookmaker non attribuée à cette sélection."};
 }
 
+
+export type OutcomeTicketCard = {
+ id:string;
+ name:string;
+ profile:"prudent"|"balanced"|"top"|"diversified";
+ description:string;
+ items:OutcomeTicketPick[];
+};
+
+function confidenceLevel(value:string):number {
+ const normalized=String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+ if(["bonne","high","elevee","very high","tres bonne"].includes(normalized))return 3;
+ if(["moderee","medium","moyenne","moderate"].includes(normalized))return 2;
+ return 1;
+}
+
+/** Builds four genuinely different ticket profiles, each using up to ten real model picks. */
+export function buildOutcomeTicketCards(group:OutcomeTicketGroup):OutcomeTicketCard[] {
+ const ranked=[...group.items].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
+ const top=ranked.slice(0,10);
+ const prudent=ranked.filter(pick=>confidenceLevel(pick.confidence)>=3).slice(0,10);
+ const balanced=ranked.filter(pick=>confidenceLevel(pick.confidence)>=2)
+   .sort((a,b)=>confidenceLevel(b.confidence)-confidenceLevel(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)).slice(0,10);
+ const byCompetition=new Map<string,OutcomeTicketPick[]>();
+ for(const pick of ranked){
+  const key=String(pick.competition??"").trim().toLowerCase()||"competition non précisée";
+  const bucket=byCompetition.get(key)??[];
+  bucket.push(pick);byCompetition.set(key,bucket);
+ }
+ const diversified:OutcomeTicketPick[]=[];
+ const buckets=[...byCompetition.values()];
+ for(let round=0;diversified.length<10&&buckets.some(bucket=>bucket.length>round);round++){
+  for(const bucket of buckets){
+   if(bucket[round]&&diversified.length<10)diversified.push(bucket[round]);
+  }
+ }
+ const profiles=[
+  {id:"prudent" as const,name:"Prudent",description:"Uniquement les sélections classées en confiance élevée par le modèle.",items:prudent},
+  {id:"balanced" as const,name:"Équilibré",description:"Sélections de confiance élevée ou modérée, classées par niveau de confiance puis probabilité.",items:balanced},
+  {id:"top" as const,name:"Meilleures probabilités",description:"Les dix probabilités les plus élevées disponibles dans cette catégorie.",items:top},
+  {id:"diversified" as const,name:"Diversifié",description:"Sélections réparties entre les compétitions disponibles, sans ajouter de match artificiel.",items:diversified}
+ ];
+ return profiles.map(profile=>({...profile,profile:profile.id}));
+}
+
 /** Builds separate draw, win and highest-probability mixed tickets from model 1X2 probabilities. */
 export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:OutcomeTicketGroup[];additional:AdditionalOutcomePick[]}{
  const rows:OutcomeTicketPick[]=[];
@@ -40,8 +85,8 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
  const chosen=new Set(mixed.map(p=>p.id));
  const additional:AdditionalOutcomePick[]=rows.filter(p=>!chosen.has(p.id)).map(p=>({...p,suggestionType:p.selection==="Match nul"?"Match nul" as const:(p.selection===teams(p.game).home?"Victoire domicile" as const:"Victoire extérieur" as const)})).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
  return {groups:[
-  {id:"draws",name:"Tickets Match nul",tag:"SCÉNARIOS NULS",description:"Rencontres classées selon la probabilité de match nul estimée par le modèle.",items:draws.slice(0,10)},
-  {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Pour chaque rencontre, l'équipe gagnante la plus probable selon le modèle.",items:wins.slice(0,10)},
-  {id:"mixed",name:"Tickets Mixtes",tag:"MÉLANGE 1X2",description:"Pour chaque rencontre, le résultat le plus probable parmi victoire domicile, nul et victoire extérieure.",items:mixed.slice(0,10)}
+  {id:"draws",name:"Tickets Match nul",tag:"SCÉNARIOS NULS",description:"Rencontres classées selon la probabilité de match nul estimée par le modèle.",items:draws},
+  {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Pour chaque rencontre, l'équipe gagnante la plus probable selon le modèle.",items:wins},
+  {id:"mixed",name:"Tickets Mixtes",tag:"MÉLANGE 1X2",description:"Pour chaque rencontre, le résultat le plus probable parmi victoire domicile, nul et victoire extérieure.",items:mixed}
  ],additional};
 }

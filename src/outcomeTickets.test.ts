@@ -72,11 +72,11 @@ describe("Elo and 4Book mixed-ticket arbitration", () => {
       ...source,
       marketProbabilities:{home:55,draw:25,away:20},
       eloMarketProbabilities:{home:48,draw:27,away:25},
-      bookmakerMarketProbabilities:{home:29,draw:46,away:25}
+      bookmakerMarketProbabilities:{home:25,draw:50,away:25}
     }]);
     const mixed = result.groups.find(group=>group.id==="mixed")!.items[0];
     expect(mixed.selection).toBe("Match nul");
-    expect(mixed.modelProbabilityPct).toBe(46);
+    expect(mixed.modelProbabilityPct).toBe(50);
     expect(mixed.modelSource).toContain("4Book");
   });
   it("keeps Elo home/away wins when their probability beats the bookmaker draw", () => {

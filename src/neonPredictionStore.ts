@@ -22,6 +22,7 @@ export type NeonAiPrediction = {
   confidence: string;
   verdict: string;
   createdAt: string;
+  modelVersion: string;
 };
 
 export function predictionValueSignal(row: {
@@ -51,7 +52,7 @@ export async function listNeonAiPredictions(
       bookmaker_probability_pct AS "bookmakerProbabilityPct",
       value_edge_pct AS "valueEdgePct", expected_value_pct AS "expectedValuePct",
       odds_provider AS "oddsProvider", odds_updated_at AS "oddsUpdatedAt",
-      confidence, verdict, created_at AS "createdAt"
+      confidence, verdict, created_at AS "createdAt", model_version AS "modelVersion"
     FROM ai_predictions
     WHERE game_time_utc > ${nowIso}
       AND provider = 'M Sports local'

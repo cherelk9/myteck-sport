@@ -2130,10 +2130,55 @@ export default {
         await cachePut(env, staleCacheKey,body,{expirationTtl:1800}).catch(()=>undefined);
         return new Response(body,{headers:JSON_HEADERS});
       }catch(error){
-        console.error("M Sports native picks unavailable",error);
+        const failureMessage = error instanceof Error ? error.message : String(error);
+        console.error("M Sports native picks unavailable", { sport, league: leagueRaw, error: failureMessage });
         const stalePicks=await env.CACHE.get(staleCacheKey).catch(()=>null);
-        if(stalePicks)return new Response(stalePicks,{headers:{...JSON_HEADERS,"X-M-Sports-Data":"stale-fallback"}});
-        return Response.json({error:"Le moteur de pronostics local est momentanément indisponible."},{status:503,headers:JSON_HEADERS});
+        if(stalePicks){
+          try {
+            const parsed = JSON.parse(stalePicks) as Record<string, unknown>;
+            const staleBody = JSON.stringify({ ...parsed, stale: true });
+            return new Response(staleBody,{headers:{...JSON_HEADERS,"X-M-Sports-Data":"stale-fallback","Cache-Control":"no-store"}});
+          } catch {
+            return new Response(stalePicks,{headers:{...JSON_HEADERS,"X-M-Sports-Data":"stale-fallback","Cache-Control":"no-store"}});
+          }
+        }
+        // KV is an optimization, not the source of truth. If its last-success
+        // entry expired or could not be read, recover the last verified model
+        // predictions from Neon rather than returning a misleading 503.
+        if (env.NEON_DATABASE_URL) {
+          try {
+            const persisted = await listNeonAiPredictions(env.NEON_DATABASE_URL, sport, new Date().toISOString());
+            const normalizedLeague = leagueRaw.toLowerCase();
+            const recovered = normalizedLeague === "all"
+              ? persisted
+              : persisted.filter(row => row.league.toLowerCase() === normalizedLeague || row.league.toLowerCase().includes(normalizedLeague));
+            if (recovered.length) {
+              const updatedAt = recovered.reduce((latest, row) =>
+                !latest || Date.parse(row.createdAt) > Date.parse(latest) ? row.createdAt : latest, "");
+              const fallbackBody = JSON.stringify({
+                sport, league: leagueRaw, provider: "M Sports local",
+                attribution: "MYTECK SPORT · modèles dédiés par discipline ; ensemble CatBoost pour le football",
+                updatedAt, stale: true, fallback: "neon-persisted",
+                oddsCoverage: {
+                  apiFootballConfigured: Boolean(env.API_SPORTS_KEY),
+                  theOddsApiConfigured: Boolean(env.THE_ODDS_API_KEY),
+                  oddsPapiConfigured: Boolean(env.ODDSPAPI_API_KEY),
+                  realOddsAvailable: recovered.filter(row => row.bookmakerOdds !== null).length,
+                  scope: "Cotes réelles disponibles selon la couverture des compétitions et des bookmakers."
+                },
+                disclaimer: "Données de secours issues des derniers pronostics enregistrés. Vérifie l'heure des rencontres : ces estimations peuvent être périmées.",
+                picks: recovered, watchlist: [], marketMatches: [],
+                coverage: { fixtures: recovered.length, predicted: recovered.length, awaitingHistory: 0 }
+              });
+              return new Response(fallbackBody,{headers:{...JSON_HEADERS,"X-M-Sports-Data":"neon-persisted-fallback","Cache-Control":"no-store"}});
+            }
+          } catch (fallbackError) {
+            console.warn("Neon persisted prediction fallback unavailable", {
+              sport, error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+            });
+          }
+        }
+        return Response.json({error:"Le moteur local n'a pas pu actualiser les pronostics et aucune copie serveur récente n'est disponible."},{status:503,headers:JSON_HEADERS});
       }
     }
 

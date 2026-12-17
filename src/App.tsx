@@ -538,7 +538,7 @@ export default function App() {
   const [picksWatchlist, setPicksWatchlist] = useState<Array<{id:string;game:string;gameTimeUtc:string;competition:string;reason:string}>>([]);
   const [marketMatches,setMarketMatches] = useState<Array<{id:string;sport:string;game:string;homeTeam:string;awayTeam:string;gameTimeUtc:string;competition:string;providerFixtureId:string|null;fixtureProvider:string;modelled:boolean;modelProbabilityPct:number|null;fairOdds:number|null;confidence:string;verdict:string;marketProbabilities?:{home:number;draw:number|null;away:number}|null;bookmakerOdds?:number|null;bookmakerName?:string|null}>>([]);
   const [oddsCoverage,setOddsCoverage] = useState<{apiFootballConfigured:boolean;theOddsApiConfigured:boolean;oddsPapiConfigured:boolean;realOddsAvailable:number;scope:string}|null>(null);
-  const picksInFlightRef = useRef<Record<string, Promise<{picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string}>>>({});
+  const picksInFlightRef = useRef<Record<string, Promise<{picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string;stale?:boolean;updatedAt?:string}>>>({});
   const [marketMatchesPage,setMarketMatchesPage] = useState(0);
   const [marketTeamQuery,setMarketTeamQuery] = useState("");
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
@@ -1314,7 +1314,7 @@ export default function App() {
         if (!sharedRequest) {
           sharedRequest = fetch("/api/picks?sport=" + encodeURIComponent(picksSport) + "&league=" + encodeURIComponent(picksLeague), { cache: "no-store" })
             .then(async response => {
-              const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string };
+              const payload = await response.json() as { picks?: typeof picks; watchlist?: typeof picksWatchlist; marketMatches?:typeof marketMatches; oddsCoverage?:typeof oddsCoverage; error?: string; stale?: boolean; updatedAt?: string };
               if (!response.ok) throw new Error(payload.error || "Pronostics indisponibles.");
               return payload;
             })
@@ -1328,11 +1328,12 @@ export default function App() {
         const nextPicks = currentModelPicks(picksSport,payload.picks ?? []);
         const nextWatchlist = payload.watchlist ?? [];
         const nextMarketMatches = payload.marketMatches ?? [];
-        const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches:nextMarketMatches, oddsCoverage:payload.oddsCoverage??null, savedAt: new Date().toISOString() };
+        const next = { picks: nextPicks, watchlist: nextWatchlist, marketMatches:nextMarketMatches, oddsCoverage:payload.oddsCoverage??null, savedAt: payload.stale && payload.updatedAt ? payload.updatedAt : new Date().toISOString() };
         setPicks(nextPicks);
         setPicksWatchlist(nextWatchlist);
         setMarketMatches(nextMarketMatches);
         setOddsCoverage(payload.oddsCoverage??null);
+        setPicksError(payload.stale ? "Mode secours : dernières données du " + new Date(payload.updatedAt || next.savedAt).toLocaleString("fr-FR") + " ; elles peuvent être périmées." : "");
         picksLastSuccessRef.current[cacheKey] = Date.now();
         // Keep the current odds page stable after data refreshes; reset only when filters change.
         try { localStorage.setItem(cacheKey, JSON.stringify(next)); } catch { /* storage may be full or disabled */ }
@@ -2678,10 +2679,10 @@ export default function App() {
             setPicksError(""); setPicksLoading(true);
             const cacheKey = getPicksCacheKey(picksSport,picksLeague);
             fetch("/api/picks?sport="+encodeURIComponent(picksSport)+"&league="+encodeURIComponent(picksLeague)+"&refresh=1",{cache:"no-store"})
-              .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
+              .then(async response=>{const payload=await response.json() as {picks?:typeof picks;watchlist?:typeof picksWatchlist;marketMatches?:typeof marketMatches;oddsCoverage?:typeof oddsCoverage;error?:string;stale?:boolean;updatedAt?:string};if(!response.ok)throw new Error(payload.error||"Estimations momentanément indisponibles.");return payload;})
               .then(payload=>{
-                const saved={picks:currentModelPicks(picksSport,payload.picks??[]),watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:new Date().toISOString()};
-                setPicks(saved.picks);setPicksWatchlist(saved.watchlist);setMarketMatches(saved.marketMatches);setOddsCoverage(saved.oddsCoverage);setPicksError("");
+                const saved={picks:currentModelPicks(picksSport,payload.picks??[]),watchlist:payload.watchlist??[],marketMatches:payload.marketMatches??[],oddsCoverage:payload.oddsCoverage??null,savedAt:payload.stale&&payload.updatedAt?payload.updatedAt:new Date().toISOString()};
+                setPicks(saved.picks);setPicksWatchlist(saved.watchlist);setMarketMatches(saved.marketMatches);setOddsCoverage(saved.oddsCoverage);setPicksError(payload.stale?"Mode secours : dernières données du "+new Date(payload.updatedAt||saved.savedAt).toLocaleString("fr-FR")+" ; elles peuvent être périmées.":"");
                 picksLastSuccessRef.current[cacheKey]=Date.now();
                 picksCacheKeyRef.current=cacheKey;
                 try{localStorage.setItem(cacheKey,JSON.stringify(saved));}catch{/* storage may be full or disabled */}

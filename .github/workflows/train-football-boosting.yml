@@ -29,7 +29,7 @@ jobs:
             echo "::error::Add NEON_DATABASE_URL under repository Settings > Secrets and variables > Actions before running this workflow."
             exit 1
           fi
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Install free open-source training libraries

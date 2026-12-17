@@ -15,7 +15,7 @@ export type OutcomeTicketGroup = {id:"draws"|"wins"|"mixed";name:string;tag:stri
 export type AdditionalOutcomePick = OutcomeTicketPick & {suggestionType:"Victoire domicile"|"Match nul"|"Victoire extérieur"};
 
 function teams(game:string):{home:string;away:string}{
- const parts=String(game??"").split(/\\s+(?:–|—|-|vs\\.?|v)\\s+/i).map(x=>x.trim()).filter(Boolean);
+ const parts=String(game??"").split(/\s+(?:–|—|-|vs\.?|v)\s+/i).map(x=>x.trim()).filter(Boolean);
  return parts.length>=2?{home:parts[0],away:parts[1]}:{home:"",away:""};
 }
 function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number,source:string):OutcomeTicketPick{
@@ -36,7 +36,7 @@ export type OutcomeTicketCard = {
 };
 
 function confidenceLevel(value:string):number {
- const normalized=String(value??"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase();
+ const normalized=String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
  if(["bonne","high","elevee","very high","tres bonne"].includes(normalized))return 3;
  if(["moderee","medium","moyenne","moderate"].includes(normalized))return 2;
  return 1;
@@ -119,7 +119,7 @@ export type CombinedBookmakerQuote = {odds:number;bookmakerName:string;providers
 /** A real combined price exists only when one named bookmaker quotes every selection. */
 export function combinedBookmakerQuote(items:OutcomeTicketPick[]):CombinedBookmakerQuote|null {
  if(!items.length)return null;
- const normalized=(value:string)=>value.normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const normalized=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
  const common=new Map<string,{name:string;odds:number;providers:Set<string>;timestamps:string[]}>();
  for(let index=0;index<items.length;index++){
   const item=items[index];

@@ -2009,23 +2009,86 @@ export default {
             } catch (error) { console.warn("API-Football bookmaker odds unavailable for date", date, error); }
           }
         }
-        let oddsApiEvents: Array<Record<string, unknown>> = [];
-        let oddsApiFetchedAt = "";
+        const oddsApiEventsBySport = new Map<string, {events:Array<Record<string, unknown>>;fetchedAt:string}>();
         if (env.THE_ODDS_API_KEY) {
-          const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
+          // The global "upcoming" endpoint only exposes a tiny cross-sport window.
+          // Query each represented competition feed so the prediction list can
+          // compare the same matches as the individual bookmaker detail screen.
+          const oddsSportKeys = [...new Set(picks.map(p => theOddsApiSportKey(sport, p.competition || leagueRaw)))].slice(0, 6);
+          for (const oddsSportKey of oddsSportKeys) {
+            const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
+            try {
+              let cachedOdds = await env.CACHE.get(oddsKey);
+              if (!cachedOdds) {
+                const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/" + encodeURIComponent(oddsSportKey) + "/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } }, 4500);
+                if (!response.ok) throw new Error("The Odds API " + oddsSportKey + " HTTP " + response.status);
+                const payload = await response.json() as Array<Record<string, unknown>>;
+                cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
+                await cachePut(env, oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
+              }
+              const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
+              oddsApiEventsBySport.set(oddsSportKey, { events: Array.isArray(parsed.events) ? parsed.events : [], fetchedAt: parsed.fetchedAt || new Date().toISOString() });
+            } catch (error) { console.warn("The Odds API bookmaker feed unavailable", oddsSportKey, error); }
+          }
+        }
+        const oddsPapiMarketsByFixture = new Map<string, {markets:OddsMarketInput[];fetchedAt:string}>();
+        const oddsPapiFixtureIds = [...new Set(picks
+          .filter(p => /OddsPapi/i.test(String(p.fixtureProvider || "")) && p.providerFixtureId)
+          .map(p => String(p.providerFixtureId).replace(new RegExp("^" + sport + ":"), ""))
+          .filter(id => /^[A-Za-z0-9_-]{1,64}$/.test(id)))].slice(0, 10);
+        if (env.ODDSPAPI_API_KEY && oddsPapiFixtureIds.length) {
+          const marketsCacheKey = "oddspapi:markets:v1:fr";
+          let marketsRaw = await env.CACHE.get(marketsCacheKey).catch(() => null);
           try {
-            let cachedOdds = await env.CACHE.get(oddsKey);
-            if (!cachedOdds) {
-              const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
-              if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
-              const payload = await response.json() as Array<Record<string, unknown>>;
-              cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
-              await cachePut(env, oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+            if (!marketsRaw) {
+              const marketsUrl = new URL("https://api.oddspapi.io/v4/markets");
+              marketsUrl.searchParams.set("language", "fr");
+              marketsUrl.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
+              const marketsResponse = await fetchWithTimeout(marketsUrl.toString(), { headers: { Accept: "application/json" } }, 3500);
+              if (!marketsResponse.ok) throw new Error("OddsPapi markets HTTP " + marketsResponse.status);
+              const definitions = await marketsResponse.json() as unknown;
+              marketsRaw = JSON.stringify(Array.isArray(definitions) ? definitions : []);
+              await cachePut(env, marketsCacheKey, marketsRaw, { expirationTtl: 86400 }).catch(() => undefined);
             }
-            const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
-            oddsApiEvents = Array.isArray(parsed.events) ? parsed.events : [];
-            oddsApiFetchedAt = parsed.fetchedAt || new Date().toISOString();
-          } catch (error) { console.warn("The Odds API bookmaker feed unavailable", error); }
+            const marketDefinitions = JSON.parse(marketsRaw) as Array<Record<string, unknown>>;
+            for (let offset = 0; offset < oddsPapiFixtureIds.length; offset += 4) {
+              const batch = oddsPapiFixtureIds.slice(offset, offset + 4);
+              const results = await Promise.all(batch.map(async fixtureId => {
+                try {
+                  const oddsCacheKey = "oddspapi:odds:v1:" + fixtureId;
+                  let oddsRaw = await env.CACHE.get(oddsCacheKey).catch(() => null);
+                  if (!oddsRaw) {
+                    const oddsUrl = new URL("https://api.oddspapi.io/v4/odds");
+                    oddsUrl.searchParams.set("fixtureId", fixtureId);
+                    oddsUrl.searchParams.set("language", "fr");
+                    oddsUrl.searchParams.set("verbosity", "3");
+                    oddsUrl.searchParams.set("apiKey", env.ODDSPAPI_API_KEY!);
+                    const oddsResponse = await fetchWithTimeout(oddsUrl.toString(), { headers: { Accept: "application/json" } }, 4000);
+                    if (!oddsResponse.ok) throw new Error("OddsPapi odds HTTP " + oddsResponse.status);
+                    oddsRaw = JSON.stringify(await oddsResponse.json());
+                    await cachePut(env, oddsCacheKey, oddsRaw, { expirationTtl: 900 }).catch(() => undefined);
+                  }
+                  const payload = JSON.parse(oddsRaw) as Record<string, unknown>;
+                  const fetchedAt = String(payload.updatedAt ?? new Date().toISOString());
+                  const markets = oddsPapiBookmakers(payload, marketDefinitions).flatMap(bookmaker =>
+                    bookmaker.bets.map(bet => ({
+                      bookmaker: bookmaker.name, market: bet.name, updatedAt: bet.updatedAt || fetchedAt,
+                      provider: "OddsPapi", values: bet.values.map(value => ({ label: value.label, odd: value.odd }))
+                    }))
+                  );
+                  return { fixtureId, markets, fetchedAt };
+                } catch (error) {
+                  console.warn("OddsPapi prediction-list odds unavailable for fixture", fixtureId, error);
+                  return null;
+                }
+              }));
+              for (const result of results) if (result?.markets.length) {
+                oddsPapiMarketsByFixture.set(result.fixtureId, { markets: result.markets, fetchedAt: result.fetchedAt });
+              }
+            }
+          } catch (error) {
+            console.warn("OddsPapi market definitions unavailable for prediction enrichment", error);
+          }
         }
         const enrichedPicks = picks.map(p => {
           let markets: OddsMarketInput[] = [];
@@ -2035,9 +2098,15 @@ export default {
             const row = source?.rows.find(item => Number((item.fixture as Record<string, unknown> | undefined)?.id) === fixtureId);
             if (row) markets = apiSportsOddsMarkets(row).map(market => ({ ...market, updatedAt: source?.fetchedAt || market.updatedAt }));
           }
+          if (!markets.length && /OddsPapi/i.test(String(p.fixtureProvider || "")) && p.providerFixtureId) {
+            const fixtureId = String(p.providerFixtureId).replace(new RegExp("^" + sport + ":"), "");
+            markets = oddsPapiMarketsByFixture.get(fixtureId)?.markets ?? [];
+          }
           if (!markets.length) {
-            const event = oddsApiEvents.find(item => oddsApiEventMatches(item, p.homeTeam, p.awayTeam, p.gameTimeUtc));
-            if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: oddsApiFetchedAt || market.updatedAt }));
+            const oddsSportKey = theOddsApiSportKey(sport, p.competition || leagueRaw);
+            const feed = oddsApiEventsBySport.get(oddsSportKey);
+            const event = feed?.events.find(item => oddsApiEventMatches(item, p.homeTeam, p.awayTeam, p.gameTimeUtc));
+            if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: feed?.fetchedAt || market.updatedAt }));
           }
           const odds = evaluateBookmakerOdds(markets, p.homeTeam, p.awayTeam, p.outcome, p.modelProbabilityPct, p.drawExpected);
           return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, bookmakerOutcomeOdds: collectBookmakerOutcomeOdds(markets,p.homeTeam,p.awayTeam), valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };

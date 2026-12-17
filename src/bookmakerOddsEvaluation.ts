@@ -36,7 +36,7 @@ export function resolveOddsSide(label: unknown, home: string, away: string): Odd
   const value = normalize(label);
   const h = normalize(home);
   const a = normalize(away);
-  if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
+  if (["draw", "tie", "x", "n", "nul", "the draw", "match nul", "egalite"].includes(value)) return "draw";
   if (["home", "home team", "1"].includes(value) || (h.length > 2 && value === h)) return "home";
   if (["away", "away team", "2"].includes(value) || (a.length > 2 && value === a)) return "away";
   return null;

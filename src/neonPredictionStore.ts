@@ -44,8 +44,6 @@ export async function listNeonAiPredictions(
 ): Promise<NeonAiPrediction[]> {
   if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required");
   const sql = neon(databaseUrl);
-  await reconcileNeonAiPredictionHistory(databaseUrl, sport, nowIso);
-  const sql = neon(databaseUrl);
   const rows = await sql`SELECT id, sport, league, game,
       game_time_utc AS "gameTimeUtc", market, selection,
       model_probability_pct AS "modelProbabilityPct", fair_odds AS "fairOdds",
@@ -137,7 +135,7 @@ export async function reconcileNeonAiPredictionHistory(databaseUrl: string, spor
       AND (
         translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy')
           LIKE '%' || translate(lower(f.home_team), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy') || '%'
-        OR regexp_replace(translate(lower(p.game), 'áàâäãåéèêëíìîïóöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+        OR regexp_replace(translate(lower(p.game), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
           LIKE '%' || regexp_replace(translate(lower(f.home_team), 'áàâäãåéèêëíìîïóöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g') || '%'
       )
       AND (

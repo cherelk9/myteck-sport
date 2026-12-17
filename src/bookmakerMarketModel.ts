@@ -14,8 +14,6 @@ export function deriveHistoricalGoalRates(
   awayHistory: HistoricalGoalFixture[],
   baseline: HistoricalGoalBaseline
 ): GoalModelRates | null {
-  const normalize = (value: string) => value.trim().toLocaleLowerCase();
-  const homeKey = normalize(homeTeam), awayKey = normalize(awayTeam);
   const valid = (row: HistoricalGoalFixture) => Number.isInteger(row.homeScore) && Number.isInteger(row.awayScore) && row.homeScore >= 0 && row.awayScore >= 0;
   const homeRows = homeHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.homeTeam, homeTeam));
   const awayRows = awayHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.awayTeam, awayTeam));

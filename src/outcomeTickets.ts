@@ -6,23 +6,26 @@ export type OutcomeTicketPick = {
   bookmakerOddsByBookmaker?:Array<{bookmakerName:string;market:string;provider:string;updatedAt:string;odd:number}>;
   confidence:string; verdict:string; valueEdgePct?:number|null; expectedValuePct?:number|null;
   marketProbabilities?:{home:number;draw:number|null;away:number}|null;
+  eloMarketProbabilities?:{home:number;draw:number|null;away:number}|null;
+  bookmakerMarketProbabilities?:{home:number;draw:number|null;away:number}|null;
+  modelSource?:string;
 };
 
 export type OutcomeTicketGroup = {id:"draws"|"wins"|"mixed";name:string;tag:string;description:string;items:OutcomeTicketPick[]};
 export type AdditionalOutcomePick = OutcomeTicketPick & {suggestionType:"Victoire domicile"|"Match nul"|"Victoire extérieur"};
 
 function teams(game:string):{home:string;away:string}{
- const parts=String(game??"").split(/\s+(?:–|—|-|vs\.?|v)\s+/i).map(x=>x.trim()).filter(Boolean);
+ const parts=String(game??"").split(/\\s+(?:–|—|-|vs\\.?|v)\\s+/i).map(x=>x.trim()).filter(Boolean);
  return parts.length>=2?{home:parts[0],away:parts[1]}:{home:"",away:""};
 }
-function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number):OutcomeTicketPick{
+function asOutcome(p:OutcomeTicketPick,side:"home"|"draw"|"away",probability:number,source:string):OutcomeTicketPick{
  const names=teams(p.game);
  const selection=side==="home"?(names.home||"Victoire domicile"):side==="away"?(names.away||"Victoire extérieur"):"Match nul";
  const quotes=(p.bookmakerOutcomeOdds??[]).map(quote=>({bookmakerName:quote.bookmakerName,market:quote.market,provider:quote.provider,updatedAt:quote.updatedAt,odd:quote[side]})).filter(quote=>Number.isFinite(quote.odd)&&quote.odd>1);
  const best=[...quotes].sort((a,b)=>b.odd-a.odd)[0];
- return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsUpdatedAt:best?.updatedAt??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,verdict:p.verdict||"Probabilité issue de la distribution 1X2 du modèle M Sports."};
+ const details=[p.verdict||"Probabilité issue d'une distribution 1X2 vérifiée.", "Source retenue : "+source+" ("+probability.toFixed(1)+" %)."];
+ return {...p,id:p.id+"::"+side,market:"Résultat du match · 1X2",selection,modelProbabilityPct:probability,fairOdds:probability>0?Number((100/probability).toFixed(2)):null,bookmakerOdds:best?.odd??null,bookmakerName:best?.bookmakerName??null,oddsProvider:best?.provider??null,bookmakerOddsUpdatedAt:best?.updatedAt??null,bookmakerOddsByBookmaker:quotes,valueEdgePct:null,expectedValuePct:null,modelSource:source,verdict:details.join(" ")};
 }
-
 
 export type OutcomeTicketCard = {
  id:string;
@@ -33,7 +36,7 @@ export type OutcomeTicketCard = {
 };
 
 function confidenceLevel(value:string):number {
- const normalized=String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+ const normalized=String(value??"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase();
  if(["bonne","high","elevee","very high","tres bonne"].includes(normalized))return 3;
  if(["moderee","medium","moyenne","moderate"].includes(normalized))return 2;
  return 1;
@@ -68,17 +71,33 @@ export function buildOutcomeTicketCards(group:OutcomeTicketGroup):OutcomeTicketC
  return profiles.map(profile=>({...profile,profile:profile.id}));
 }
 
-/** Builds separate draw, win and highest-probability mixed tickets from model 1X2 probabilities. */
+/**
+ * Compares Elo with de-vigged bookmaker consensus. The CatBoost distribution is
+ * used as a fallback only when one of those two independent sources is missing.
+ * Each fixture contributes its strongest supported outcome to the mixed ticket.
+ */
 export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:OutcomeTicketGroup[];additional:AdditionalOutcomePick[]}{
  const rows:OutcomeTicketPick[]=[];
  for(const p of picks){
-  const probs=p.marketProbabilities;
-  if(!probs||![probs.home,probs.away].every(Number.isFinite)||probs.draw===null||!Number.isFinite(probs.draw))continue;
-  const total=probs.home+probs.draw+probs.away;
-  if(total<98||total>102)continue;
-  const scale=100/total;
-  const outcomes=[asOutcome(p,"home",Number((probs.home*scale).toFixed(1))),asOutcome(p,"draw",Number((probs.draw*scale).toFixed(1))),asOutcome(p,"away",Number((probs.away*scale).toFixed(1)))];
-  rows.push(...outcomes);
+  const sources:Array<{name:string;probabilities:{home:number;draw:number|null;away:number}|null}>=[
+   {name:"Elo",probabilities:p.eloMarketProbabilities??null},
+   {name:"4Book · consensus bookmakers",probabilities:p.bookmakerMarketProbabilities??null}
+  ].filter(source=>source.probabilities!==null);
+  if(sources.length<2&&p.marketProbabilities)sources.push({name:"M Football · CatBoost",probabilities:p.marketProbabilities});
+  const bestBySide=new Map<"home"|"draw"|"away",{probability:number;source:string}>();
+  for(const source of sources){
+   const probs=source.probabilities!;
+   if(![probs.home,probs.away].every(Number.isFinite)||probs.draw===null||!Number.isFinite(probs.draw))continue;
+   const total=probs.home+probs.draw+probs.away;
+   if(total<98||total>102)continue;
+   const scale=100/total;
+   for(const side of ["home","draw","away"] as const){
+    const probability=Number((probs[side]*scale).toFixed(1));
+    const previous=bestBySide.get(side);
+    if(!previous||probability>previous.probability)bestBySide.set(side,{probability,source:source.name});
+   }
+  }
+  for(const [side,best] of bestBySide)rows.push(asOutcome(p,side,best.probability,best.source));
  }
  const byFixture=new Map<string,OutcomeTicketPick[]>();
  for(const p of rows){const key=[p.game,p.gameTimeUtc??""].join("::");const group=byFixture.get(key)??[];group.push(p);byFixture.set(key,group);}
@@ -89,19 +108,18 @@ export function buildOutcomeTicketGroups(picks:OutcomeTicketPick[]):{groups:Outc
  const chosen=new Set(mixed.map(p=>p.id));
  const additional:AdditionalOutcomePick[]=rows.filter(p=>!chosen.has(p.id)).map(p=>({...p,suggestionType:p.selection==="Match nul"?"Match nul" as const:(p.selection===teams(p.game).home?"Victoire domicile" as const:"Victoire extérieur" as const)})).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
  return {groups:[
-  {id:"draws",name:"Tickets Match nul",tag:"SCÉNARIOS NULS",description:"Rencontres classées selon la probabilité de match nul estimée par le modèle.",items:draws},
-  {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Pour chaque rencontre, l'équipe gagnante la plus probable selon le modèle.",items:wins},
-  {id:"mixed",name:"Tickets Mixtes",tag:"MÉLANGE 1X2",description:"Pour chaque rencontre, le résultat le plus probable parmi victoire domicile, nul et victoire extérieure.",items:mixed}
+  {id:"draws",name:"Tickets Match nul",tag:"SCÉNARIOS NULS",description:"Meilleure probabilité de nul entre Elo et le consensus réel des bookmakers.",items:draws},
+  {id:"wins",name:"Tickets Victoire",tag:"SCÉNARIOS VICTOIRE",description:"Meilleure probabilité de victoire à domicile ou à l'extérieur entre Elo et les bookmakers.",items:wins},
+  {id:"mixed",name:"Tickets Mixtes",tag:"COMPARAISON ELO + 4BOOK",description:"Pour chaque match, comparaison des trois issues selon Elo et les probabilités bookmaker corrigées de leur marge.",items:mixed}
  ],additional};
 }
-
 
 export type CombinedBookmakerQuote = {odds:number;bookmakerName:string;providers:string[];updatedAt:string|null};
 
 /** A real combined price exists only when one named bookmaker quotes every selection. */
 export function combinedBookmakerQuote(items:OutcomeTicketPick[]):CombinedBookmakerQuote|null {
  if(!items.length)return null;
- const normalized=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const normalized=(value:string)=>value.normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
  const common=new Map<string,{name:string;odds:number;providers:Set<string>;timestamps:string[]}>();
  for(let index=0;index<items.length;index++){
   const item=items[index];

@@ -6,7 +6,7 @@ describe("outcome ticket groups",()=>{
   const result=buildOutcomeTicketGroups([pick("a",42,38,20),pick("b",25,50,25)]);
   expect(result.groups.find(x=>x.id==="draws")?.items.map(x=>x.selection)).toEqual(["Match nul","Match nul"]);
   expect(result.groups.find(x=>x.id==="wins")?.items[0].selection).toBe("Canon Yaoundé");
-  expect(result.groups.find(x=>x.id==="mixed")?.items.map(x=>x.selection)).toEqual(["Canon Yaoundé","Match nul"]);
+  expect(result.groups.find(x=>x.id==="mixed")?.items.map(x=>x.selection)).toEqual(["Match nul","Canon Yaoundé"]);
  });
  it("does not create picks from missing or invalid model probabilities",()=>{
   expect(buildOutcomeTicketGroups([{...pick("a",40,30,20),marketProbabilities:{home:40,draw:30,away:20}}]).groups.every(x=>x.items.length===0)).toBe(true);

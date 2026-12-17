@@ -16,7 +16,7 @@ import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOve
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
 import { oddsTeamNamesMatch } from "./oddsTeamMatching";
-import { bookmakerConsensusProbabilities, collectBookmakerOutcomeOdds, evaluateBookmakerOdds, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
+import { bookmakerConsensusProbabilities, collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
 import { buildMSportChatFallback } from "./mSportChatFallback";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
@@ -2778,6 +2778,7 @@ export default {
         let bookmakers: Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean}>}>}> = [];
         let fetchedAt = new Date().toISOString();
         let provider = "";
+        const hasFullTimeOdds = () => bookmakers.some(book => book.bets.some(bet => isFullTimeResultMarket(bet.name)));
 
         if (env.ODDSPAPI_API_KEY && home && away && startsAt && ODDS_PAPI_SPORT_IDS[sport]) {
           try {
@@ -2848,7 +2849,7 @@ export default {
           }
         } else providerDiagnostics.push({provider:"OddsPapi",status:"skipped",detail:"Clé API absente, sport non pris en charge ou informations de match incomplètes."});
         let apiFootballFixtureId = fixtureId;
-        if (!bookmakers.length && !apiFootballFixtureId && sport === "football" && env.API_SPORTS_KEY && home && away && startsAt && oddsRemaining() > 2500) {
+        if (!hasFullTimeOdds() && !apiFootballFixtureId && sport === "football" && env.API_SPORTS_KEY && home && away && startsAt && oddsRemaining() > 2500) {
           try {
             const kickoff = new Date(startsAt);
             const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala", year: "numeric", month: "2-digit", day: "2-digit" }).format(kickoff);
@@ -2873,14 +2874,14 @@ export default {
             console.warn("API-Football fixture match lookup unavailable", sport, String(fixtureLookupError));
           }
         }
-        if (!bookmakers.length && apiFootballFixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
+        if (!hasFullTimeOdds() && apiFootballFixtureId && env.API_SPORTS_KEY && oddsRemaining() > 1000) {
           try {
             const response = await oddsFetch("https://v3.football.api-sports.io/odds?fixture=" + encodeURIComponent(apiFootballFixtureId), { headers: { "x-apisports-key": env.API_SPORTS_KEY, Accept: "application/json" } },3500);
             if (!response.ok) throw new Error("API-Football odds HTTP " + response.status);
             const payload = await response.json() as { response?: Array<Record<string, unknown>>; errors?: unknown };
             if (payload.errors && Object.keys(payload.errors as Record<string, unknown>).length) throw new Error("API-Football returned provider errors");
             const rows = Array.isArray(payload.response) ? payload.response : [];
-            bookmakers = rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
+            bookmakers = [...bookmakers, ...rows.flatMap(row => Array.isArray(row.bookmakers) ? (row.bookmakers as Array<Record<string, unknown>>).map(bookmaker => ({
               id: bookmaker.id as string|number|null,
               name: feedText(bookmaker.name, "Bookmaker"),
               bets: Array.isArray(bookmaker.bets) ? (bookmaker.bets as Array<Record<string, unknown>>).map(bet => ({
@@ -2890,15 +2891,15 @@ export default {
                   label: feedText(value.value, "Sélection"), odd: Number(value.odd), suspended: Boolean(value.suspended)
                 })).filter(value => Number.isFinite(value.odd) && value.odd > 1) : []
               })) : []
-            })) : []);
-            provider = "API-Football";
+            })) : [])];
+            provider = [provider, "API-Football"].filter(Boolean).join(" + ");
             providerDiagnostics.push({provider:"API-Football",status:bookmakers.length?"available":"empty"});
           } catch (apiFootballOddsError) {
             providerDiagnostics.push({provider:"API-Football",status:"error",detail:String(apiFootballOddsError).slice(0,180)});
             console.warn("API-Football odds unavailable; continuing to next bookmaker provider", String(apiFootballOddsError));
           }
         }
-        if (!bookmakers.length && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
+        if (!hasFullTimeOdds() && env.THE_ODDS_API_KEY && home && away && oddsRemaining() > 1000) {
           try {
           const oddsSportKey = theOddsApiSportKey(sport, competition);
           const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
@@ -2923,9 +2924,9 @@ export default {
               current.bets.push({name:market.market,updatedAt:market.updatedAt,values:market.values.filter(value=>value.odd>1).map(value=>({label:value.label,odd:value.odd}))});
               byBookmaker.set(market.bookmaker,current);
             }
-            bookmakers = [...byBookmaker.values()];
+            bookmakers = [...bookmakers, ...byBookmaker.values()];
             fetchedAt = parsed.fetchedAt || fetchedAt;
-            provider = "The Odds API";
+            provider = [provider, "The Odds API"].filter(Boolean).join(" + ");
             providerDiagnostics.push({provider:"The Odds API",status:bookmakers.length?"available":"empty",detail:bookmakers.length?undefined:"Aucun événement correspondant ou aucun marché h2h."});
           } else providerDiagnostics.push({provider:"The Odds API",status:"empty",detail:"Aucun événement correspondant dans le flux de la compétition."});
           } catch (theOddsApiError) {
@@ -3028,7 +3029,7 @@ export default {
             }
           } catch { /* Ignore malformed stale cache and return the provider error. */ }
         }
-        return Response.json({ available: false, error: "Les fournisseurs de cotes sont momentanément indisponibles et aucune cote antérieure n’est enregistrée pour ce match." }, { status: 502, headers: JSON_HEADERS });
+        return Response.json({ available: false, error: "Les fournisseurs de cotes sont momentanément indisponibles et aucune cote antérieure n’est enregistrée pour ce match.", providers: providerDiagnostics }, { status: 502, headers: JSON_HEADERS });
       }
     }
 

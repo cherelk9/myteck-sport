@@ -58,15 +58,14 @@ export function createCompleteTicketSnapshots(picks:TicketPick[]):TicketSnapshot
   const key=[pick.game,pick.gameTimeUtc??"",pick.market,pick.selection].map(value=>String(value??"").trim().toLocaleLowerCase()).join("::");
   if(!byKey.has(key))byKey.set(key,pick);
  }
- const all=[...byKey.values()];
- const scored=all.filter(p=>p.modelProbabilityPct!==null&&Number.isFinite(Number(p.modelProbabilityPct)));
- const rank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
+ const all=[...byKey.values()].filter(p=>p.modelProbabilityPct!==null&&Number.isFinite(Number(p.modelProbabilityPct))&&Number(p.modelProbabilityPct)>0);
+ const confidenceRank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
  return [
   {id:"all",name:"Tous les pronostics générés",tag:"LISTE COMPLÈTE",description:"Tous les pronostics IA archivés, sans plafond de quantité",items:[...all].sort((a,b)=>(b.modelProbabilityPct??-1)-(a.modelProbabilityPct??-1))},
-  {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Tous les pronostics répondant au seuil de probabilité ≥ 65 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=65).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
-  {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 55 %",items:scored.filter(p=>Number(p.modelProbabilityPct)>=55).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))},
-  {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 45 %, classés par cote juste",items:scored.filter(p=>Number(p.modelProbabilityPct)>=45).sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0))},
-  {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Tous les pronostics répondant au seuil de probabilité ≥ 52 %, classés par confiance",items:scored.filter(p=>Number(p.modelProbabilityPct)>=52).sort((a,b)=>rank(b.confidence)-rank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0))}
+  {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Meilleures probabilités du modèle, classées par confiance",items:[...all].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
+  {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Probabilité, confiance et valeur observée",items:[...all].sort((a,b)=>((b.modelProbabilityPct??0)+(b.valueEdgePct??0)*0.25)-((a.modelProbabilityPct??0)+(a.valueEdgePct??0)*0.25)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
+  {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Cotes équitables les plus élevées parmi les pronostics calculés",items:[...all].sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)).slice(0,10)},
+  {id:"strategy",name:"Ticket stratégique",tag:"STRATÉGIE",description:"Confiance, probabilité et disponibilité des cotes vérifiées",items:[...all].sort((a,b)=>confidenceRank(b.confidence)-confidenceRank(a.confidence)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)||Number(b.bookmakerOdds!=null)-Number(a.bookmakerOdds!=null)).slice(0,10)}
  ];
 }
 export async function archivePredictions(sport:string,league:string,picks:TicketPick[],watchlist:unknown[]=[],period:"today"|"3days"|"week"="today"):Promise<void>{

@@ -1027,7 +1027,16 @@ export default {
             )
           : null;
         const footballProbabilityTotal = footballSmokeProbabilities?.reduce((sum, value) => sum + value, 0) ?? 0;
+        const footballProfile = models.find(model => model.sport === "football");
+        const footballArtifactMatchesActive = Boolean(
+          footballArtifact && footballProfile?.validationReady &&
+          state.model_version_football === footballProfile.modelId + " " + footballProfile.version &&
+          state.trained_at_football === footballArtifact.trainedAt
+        );
+        const footballBlendWeight = footballArtifact?.blendWeight;
         const footballInferenceReady = Boolean(
+          footballArtifactMatchesActive &&
+          Number.isFinite(footballBlendWeight) && footballBlendWeight! >= 0 && footballBlendWeight! <= 1 &&
           footballSmokeProbabilities?.length === 3 &&
           footballSmokeProbabilities.every(value => Number.isFinite(value) && value >= 0) &&
           Math.abs(footballProbabilityTotal - 1) <= 1e-5
@@ -1035,6 +1044,8 @@ export default {
         const footballFeatureInference = await checkFootballFeatureInference(env, footballArtifact);
         const footballInference = {
           ready: footballInferenceReady,
+          artifactMatchesActive: footballArtifactMatchesActive,
+          blendWeight: footballBlendWeight ?? null,
           featureInferenceReady: footballFeatureInference.ready,
           featureHistoryRows: footballFeatureInference.historyRows,
           modelFamily: footballArtifact?.modelFamily ?? null,

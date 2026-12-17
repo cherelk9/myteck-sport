@@ -271,11 +271,7 @@ function oddsApiEventMatches(event: Record<string, unknown>, home: string, away:
   const expectedHome = normalizeOddsName(home);
   const expectedAway = normalizeOddsName(away);
   if (!oddsTeamNamesMatch(eventHome, expectedHome) || !oddsTeamNamesMatch(eventAway, expectedAway)) return false;
-  if (startsAt) {
-    const eventTime = Date.parse(String(event.commence_time ?? ""));
-    const expectedTime = Date.parse(startsAt);
-    if (!oddsKickoffMatches(event.commence_time, startsAt)) return false;
-  }
+  if (startsAt && !oddsKickoffMatches(event.commence_time, startsAt)) return false;
   return true;
 }
 function oddsApiEventMarkets(event: Record<string, unknown>): OddsMarketInput[] {
@@ -2014,7 +2010,7 @@ export default {
           // The global "upcoming" endpoint only exposes a tiny cross-sport window.
           // Query each represented competition feed so the prediction list can
           // compare the same matches as the individual bookmaker detail screen.
-          const oddsSportKeys = [...new Set(picks.map(p => theOddsApiSportKey(sport, p.competition || leagueRaw)))].slice(0, 6);
+          const oddsSportKeys = [...new Set(picks.map(p => theOddsApiSportKey(sport, p.competition || leagueRaw)))].slice(0, 4);
           for (const oddsSportKey of oddsSportKeys) {
             const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
             try {
@@ -2035,7 +2031,7 @@ export default {
         const oddsPapiFixtureIds = [...new Set(picks
           .filter(p => /OddsPapi/i.test(String(p.fixtureProvider || "")) && p.providerFixtureId)
           .map(p => String(p.providerFixtureId).replace(new RegExp("^" + sport + ":"), ""))
-          .filter(id => /^[A-Za-z0-9_-]{1,64}$/.test(id)))].slice(0, 10);
+          .filter(id => /^[A-Za-z0-9_-]{1,64}$/.test(id)))].slice(0, 8);
         if (env.ODDSPAPI_API_KEY && oddsPapiFixtureIds.length) {
           const marketsCacheKey = "oddspapi:markets:v1:fr";
           let marketsRaw = await env.CACHE.get(marketsCacheKey).catch(() => null);

@@ -637,9 +637,12 @@ async function checkFootballFeatureInference(
       home_elo_matches: homeRating?.matches, away_elo_matches: awayRating?.matches
     }, "football") : null;
     const probabilityTotal = prediction ? prediction.home + (prediction.draw ?? 0) + prediction.away : 0;
+    const modelProbabilityTotal = probabilities?.reduce((sum, value) => sum + value, 0) ?? 0;
     return {
-      ready: Boolean(prediction && prediction.modelVersion === "2.0.0" &&
-        prediction.engine.includes("CatBoost") && Math.abs(probabilityTotal - 100) <= 0.2),
+      // A hybrid prediction may correctly select Elo for a side outcome.
+      // Validate CatBoost's real feature inference independently of which model wins arbitration.
+      ready: Boolean(probabilities?.length === 3 && Math.abs(modelProbabilityTotal - 1) <= 1e-5 &&
+        prediction && prediction.modelVersion === "2.0.0" && Math.abs(probabilityTotal - 100) <= 0.2),
       historyRows: history.length
     };
   } catch (error) {

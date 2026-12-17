@@ -5675,7 +5675,7 @@ export class SportsScheduler extends DurableObject<Env> {
           }
           const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified});
           await persistFailoverState(failoverDb,mode,true);
-          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
+          if (replay.applied || replay.pending) console.log("Scheduled sports journal replay", {...replay,mode});
         } catch (replayError) {
           const quotaPaused = await pauseD1ForDailyReadQuota(this.env, replayError);
           if (quotaPaused) {

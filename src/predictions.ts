@@ -20,7 +20,7 @@ export function arbitrateFootballProbabilities(
   const winner = (values: number[]) => values.indexOf(Math.max(...values));
   // The new model has one override: when its strongest outcome is a draw,
   // it wins the arbitration. Every non-draw decision remains Elo-led.
-  if (valid(model) && winner(model) === 1) return { probabilities: model, source: "new-model" };
+  if (valid(model) && winner(model!) === 1) return { probabilities: model!, source: "new-model" };
   if (valid(elo)) return { probabilities: elo, source: "elo" };
   // Resilience fallback: use the new model only when Elo is unavailable.
   return { probabilities: model, source: "new-model" };

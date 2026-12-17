@@ -1381,7 +1381,7 @@ export default {
                   "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
                   "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (?,?) OR away_team COLLATE NOCASE IN (?,?)) " +
                   "ORDER BY starts_at DESC LIMIT 1200"
-                ).bind(matchData.startTime, ...names, ...names).all<HistoricalTeamMatch>();
+                ).bind(matchData.startTime, matchData.homeTeam, matchData.awayTeam, matchData.homeTeam, matchData.awayTeam).all<HistoricalTeamMatch>();
                 const history = rows.results ?? [];
                 footballBoostingHistory = history;
                 const index = buildTeamMatchFeatureIndex(history);

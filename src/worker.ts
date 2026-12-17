@@ -15,7 +15,7 @@ import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredic
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
-import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+import { oddsTeamNameVariants, oddsTeamNamesMatch } from "./oddsTeamMatching";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -164,9 +164,11 @@ async function loadHistoricalBookmakerGoalRates(env: Env, home: string, away: st
   if (!env.NEON_DATABASE_URL || !home.trim() || !away.trim()) return null;
   const kickoff = Date.parse(startsAt); if (!Number.isFinite(kickoff)) return null;
   const sql = neon(env.NEON_DATABASE_URL); const cutoff = new Date(kickoff - 730 * 86400000).toISOString(); const before = new Date(kickoff).toISOString();
+  const homeVariants = oddsTeamNameVariants(home);
+  const awayVariants = oddsTeamNameVariants(away);
   const [homeRows, awayRows, baselineRows] = await Promise.all([
-    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(home_team)) = lower(trim(${home})) ORDER BY starts_at DESC LIMIT 30`,
-    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(away_team)) = lower(trim(${away})) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(home_team)) = ANY(${homeVariants}::text[]) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(away_team)) = ANY(${awayVariants}::text[]) ORDER BY starts_at DESC LIMIT 30`,
     sql`SELECT AVG(home_score)::float8 AS "homeGoals", AVG(away_score)::float8 AS "awayGoals", COUNT(*)::int AS "sampleCount" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND (${competition} = '' OR lower(trim(competition)) = lower(trim(${competition})))`
   ]);
   let baseline = baselineRows[0] as {homeGoals:number|null;awayGoals:number|null;sampleCount:number};

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+import { oddsTeamNameVariants, oddsTeamNamesMatch } from "./oddsTeamMatching";
 
 describe("oddsTeamNamesMatch", () => {
   it.each([
@@ -30,6 +30,11 @@ describe("oddsTeamNamesMatch", () => {
     ["Bayer Leverkusen", "Bayern Munich"]
   ])("rejects ambiguous short labels: %s / %s", (left, right) => {
     expect(oddsTeamNamesMatch(left, right)).toBe(false);
+  });
+
+  it("provides known provider spellings for historical SQL lookups", () => {
+    expect(oddsTeamNameVariants("Kuwait SC")).toEqual(expect.arrayContaining(["kuwait sc", "kuwait", "al kuwait", "al-kuwait"]));
+    expect(oddsTeamNameVariants("Bayern München")).toEqual(expect.arrayContaining(["bayern münchen", "bayern munchen", "bayern munich"]));
   });
 
   it("rejects empty names", () => {

@@ -14,6 +14,6 @@ export function buildMSportChatFallback(sport: string, context: string): MSportC
   const intro = "Le moteur conversationnel IA de M Sports est temporairement indisponible. Je ne vais pas inventer d’analyse ni de pronostic.";
   const answer = report
     ? intro + "\n\nDonnées locales déjà disponibles pour " + discipline + " :\n\n" + report
-    : intro + " Les données et pronostics du modèle local restent consultables dans la page de cette discipline. Réessaie lorsque l’un des fournisseurs IA sera de nouveau disponible.";
+    : intro + " Les données et pronostics du modèle local restent consultables dans la page de " + discipline + ". Réessaie lorsque l’un des fournisseurs IA sera de nouveau disponible.";
   return { answer, degraded: true, model: "M Sports · repli local" };
 }

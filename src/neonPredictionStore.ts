@@ -158,7 +158,15 @@ export async function reconcileNeonAiPredictionHistory(databaseUrl: string, spor
   return updated.length;
 }
 
-/** Reconcile and read the M Sports prediction history using Neon fixtures only. */
+/** Reconcile and read the M Sports prediction history using verified Neon fixtures. */
+export async function listNeonAiPredictionHistory(
+  databaseUrl: string,
+  sport: string,
+  nowIso: string
+): Promise<Array<Record<string, unknown>>> {
+  if (!databaseUrl) throw new Error("NEON_DATABASE_URL is required");
+  await reconcileNeonAiPredictionHistory(databaseUrl, sport, nowIso);
+  const sql = neon(databaseUrl);
   const rows = await sql`SELECT id, sport, league, game,
       game_time_utc AS "gameTimeUtc", market, selection,
       model_probability_pct AS "modelProbabilityPct", fair_odds AS "fairOdds",
@@ -173,7 +181,6 @@ export async function reconcileNeonAiPredictionHistory(databaseUrl: string, spor
       actual_away_score AS "actualAwayScore", prediction_result AS "predictionResult"
     FROM ai_predictions
     WHERE (${sport} = 'all' OR sport = ${sport})
-    ORDER BY COALESCE(game_time_utc, created_at) DESC
-    LIMIT 300`;
+    ORDER BY COALESCE(game_time_utc, created_at) DESC`;
   return rows as Array<Record<string, unknown>>;
 }

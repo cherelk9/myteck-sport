@@ -1,5 +1,4 @@
 import { oddsTeamNamesMatch } from "./oddsTeamMatching";
-import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; marketProbabilityPct: number | null; valueEdgePct: number | null; expectedValuePct: number | null; modelMethod: string | null };
 export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
 export type GoalModelInput = { home: number; draw: number | null; away: number };

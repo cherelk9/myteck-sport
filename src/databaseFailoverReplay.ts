@@ -323,5 +323,7 @@ export async function replayPendingSportsJournal(
     }
   }
   const remaining = await listPendingFallbackWrites(d1, 500);
-  return { applied, conflicts, pending: remaining.length };
+  const openConflicts = await d1.prepare("SELECT COUNT(*) AS count FROM database_sync_journal WHERE status = 'conflict'")
+    .first<{count:number}>();
+  return { applied, conflicts: Math.max(conflicts, Number(openConflicts?.count ?? 0)), pending: remaining.length };
 }

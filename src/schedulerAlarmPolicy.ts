@@ -37,3 +37,24 @@ export function selectRotatingWindow<T>(items: readonly T[], windowSize: number,
   const start = normalizedSlot * size;
   return items.slice(start, start + size);
 }
+
+ 
+export type ReconciliationCheckDecision = {
+  shouldRun: boolean;
+  verified: boolean;
+  invalidateCache: boolean;
+};
+
+/** Avoid full-table D1/Neon reconciliation scans on every minute-level scheduler alarm. */
+export function decideReconciliationCheck(
+  replay: { pending: number; conflicts: number; applied: number },
+  cachedResult: string | null
+): ReconciliationCheckDecision {
+  if (replay.pending > 0 || replay.conflicts > 0) {
+    return { shouldRun: false, verified: false, invalidateCache: true };
+  }
+  if (replay.applied > 0 || cachedResult === null) {
+    return { shouldRun: true, verified: false, invalidateCache: false };
+  }
+  return { shouldRun: false, verified: cachedResult === "1", invalidateCache: false };
+}

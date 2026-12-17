@@ -8,7 +8,7 @@ import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning
 import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, selectRotatingWindow } from "./schedulerAlarmPolicy";
+import { decideReconciliationCheck, ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, selectRotatingWindow } from "./schedulerAlarmPolicy";
 import { normalizeNotificationIds, NOTIFICATION_TOMBSTONE_REASONS } from "./notificationPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
@@ -5655,15 +5655,27 @@ export class SportsScheduler extends DurableObject<Env> {
           const failoverDb = this.env.DB as unknown as D1FailoverDatabase;
           const replay = await replayPendingSportsJournal(this.env.NEON_DATABASE_URL, failoverDb, 100);
           const currentState = await readFailoverState(failoverDb);
-          const reconciliationVerified = replay.pending === 0 && replay.conflicts === 0
-            ? await verifyBusinessReconciliation(this.env).catch(error => {
-                console.warn("Independent D1/Neon reconciliation check deferred", String(error));
-                return false;
-              })
-            : false;
+          const reconciliationCacheKey = "sports:database:reconciliation:v1";
+          const cachedReconciliation = await this.env.CACHE.get(reconciliationCacheKey).catch(() => null);
+          const reconciliationDecision = decideReconciliationCheck(replay, cachedReconciliation);
+          if (reconciliationDecision.invalidateCache) await this.env.CACHE.delete(reconciliationCacheKey).catch(() => undefined);
+          let reconciliationVerified = reconciliationDecision.verified;
+          if (reconciliationDecision.shouldRun) {
+            let quotaPaused = false;
+            reconciliationVerified = await verifyBusinessReconciliation(this.env).catch(async error => {
+              quotaPaused = await pauseD1ForDailyReadQuota(this.env, error);
+              console.warn("Independent D1/Neon reconciliation check deferred", String(error));
+              return false;
+            });
+            if (!quotaPaused) {
+              await cachePut(this.env, reconciliationCacheKey, reconciliationVerified ? "1" : "0", {
+                expirationTtl: reconciliationVerified ? 3600 : 900
+              }).catch(() => undefined);
+            }
+          }
           const mode = nextDatabaseMode({current:currentState.mode,neonHealthy:true,pendingWrites:replay.pending,reconciliationVerified});
           await persistFailoverState(failoverDb,mode,true);
-          if (replay.applied || replay.conflicts) console.log("Scheduled sports journal replay", {...replay,mode});
+          if (replay.applied || replay.pending) console.log("Scheduled sports journal replay", {...replay,mode});
         } catch (replayError) {
           const quotaPaused = await pauseD1ForDailyReadQuota(this.env, replayError);
           if (quotaPaused) {

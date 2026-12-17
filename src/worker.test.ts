@@ -125,7 +125,7 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     }, "football");
     expect(prediction).not.toBeNull();
     expect(prediction?.modelName).toBe("M Football");
-    expect(prediction?.engine).toContain("CatBoost · ensemble 1X2 calibré");
+    expect(prediction?.engine).toContain("CatBook · ensemble CatBoost 1X2 calibré");
   });
 
   it("keeps one consolidated CatBoost decision for the full 1X2 market", () => {
@@ -150,8 +150,8 @@ describe("M SPORT automatic upcoming-match predictions", () => {
     }, "football");
     expect(baseline).not.toBeNull();
     expect(contextual).not.toBeNull();
-    expect(baseline!.engine).toContain("CatBoost · ensemble 1X2 calibré");
-    expect(contextual!.engine).toContain("CatBoost · ensemble 1X2 calibré");
+    expect(baseline!.engine).toContain("CatBook · ensemble CatBoost 1X2 calibré");
+    expect(contextual!.engine).toContain("CatBook · ensemble CatBoost 1X2 calibré");
     expect(baseline!.home + (baseline!.draw ?? 0) + baseline!.away).toBe(100);
     expect(contextual!.home + (contextual!.draw ?? 0) + contextual!.away).toBe(100);
   });
@@ -395,7 +395,7 @@ describe("M Sports native CatBoost football prediction path", () => {
       ...VALIDATED_MODEL_CONTEXT,
       football_boosting_probabilities: [0.2, 0.3, 0.5]
     }, "football");
-     expect(result?.engine).toBe("M Football · CatBoost · ensemble 1X2 calibré");
+     expect(result?.engine).toBe("M Football · CatBook · ensemble CatBoost 1X2 calibré");
     expect(result?.modelId).toBe("m-football");
     expect(result?.sampleSize).toBe(15);
     expect((result?.home ?? 0) + (result?.draw ?? 0) + (result?.away ?? 0)).toBe(100);

@@ -531,7 +531,7 @@ export default function App() {
   const [marketTeamQuery,setMarketTeamQuery] = useState("");
   const [picksTab, setPicksTab] = useState<"predictions"|"odds">("predictions");
   const [bookmakerDetailMatch, setBookmakerDetailMatch] = useState<{game:string;gameTimeUtc:string|null;competition?:string;sport:string;homeTeam:string;awayTeam:string;homeLogo?:string;awayLogo?:string;providerFixtureId?:string|null;fixtureProvider?:string;marketProbabilities?:{home:number;draw:number|null;away:number}}|null>(null);
-  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;stale?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
+  const [bookmakerDetail, setBookmakerDetail] = useState<{available?:boolean;stale?:boolean;message?:string;error?:string;provider?:string;fetchedAt?:string;providers?:Array<{provider:string;status:string;detail?:string}>;bookmakers?:Array<{id?:string|number|null;name:string;bets:Array<{id?:string|number|null;name:string;updatedAt?:string;values:Array<{label:string;odd:number;suspended?:boolean;modelProbabilityPct?:number|null;marketProbabilityPct?:number|null;valueEdgePct?:number|null;expectedValuePct?:number|null;modelMethod?:string|null}>;modelStatus?:string}>}>}|null>(null);
   const [bookmakerDetailLoading, setBookmakerDetailLoading] = useState(false);
   const [bookmakerDetailError, setBookmakerDetailError] = useState("");
   const [picksLoading, setPicksLoading] = useState(false);
@@ -1917,7 +1917,8 @@ export default function App() {
       try { payload = JSON.parse(raw) as NonNullable<typeof bookmakerDetail> & {error?:string}; }
       catch { throw new Error("Aucune cote disponible pour cet événement."); }
       if (requestId !== bookmakerRequestIdRef.current) return;
-      if (!response.ok) throw new Error(payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."));
+      const providerDetails = payload.providers?.map(item=>item.provider+" : "+item.status+(item.detail?" ("+item.detail+")":"")).join(" · ");
+       if (!response.ok) throw new Error([payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."),providerDetails].filter(Boolean).join(" · "));
       if (!payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
         if (archivedOdds) {
           setBookmakerDetail({
@@ -1930,7 +1931,7 @@ export default function App() {
           return;
         }
         setBookmakerDetail(null);
-        setBookmakerDetailError(payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.");
+        setBookmakerDetailError([payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.",payload.providers?.map(item=>item.provider+" : "+item.status+(item.detail?" ("+item.detail+")":"")).join(" · ")].filter(Boolean).join(" · "));
         return;
       }
       setBookmakerDetail(payload);

@@ -1,3 +1,4 @@
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 export type ModelOddsValue = { label: string; odd: number; modelProbabilityPct: number | null; marketProbabilityPct: number | null; valueEdgePct: number | null; expectedValuePct: number | null; modelMethod: string | null };
 export type ModelOddsMarket = { name: string; values: ModelOddsValue[] };
 export type GoalModelInput = { home: number; draw: number | null; away: number };
@@ -16,8 +17,8 @@ export function deriveHistoricalGoalRates(
   const normalize = (value: string) => value.trim().toLocaleLowerCase();
   const homeKey = normalize(homeTeam), awayKey = normalize(awayTeam);
   const valid = (row: HistoricalGoalFixture) => Number.isInteger(row.homeScore) && Number.isInteger(row.awayScore) && row.homeScore >= 0 && row.awayScore >= 0;
-  const homeRows = homeHistory.filter(row => valid(row) && normalize(row.homeTeam) === homeKey);
-  const awayRows = awayHistory.filter(row => valid(row) && normalize(row.awayTeam) === awayKey);
+  const homeRows = homeHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.homeTeam, homeTeam));
+  const awayRows = awayHistory.filter(row => valid(row) && oddsTeamNamesMatch(row.awayTeam, awayTeam));
   if (homeRows.length < 5 || awayRows.length < 5 || baseline.sampleCount < 20 ||
       !Number.isFinite(baseline.homeGoals) || !Number.isFinite(baseline.awayGoals) ||
       baseline.homeGoals <= 0 || baseline.awayGoals <= 0) return null;
@@ -82,11 +83,11 @@ function marketProbability(market: string, selection: string, rates: GoalModelRa
   // The 1X2 bookmaker market is the model's primary outcome distribution.
   // Previously it was never evaluated here, so even a valid CatBoost forecast
   // appeared as "Non évalué" on all three full-time result selections.
-  if (/1x2|full time result|match result|match winner|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(m)) {
+  if (/1x2|match odds|full time result|match result|match winner|head to head|\\bh2h\\b|moneyline|money line|three way|3 way|resultat final|resultat du match|winner/.test(m)) {
     const outcomes = outcomeProbabilities(rates.homeGoals, rates.awayGoals);
-    if (["1", "home", "home win", "home team", "w1"].includes(s) || (homeTeam && s === normalize(homeTeam))) return outcomes.home;
+    if (["1", "home", "home win", "home team", "w1"].includes(s) || (homeTeam && oddsTeamNamesMatch(selection, homeTeam))) return outcomes.home;
     if (["x", "draw", "tie", "match nul", "egalite"].includes(s)) return outcomes.draw;
-    if (["2", "away", "away win", "away team", "w2"].includes(s) || (awayTeam && s === normalize(awayTeam))) return outcomes.away;
+    if (["2", "away", "away win", "away team", "w2"].includes(s) || (awayTeam && oddsTeamNamesMatch(selection, awayTeam))) return outcomes.away;
   }
   if (/first half|1st half|2nd half|second half|mi temps|half time/.test(m)) return null;
   const isBtts = /both teams to score|btts|les deux equipes marquent/.test(m);

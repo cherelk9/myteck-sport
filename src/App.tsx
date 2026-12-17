@@ -897,6 +897,27 @@ export default function App() {
         return;
       }
       try {
+        let generationFailure = "";
+        if (view === "picks") {
+          // M Predictions reads its durable list from Neon. Generate the selected
+          // sport first so the active model is invoked and current picks are mirrored.
+          const generationSports = aiCenterSport === "all"
+            ? SPORT_CATALOG.filter(sport => getSportModelProfile(sport.slug)).map(sport => sport.slug)
+            : [aiCenterSport];
+          for (const generationSport of generationSports) {
+            try {
+              const generationResponse = await fetch("/api/picks?sport=" + encodeURIComponent(generationSport) + "&league=all", {cache:"no-store"});
+              const generationPayload = await generationResponse.json() as {error?:string;coverage?:{fixtures?:number;predicted?:number}};
+              if (!generationResponse.ok) {
+                generationFailure ||= generationPayload.error || "Le calcul des pronostics " + generationSport + " a échoué.";
+              } else if ((generationPayload.coverage?.fixtures ?? 0) > 0 && (generationPayload.coverage?.predicted ?? 0) === 0) {
+                generationFailure ||= "Le moteur " + generationSport + " n’a produit aucun pronostic malgré des rencontres disponibles.";
+              }
+            } catch (error) {
+              generationFailure ||= error instanceof Error ? error.message : "Le calcul des pronostics " + generationSport + " est indisponible.";
+            }
+          }
+        }
         const response = await fetch("/api/ai-predictions?view=" + view + "&sport=" + encodeURIComponent(aiCenterSport) + (view === "history" ? "&refresh=1" : ""), {cache:"no-store"});
         const payload = await response.json() as {total?:number;upcoming?:number;bySport?:Array<{sport:string;total:number;upcoming:number}>;predictions?:typeof aiCenterPicks;history?:typeof aiCenterHistory;note?:string;error?:string};
         if (!response.ok) throw new Error(payload.error || "Données sportives indisponibles.");
@@ -909,7 +930,9 @@ export default function App() {
           setAiCenterStats(overview);
           void saveModelSnapshot("overview",aiCenterSport,overview).catch(error=>console.warn("Model overview archive unavailable",error));
         } else {
-          const rows = payload.predictions ?? []; setAiCenterPicks(rows);
+          const rows = payload.predictions ?? [];
+          if (rows.length === 0 && generationFailure) throw new Error(generationFailure);
+          setAiCenterPicks(rows);
           void saveModelSnapshot("predictions",aiCenterSport,rows).catch(error=>console.warn("Model predictions archive unavailable",error));
         }
       } catch (error) {

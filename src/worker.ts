@@ -1376,7 +1376,6 @@ export default {
             console.warn("Neon contextual history unavailable; trying the preserved D1 fixture archive", String(historyError));
             if (matchData.sport === "football") {
               try {
-                const names = [homeName, awayName];
                 const rows = await env.DB.prepare(
                   "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
                   "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (?,?) OR away_team COLLATE NOCASE IN (?,?)) " +

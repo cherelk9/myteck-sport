@@ -5647,7 +5647,7 @@ export class SportsScheduler extends DurableObject<Env> {
             const reconciliationKey = "sports-scheduler:business-reconciliation:v1";
             const cachedVerification = await this.env.CACHE.get(reconciliationKey).catch(() => null);
             let reconciliationVerified = replay.pending === 0 && replay.conflicts === 0 && cachedVerification === "verified";
-            if (replay.pending === 0 && replay.conflicts === 0 && cachedVerification !== "verified") {
+            if (replay.pending === 0 && replay.conflicts === 0 && cachedVerification === null) {
               reconciliationVerified = await verifyBusinessReconciliation(this.env).catch(error => {
                 console.warn("Independent D1/Neon reconciliation check deferred", String(error));
                 return false;

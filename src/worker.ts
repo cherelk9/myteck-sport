@@ -1373,7 +1373,38 @@ export default {
             awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed
               ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10, awayFeatures.venueMatchesUsed, 1.45) : undefined;
           } catch (historyError) {
-            if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
+            console.warn("Neon contextual history unavailable; trying the preserved D1 fixture archive", String(historyError));
+            if (matchData.sport === "football") {
+              try {
+                const names = [homeName, awayName];
+                const rows = await env.DB.prepare(
+                  "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
+                  "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (?,?) OR away_team COLLATE NOCASE IN (?,?)) " +
+                  "ORDER BY starts_at DESC LIMIT 1200"
+                ).bind(matchData.startTime, ...names, ...names).all<HistoricalTeamMatch>();
+                const history = rows.results ?? [];
+                footballBoostingHistory = history;
+                const index = buildTeamMatchFeatureIndex(history);
+                const homeFeatures = deriveTeamMatchFeaturesFromIndex(index, matchData.homeTeam, "home", matchData.startTime);
+                const awayFeatures = deriveTeamMatchFeaturesFromIndex(index, matchData.awayTeam, "away", matchData.startTime);
+                homeHistoricalFormAvailable = homeFeatures !== null;
+                awayHistoricalFormAvailable = awayFeatures !== null;
+                homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
+                awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+                homeRestDays = homeFeatures?.restDays;
+                awayRestDays = awayFeatures?.restDays;
+                homeMatchesLast7Days = homeFeatures?.matchesLast7Days;
+                awayMatchesLast7Days = awayFeatures?.matchesLast7Days;
+                const shrink = (average: number, count: number, prior: number) => (average * count + prior * 5) / (count + 5);
+                homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed ? shrink(homeFeatures.venueGoalsFor10, homeFeatures.venueMatchesUsed, 1.45) : undefined;
+                homeVenueGoalsAgainst10 = homeFeatures?.venueMatchesUsed ? shrink(homeFeatures.venueGoalsAgainst10, homeFeatures.venueMatchesUsed, 1.15) : undefined;
+                awayVenueGoalsFor10 = awayFeatures?.venueMatchesUsed ? shrink(awayFeatures.venueGoalsFor10, awayFeatures.venueMatchesUsed, 1.15) : undefined;
+                awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed ? shrink(awayFeatures.venueGoalsAgainst10, awayFeatures.venueMatchesUsed, 1.45) : undefined;
+              } catch (d1HistoryError) {
+                if (isD1DailyReadLimitError(d1HistoryError)) await pauseD1ForDailyReadQuota(env, d1HistoryError);
+                console.warn("D1 contextual football history fallback unavailable", String(d1HistoryError));
+              }
+            }
           }
         }
         const activeFootballModelVersion = matchData.sport === "football"
@@ -1891,7 +1922,8 @@ export default {
             const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000);
             ratingRows = neonRows.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches}));
           } catch (neonError) {
-            if (!isTransientDatabaseFailure(neonError)) throw neonError;
+            // Neon may be quota-blocked (HTTP 402), not only transiently offline.
+            // D1 is the preserved local snapshot and must remain usable in that case.
             console.warn("Primary Neon prediction model unavailable; using preserved D1 model snapshot", sport, String(neonError));
           }
         }
@@ -1939,7 +1971,24 @@ export default {
                 ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
             }
           } catch (historyError) {
-            if (!isTransientDatabaseFailure(historyError)) console.warn("Football venue-goal history unavailable for upcoming predictions", String(historyError));
+            console.warn("Neon football history unavailable; trying the preserved D1 fixture archive", String(historyError));
+            // A Neon quota error must not disable the football ticket engine.
+            // Query only clubs represented in this bounded prediction batch.
+            try {
+              const teamNames = [...new Set(candidates.flatMap(f => [String(f.home_team), String(f.away_team)]).filter(Boolean))].slice(0, 450);
+              if (teamNames.length) {
+                const slots = teamNames.map(() => "?").join(",");
+                const rows = await env.DB.prepare(
+                  "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
+                  "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (" + slots + ") OR away_team COLLATE NOCASE IN (" + slots + ")) " +
+                  "ORDER BY starts_at DESC LIMIT 12000"
+                ).bind(new Date().toISOString(), ...teamNames, ...teamNames).all<HistoricalTeamMatch>();
+                footballGoalHistory = rows.results ?? [];
+              }
+            } catch (d1HistoryError) {
+              if (isD1DailyReadLimitError(d1HistoryError)) await pauseD1ForDailyReadQuota(env, d1HistoryError);
+              console.warn("D1 football history fallback unavailable; statistical fallback will abstain rather than invent rates", String(d1HistoryError));
+            }
           }
         }
         const footballHistoryIndex = buildFootballBoostingHistoryIndex(footballGoalHistory);

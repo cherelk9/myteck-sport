@@ -110,7 +110,8 @@ export function buildFootballBoostingFeaturesFromIndex(
   if (!Number.isFinite(kickoff) || !homeIdentity || !awayIdentity || homeIdentity === awayIdentity) return null;
   const home = (historyIndex.get(homeIdentity) ?? []).filter(row => row.at < kickoff);
   const away = (historyIndex.get(awayIdentity) ?? []).filter(row => row.at < kickoff);
-  if (!home.length || !away.length) return null;
+  // Cold-start teams still receive a CatBoost inference using neutral, training-aligned priors.
+  // Returning null here silently removed every fixture involving a club absent from the archive.
   const h5 = home.slice(0, 5), h10 = home.slice(0, 10);
   const a5 = away.slice(0, 5), a10 = away.slice(0, 10);
   const hh5 = home.filter(row => row.isHome).slice(0, 5);
@@ -123,7 +124,7 @@ export function buildFootballBoostingFeaturesFromIndex(
   const drawRate = (rows: typeof h5) => mean(rows.map(row => row.draw), 0.25);
   const totalGoals = (rows: typeof h5) => mean(rows.map(row => row.scored + row.conceded), 2.6);
   const goalDiff = (rows: typeof h5) => mean(rows.map(row => row.scored - row.conceded), 0);
-  const rest = (rows: typeof h5) => Math.min(30, Math.max(0, (kickoff - rows[0].at) / 86400000));
+  const rest = (rows: typeof h5) => rows.length ? Math.min(30, Math.max(0, (kickoff - rows[0].at) / 86400000)) : 7;
   const values = [
     hElo, aElo, hElo - aElo,
     form(h5), form(a5), form(h10), form(a10),

@@ -985,7 +985,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v6";
+      const modelHealthCacheKey = "api:model-health:v7";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey).catch(() => null);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {
@@ -1036,7 +1036,7 @@ export default {
         const footballBlendWeight = footballArtifact?.blendWeight;
         const footballInferenceReady = Boolean(
           footballArtifactMatchesActive &&
-          Number.isFinite(footballBlendWeight) && footballBlendWeight! >= 0 && footballBlendWeight! <= 1 &&
+          typeof footballBlendWeight === "number" && Number.isFinite(footballBlendWeight) && footballBlendWeight >= 0 && footballBlendWeight <= 1 &&
           footballSmokeProbabilities?.length === 3 &&
           footballSmokeProbabilities.every(value => Number.isFinite(value) && value >= 0) &&
           Math.abs(footballProbabilityTotal - 1) <= 1e-5

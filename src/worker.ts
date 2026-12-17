@@ -16,6 +16,7 @@ import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOve
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
 import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+import { evaluateBookmakerOdds, type OddsMarketInput, type OddsSide, type OddsValueResult } from "./bookmakerOddsEvaluation";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -80,52 +81,8 @@ async function stableOperationId(value: string): Promise<string> {
   const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   return "op_" + hex;
 }
-type OddsSide = "home" | "draw" | "away";
-type OddsMarketInput = { bookmaker: string; market: string; updatedAt: string; provider: string; values: Array<{ label: string; odd: number }> };
-type OddsValueResult = { bookmakerOdds: number; bookmakerName: string; bookmakerMarket: string; bookmakerProbabilityPct: number; valueEdgePct: number; expectedValuePct: number; oddsProvider: string; oddsUpdatedAt: string };
 function normalizeOddsName(value: unknown): string {
   return String(value ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-}
-function resolveOddsSide(label: unknown, home: string, away: string): OddsSide | null {
-  const value = normalizeOddsName(label);
-  const h = normalizeOddsName(home);
-  const a = normalizeOddsName(away);
-  if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
-  // Provider outcome labels must match a complete team name. Substring matching
-  // incorrectly turns score fragments and partial club names into home wins.
-  if (["home", "home team", "1", "1x"].includes(value) || (h.length > 2 && value === h)) return "home";
-  if (["away", "away team", "2", "x2"].includes(value) || (a.length > 2 && value === a)) return "away";
-  return null;
-}
-function evaluateBookmakerOdds(markets: OddsMarketInput[], home: string, away: string, outcome: OddsSide, modelProbabilityPct: number, drawExpected: boolean): OddsValueResult | null {
-  let best: OddsValueResult | null = null;
-  for (const market of markets) {
-    const prices: Partial<Record<OddsSide, number>> = {};
-    for (const value of market.values) {
-      const side = resolveOddsSide(value.label, home, away);
-      if (side && Number.isFinite(value.odd) && value.odd > 1) prices[side] = Math.max(prices[side] ?? 0, value.odd);
-    }
-    if (!prices.home || !prices.away || (drawExpected && !prices.draw) || !prices[outcome]) continue;
-    const sides: OddsSide[] = drawExpected ? ["home", "draw", "away"] : ["home", "away"];
-    const overround = sides.reduce((sum, side) => sum + 1 / (prices[side] as number), 0);
-    if (!Number.isFinite(overround) || overround <= 0) continue;
-    const odd = prices[outcome] as number;
-    const implied = (1 / odd) / overround * 100;
-    const edge = modelProbabilityPct - implied;
-    const expectedValue = (modelProbabilityPct / 100 * odd - 1) * 100;
-    const candidate: OddsValueResult = {
-      bookmakerOdds: Math.round(odd * 1000) / 1000,
-      bookmakerName: market.bookmaker,
-      bookmakerMarket: market.market,
-      bookmakerProbabilityPct: Math.round(implied * 100) / 100,
-      valueEdgePct: Math.round(edge * 100) / 100,
-      expectedValuePct: Math.round(expectedValue * 100) / 100,
-      oddsProvider: market.provider,
-      oddsUpdatedAt: market.updatedAt
-    };
-    if (!best || candidate.bookmakerOdds > best.bookmakerOdds) best = candidate;
-  }
-  return best;
 }
 function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
   const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers as Array<Record<string, unknown>> : [];

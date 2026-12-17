@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { formatPredictionSelection } from "./predictionDisplay";
+import { buildOutcomeTicketGroups } from "./outcomeTickets";
 
 const DB_NAME = "myteck-sport-archive";
 const DB_VERSION = 2;
@@ -11,7 +12,7 @@ export type TicketPick = {
   game:string; competition?:string; gameTimeUtc:string|null; market:string; selection:string;
   modelProbabilityPct:number|null; fairOdds:number|null; bookmakerOdds?:number|null;
   bookmakerName?:string|null; oddsProvider?:string|null; confidence:string; verdict:string;
-  valueEdgePct?:number|null; expectedValuePct?:number|null;
+  valueEdgePct?:number|null; expectedValuePct?:number|null; marketProbabilities?:{home:number;draw:number|null;away:number}|null;
 };
 export type TicketSnapshot = {id:string;name:string;tag:string;description:string;items:TicketPick[]};
 export type PredictionArchive = {
@@ -42,10 +43,12 @@ export function createTicketSnapshots(picks:TicketPick[],period:"today"|"3days"|
  const midnight=new Date();midnight.setHours(24,0,0,0);
  const end=period==="today"?midnight.getTime():now+days*86400000;
  const sorted=picks.filter(p=>{const stamp=p.gameTimeUtc?Date.parse(p.gameTimeUtc):NaN;return Number.isFinite(stamp)&&stamp>=now&&stamp<end&&p.modelProbabilityPct!==null&&p.modelProbabilityPct>0;}).sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0));
+ const outcomeGroups=buildOutcomeTicketGroups(sorted as Parameters<typeof buildOutcomeTicketGroups>[0]);
  const confidenceRank=(value:string)=>value==="bonne"?3:value==="modérée"?2:1;
  // Persist the same four model-derived proposal profiles shown in Pronostic IA.
  // A profile is empty only when the model supplied no valid pick for the period.
  return [
+  ...outcomeGroups.groups,
   {id:"safe",name:"Ticket prudent",tag:"SÉCURITÉ",description:"Choix les mieux évalués par probabilité puis confiance",items:[...sorted].sort((a,b)=>(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
   {id:"balanced",name:"Ticket équilibré",tag:"ÉQUILIBRE",description:"Probabilité, confiance et valeur observée",items:[...sorted].sort((a,b)=>((b.modelProbabilityPct??0)+(b.valueEdgePct??0)*0.25)-((a.modelProbabilityPct??0)+(a.valueEdgePct??0)*0.25)||confidenceRank(b.confidence)-confidenceRank(a.confidence)).slice(0,10)},
   {id:"ambitious",name:"Ticket ambitieux",tag:"AUDACE",description:"Cotes équitables les plus élevées parmi les choix calculés",items:[...sorted].sort((a,b)=>(b.fairOdds??0)-(a.fairOdds??0)||(b.modelProbabilityPct??0)-(a.modelProbabilityPct??0)).slice(0,10)},

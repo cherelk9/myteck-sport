@@ -24,8 +24,8 @@ export function arbitrateFootballProbabilities(
 export function buildPrediction(m:Match,sport:string):Prediction|null{
  const profile=getSportModelProfile(sport);if(!profile)return null;
  // Do not publish probabilities from a model version without a matching reliable holdout.
- // Football keeps its Elo fallback even when boosting has no current validation record.
- // An unvalidated boosting artifact is never allowed to participate in arbitration.
+ // Football requires a version-matched, independently validated CatBoost ensemble.
+ // It never silently falls back to an Elo-only 1X2 forecast.
  if(m.model_validation_ready!==true)return null;
  if(isLiveMatch(m)||isFinishedMatch(m))return null;const st=String(m.status??m.state??m.strStatus??"").toLowerCase();if(/cancel|postpon|abandon|awarded|retired/.test(st))return null;
  const date=String(m.dateEvent??m.date??m.start_time??"").slice(0,10);if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10))return null;

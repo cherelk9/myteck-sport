@@ -461,9 +461,13 @@ export async function settleNeonPredictionFeedback(databaseUrl: string, sport: s
         actual_away_score = f.away_score,
         prediction_result = CASE
           WHEN lower(trim(p.selection)) IN ('home','1') OR lower(trim(p.selection)) = lower(trim(f.home_team))
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.home_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
             OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.home_team)) || '%'
             THEN CASE WHEN f.home_score > f.away_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('away','2') OR lower(trim(p.selection)) = lower(trim(f.away_team))
+            OR regexp_replace(translate(lower(trim(p.selection)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(translate(lower(trim(f.away_team)), 'áàâäãåéèêëíìîïóòôöõúùûüçñýÿ', 'aaaaaaeeeeiiiiooooouuuucnyy'), '[^a-z0-9]+', '', 'g')
             OR lower(trim(p.selection)) LIKE '%' || lower(trim(f.away_team)) || '%'
             THEN CASE WHEN f.away_score > f.home_score THEN 'won' ELSE 'lost' END
           WHEN lower(trim(p.selection)) IN ('draw','tie','x','match nul')

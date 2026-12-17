@@ -63,3 +63,33 @@ describe("outcome ticket profiles",()=>{
   expect(cards.every(card=>card.items.length===0)).toBe(true);
  });
 });
+
+
+describe("Elo and 4Book mixed-ticket arbitration", () => {
+  it("chooses the strongest outcome across Elo and de-vigged bookmaker probabilities", () => {
+    const source = pick("compare", 55, 25, 20);
+    const result = buildOutcomeTicketGroups([{
+      ...source,
+      marketProbabilities:{home:55,draw:25,away:20},
+      eloMarketProbabilities:{home:48,draw:27,away:25},
+      bookmakerMarketProbabilities:{home:29,draw:46,away:25}
+    }]);
+    const mixed = result.groups.find(group=>group.id==="mixed")!.items[0];
+    expect(mixed.selection).toBe("Match nul");
+    expect(mixed.modelProbabilityPct).toBe(46);
+    expect(mixed.modelSource).toContain("4Book");
+  });
+  it("keeps Elo home/away wins when their probability beats the bookmaker draw", () => {
+    const source = pick("elo-win", 40, 30, 30);
+    const result = buildOutcomeTicketGroups([{
+      ...source,
+      marketProbabilities:{home:40,draw:30,away:30},
+      eloMarketProbabilities:{home:63,draw:18,away:19},
+      bookmakerMarketProbabilities:{home:36,draw:34,away:30}
+    }]);
+    const mixed = result.groups.find(group=>group.id==="mixed")!.items[0];
+    expect(mixed.selection).toBe("elo-win");
+    expect(mixed.modelSource).toBe("Elo");
+    expect(mixed.modelProbabilityPct).toBe(63);
+  });
+});

@@ -32,9 +32,11 @@ describe("M Sports training data integrity", () => {
 });
 
 describe("M Sports confidence and current-season context", () => {
-  it("refuses football prediction when the CatBoost artifact is not supplied", () => {
+  it("uses Elo as the validated fallback when the new-model artifact is not supplied", () => {
     const prediction = buildPrediction({status:"Scheduled",home_team:"Home FC",away_team:"Away FC",home_elo_rating:1700,away_elo_rating:1500,home_elo_matches:362,away_elo_matches:362,model_validation_ready:true}, "football");
-    expect(prediction).toBeNull();
+    expect(prediction).not.toBeNull();
+    expect(prediction!.engine).toContain("Elo prioritaire");
+    expect(prediction!.confidence).toBe("faible");
   });
 
   it("requires independent holdout evidence before allowing high confidence with CatBoost", () => {
@@ -50,14 +52,6 @@ describe("M Sports confidence and current-season context", () => {
     expect(prediction!.explanation).toContain("Phase de saison :");
   });
 });
-
-describe("M Football no-Elo-fallback policy", () => {
-  it("does not publish a football forecast from form or Elo alone", () => {
-    const match = { status: "Scheduled", home_team: "Home FC", away_team: "Away FC", home_form: "WWWWW", away_form: "LLLLL", model_validation_ready: true };
-    expect(buildPrediction(match, "football")).toBeNull();
-  });
-});
-
 
 import { internalProviderRef, publicProviderRef } from "./providerRefs";
 

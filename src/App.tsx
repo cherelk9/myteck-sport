@@ -8,7 +8,7 @@ import { clearOfflineAccessGrant, clearOfflineSession, findOfflineAccessGrantEma
 import { buildPrediction } from "./predictions";
 import { getSportModelProfile, SUPPORTED_PREDICTION_SPORTS } from "./mSportsModels";
 import { isFinishedMatch, isLiveMatch, matchStartTimestamp, probabilityBand, probabilityLabel } from "./mSportsIntelligence";
-import { SPORT_CATALOG, TV_SOURCES } from "./sportsCatalog";
+import { SPORT_CATALOG } from "./sportsCatalog";
 
 type Sport = "Tous" | string;
 const sports: Sport[] = ["Tous", ...SPORT_CATALOG.map((sport) => sport.name)];
@@ -17,7 +17,6 @@ const DAILY_AI_SPORTS = SUPPORTED_PREDICTION_SPORTS;
 // AI prediction and daily-analysis selectors only offer registered model
 // sports. Every catalogue discipline remains visible in the general match tracker.
 const LOCAL_PREDICTION_SPORTS = SUPPORTED_PREDICTION_SPORTS;
-const TV_DETAIL_SPORTS = new Set(["football", "basketball", "cricket", "tennis", "baseball", "hockey", "motorsport", "rugby"]);
 type Match = Record<string, unknown>;
 type FootballPrediction = { label:string; home:number; draw:number|null; away:number; favorite:"home"|"draw"|"away"; confidence:"faible"|"modérée"|"bonne"; explanation:string; engine:string; modelId:string; modelName:string; modelVersion:string };
 function footballPredictionKey(home:string,away:string,kickoff:string):string {
@@ -111,7 +110,7 @@ function SidebarIcon({ slug }: { slug: string }) {
   const paths: Record<string, string> = {
     home:"M3 10.5 12 3l9 7.5M5.5 9v11h13V9",spark:"m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z M19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1L19 16z",
     stats:"M4 19V5M4 19h17M8 16v-4M13 16V7M18 16v-7",news:"M5 3h10l4 4v14H5z M14 3v5h5M8 12h8M8 16h8",
-    tv:"M3 6h18v13H3z M8 3l4 3 4-3",football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
+    football:"M12 3 19 7v10l-7 4-7-4V7l7-4z M7 7l10 10M17 7 7 17M12 3v18",
     basketball:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18",
     tennis:"M5 19 19 5M8 5l11 11M5 8l11 11M4 4l16 16",cricket:"M7 3l10 18M5 6l5-3M14 21l5-3",
     rugby:"M4 15C4 8 8 4 15 4c3 0 5 2 5 5 0 7-4 11-11 11-3 0-5-2-5-5z M8 16l8-8",
@@ -393,7 +392,7 @@ async function refreshOfflineAccessGrant(emailInput: string): Promise<boolean> {
 }
 export default function App() {
   const [active, setActive] = useState<Sport>("Tous");
-  const [activePage, setActivePage] = useState<"home" | "sport" | "tv" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
+  const [activePage, setActivePage] = useState<"home" | "sport" | "analysis" | "stats" | "news" | "picks" | "ai-center" | "profile" | "catalog" | "upcoming" | "selections" | "bilan" | "laboratory" | "dialogue" | "pronostic-ia" | "downloads">("home");
   const [selectedCatalogSport, setSelectedCatalogSport] = useState("football");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [upcomingMatches, setUpcomingMatches] = useState<Array<{match:Match;sport:string}>>([]);
@@ -467,16 +466,6 @@ export default function App() {
   const [sportGender, setSportGender] = useState("Tous");
   const [sportAge, setSportAge] = useState("Tous");
   const [sportCompetition, setSportCompetition] = useState("Toutes");
-  const [tvQuery, setTvQuery] = useState("");
-  const [tvMode, setTvMode] = useState<"live" | "replay">("live");
-  const [tvSelectedMatch, setTvSelectedMatch] = useState<Match | null>(null);
-  const [tvDetails, setTvDetails] = useState<unknown>(null);
-  const [tvDetailsLoading, setTvDetailsLoading] = useState(false);
-  const [tvDetailsError, setTvDetailsError] = useState("");
-  const [tvDetailsUpdatedAt, setTvDetailsUpdatedAt] = useState<string | null>(null);
-  const [tvVideos, setTvVideos] = useState<Array<{ id: string; title: string; published: string; embedUrl: string }>>([]);
-  const [tvVideosLoading, setTvVideosLoading] = useState(false);
-  const [tvExpandedVideo, setTvExpandedVideo] = useState<string | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const onlineRef = useRef(navigator.onLine);
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -531,7 +520,7 @@ export default function App() {
   const [picksCompetitionsLoading, setPicksCompetitionsLoading] = useState(false);
   const [picks, setPicks] = useState<Array<{ id:string; game: string; competition?: string; gameTimeUtc: string | null; sport?:string; market: string; selection: string; line: number | null; modelProbabilityPct: number | null; fairOdds: number | null; bookmakerOdds?:number|null; bookmakerName?:string|null; bookmakerMarket?:string|null; bookmakerProbabilityPct?:number|null; valueEdgePct?:number|null; expectedValuePct?:number|null; oddsProvider?:string|null; oddsUpdatedAt?:string|null; valueSignal?:string; confidence: string; verdict: string; leanOnly: boolean; homeTeam?:string; awayTeam?:string; providerFixtureId?:string|null; fixtureProvider?:string; drawExpected?:boolean; modelVersion?:string; modelName?:string; modelId?:string; marketProbabilities?:{home:number;draw:number|null;away:number} }>>([]);
   const currentModelPicks = (sport: string, rows: typeof picks): typeof picks => sport === "football" ? rows.filter(pick => pick.modelVersion === "2.0.0") : rows;
-  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "catboost-v2:" : "") + sport + ":" + league;
+  const getPicksCacheKey = (sport: string, league: string) => "myteck-sport:picks:" + (sport === "football" ? "hybrid-v3:" : "") + sport + ":" + league;
   const picksCacheKeyRef = useRef<string | null>(null);
   const picksLastSuccessRef = useRef<Record<string, number>>({});
   const skipNextPicksLoadRef = useRef(false);
@@ -1034,7 +1023,7 @@ export default function App() {
       } else if (page === "analysis") {
         setActivePage("analysis");
         if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) setAnalysisSport(sport);
-      } else if (page && ["home","catalog","upcoming","tv","ai-center","bilan","laboratory","dialogue","downloads"].includes(page)) {
+      } else if (page && ["home","catalog","upcoming","ai-center","bilan","laboratory","dialogue","downloads"].includes(page)) {
         setActivePage(page as typeof activePage);
       } else if (sport && SPORT_CATALOG.some((item) => item.slug === sport)) {
         const selected = SPORT_CATALOG.find((item) => item.slug === sport)!;
@@ -1413,62 +1402,6 @@ export default function App() {
     // Keep prediction lists stable while users inspect bookmaker markets. Refresh is user-driven.
     return () => { cancelled = true; };
   }, [activePage, picksSport, picksLeague, online]);
-
-  useEffect(() => {
-    if (activePage !== "tv" || !online) return;
-    let cancelled = false;
-    setTvVideosLoading(true);
-    fetch("/api/tv/videos", { cache: "no-store" })
-      .then(async response => {
-        const payload = await response.json() as { videos?: Array<{ id: string; title: string; published: string; embedUrl: string }> };
-        if (!response.ok) throw new Error("Vidéos officielles indisponibles");
-        return payload;
-      })
-      .then(payload => { if (!cancelled) setTvVideos(payload.videos ?? []); })
-      .catch(() => { if (!cancelled) setTvVideos([]); })
-      .finally(() => { if (!cancelled) setTvVideosLoading(false); });
-    return () => { cancelled = true; };
-  }, [activePage, online]);
-
-  useEffect(() => {
-    if (!tvSelectedMatch || !online) { setTvDetails(null); setTvDetailsError(""); setTvDetailsUpdatedAt(null); return; }
-    const id = text(tvSelectedMatch.id ?? tvSelectedMatch.eventId ?? tvSelectedMatch.idEvent ?? tvSelectedMatch.fixture_id, "");
-    const sport = selectedSport;
-    const league = text(tvSelectedMatch.competition_id ?? tvSelectedMatch.league_id ?? tvSelectedMatch.leagueSlug, "");
-    if (!id || !/^[a-z0-9-]{2,80}$/i.test(id)) { setTvDetails(null); setTvDetailsError("L'identifiant de cette rencontre n'est pas reconnu par la source statistique."); setTvDetailsUpdatedAt(null); return; }
-    let cancelled = false;
-    let firstLoad = true;
-    const refreshDetails = async () => {
-      if (firstLoad && !cancelled) { setTvDetailsLoading(true); setTvDetailsError(""); }
-      try {
-        const teams = matchTeams(tvSelectedMatch);
-        const matchDate = text(tvSelectedMatch.start_time ?? tvSelectedMatch.date ?? tvSelectedMatch.dateEvent ?? tvSelectedMatch.date_utc, "").slice(0, 10);
-        const params = new URLSearchParams({
-          sport, id, provider: text(tvSelectedMatch.provider, ""),
-          home: teams.home, away: teams.away, date: matchDate
-        });
-        if (league && /^[a-z0-9.-]{2,80}$/i.test(league)) params.set("league", league);
-        const response = await fetch("/api/match?" + params.toString(), { cache: "no-store" });
-        const payload = await response.json() as Record<string, unknown>;
-        if (!response.ok) throw new Error(text(payload.error, "Détails du match indisponibles"));
-        if (!cancelled) {
-          setTvDetails(payload);
-          setTvDetailsError("");
-          setTvDetailsUpdatedAt(new Date().toISOString());
-        }
-      } catch (error) {
-        if (!cancelled && firstLoad) {
-          setTvDetails(null);
-          setTvDetailsError(error instanceof Error ? error.message : "Impossible de récupérer les statistiques de cette rencontre.");
-        }
-      } finally {
-        firstLoad = false;
-        if (!cancelled) setTvDetailsLoading(false);
-      }
-    };
-    void refreshDetails();
-    return () => { cancelled = true; };
-  }, [tvSelectedMatch, online, selectedSport]);
 
   const standingsRows = useMemo(() => findRows(standingsPayload), [standingsPayload]);
 
@@ -1920,7 +1853,7 @@ export default function App() {
         if (controller.signal.aborted) throw centerError;
         console.warn("Shared match center unavailable; continuing with live providers",centerError);
       }
-      // Always request a fresh CatBoost prediction for a football match opened by the user,
+      // Always request a fresh hybrid football prediction for a match opened by the user,
       // including fixtures that were not part of the precomputed picks batch.
       if (selected.sport === "football") {
         try {
@@ -1938,7 +1871,7 @@ export default function App() {
           }
         } catch (predictionError) {
           if (controller.signal.aborted) throw predictionError;
-          console.warn("On-demand CatBoost prediction unavailable for bookmaker analysis", predictionError);
+          console.warn("On-demand hybrid football prediction unavailable for bookmaker analysis", predictionError);
         }
       }
       if (!params.has("modelProb") && selected.marketProbabilities && selected.marketProbabilities.draw !== null) params.set("modelProb", [selected.marketProbabilities.home,selected.marketProbabilities.draw,selected.marketProbabilities.away].join(","));
@@ -2388,7 +2321,7 @@ export default function App() {
       <header className="topbar">
         <button className="menu-toggle" aria-label="Ouvrir le menu des sports" aria-expanded={sidebarOpen} onClick={() => { if (bookmakerDetailMatch) { closeBookmakerOdds(); setSidebarOpen(true); } else setSidebarOpen((value) => !value); }}>☰</button>
         <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateToPage("home"); }} aria-label="MYTECK SPORT accueil"><img className="brand-logo" src="/icons/myteck-sport-emblem.svg?v=7" alt="" /><span>MYTECK <b>SPORT</b></span></a>
-        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={event => { event.preventDefault(); navigateToPage("home", "#scores"); }}>Scores</a><button onClick={() => navigateToPage("catalog")}>Sports</button><button onClick={() => navigateToPage("picks")}>Pronostics</button><button onClick={() => navigateToPage("stats")}>Statistiques</button><button onClick={() => {navigateToPage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => navigateToPage("news")}>Infos</button><button onClick={() => navigateToPage("analysis")}>M SPORT</button><button onClick={() => { setActive("Tous"); navigateToPage("tv"); }}>SPORT TV</button></nav>
+        <nav className="top-nav" aria-label="Navigation principale"><a href="#scores" onClick={event => { event.preventDefault(); navigateToPage("home", "#scores"); }}>Scores</a><button onClick={() => navigateToPage("catalog")}>Sports</button><button onClick={() => navigateToPage("picks")}>Pronostics</button><button onClick={() => navigateToPage("stats")}>Statistiques</button><button onClick={() => {navigateToPage("ai-center");setAiCenterTab("stats");}}>M Statistics</button><button onClick={() => navigateToPage("news")}>Infos</button><button onClick={() => navigateToPage("analysis")}>M SPORT</button></nav>
         <div className="topbar-tools">
           <span className={"profile-presence " + (online ? "is-online" : "is-offline")} title={online ? "Connecté à Internet" : "Hors connexion"} aria-label={online ? "En ligne" : "Hors ligne"}></span>
           <button className={notificationsOpen ? "notification-bell active" : "notification-bell"} aria-label="Ouvrir les notifications" aria-expanded={notificationsOpen} onClick={() => {setNotificationsOpen(value=>!value);setDownloadMenuOpen(false);}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{notifications.some((item) => !item.read) && <i>{notifications.filter((item) => !item.read).length > 99 ? "99+" : notifications.filter((item) => !item.read).length}</i>}</button>
@@ -2417,13 +2350,12 @@ export default function App() {
           || (activePage === "picks" && picksLoading && picks.length === 0 && marketMatches.length === 0)
           || (activePage === "news" && newsLoading && newsArticles.length === 0)
           || (activePage === "stats" && standingsLoading && !standingsPayload)
-          || (activePage === "tv" && tvDetailsLoading)
+         
           || (activePage === "analysis" && dailyAnalysisLoading && !dailyAnalysis);
         if (!waiting) return null;
         const label = activePage === "picks" ? "Analyse des rencontres et probabilités…"
           : activePage === "news" ? "Actualisation des informations sportives…"
           : activePage === "stats" ? "Chargement des statistiques…"
-          : activePage === "tv" ? "Préparation du centre de match…"
           : activePage === "analysis" ? "M Hello prépare la réponse…"
           : "Synchronisation des rencontres…";
         return <div className="page-loading-overlay" role="status" aria-live="polite"><div className="page-loading-card"><span className="football-loader" aria-hidden="true">⚽</span><b>{label}</b><small>MYTECK SPORT · Chargement</small></div></div>;
@@ -2481,8 +2413,6 @@ export default function App() {
         <button className={activePage === "catalog" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { navigateToPage("catalog"); }}><span className="drawer-icon"><SidebarIcon slug="football" /></span><div><b>Explorer les sports</b><small>Choisir parmi 20 disciplines</small></div></button>
         <p className="sidebar-group-label">SPORTS · 20 DISCIPLINES</p>
         {["Sports collectifs","Sports de raquette","Sports de combat","Sports individuels","Sports mécaniques","E-sport"].map((group) => <div className="sidebar-group" key={group}><span>{group}</span>{SPORT_CATALOG.filter((sport) => sport.group === group).map((sport) => <button key={sport.slug} className={activePage === "sport" && selectedCatalogSport === sport.slug ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setSelectedCatalogSport(sport.slug); navigateToPage("sport"); setActive(sport.slug in sportKeys ? (sport.name as Sport) : "Tous"); setSportGender("Tous"); setSportAge("Tous"); setSportCompetition("Toutes"); setSidebarOpen(false); }}><span className="drawer-icon"><SidebarIcon slug={sport.slug} /></span><div><b>{sport.name}</b><small>{sport.description}</small></div><em>{sport.supported ? "LIVE" : "AGENDA"}</em></button>)}</div>)}
-        <p className="sidebar-group-label">DIRECT & MÉDIAS</p>
-        <button className={activePage === "tv" ? "sidebar-link selected" : "sidebar-link"} onClick={() => { setActive("Tous"); navigateToPage("tv"); }}><span className="drawer-icon"><SidebarIcon slug="tv" /></span><div><b>SPORT TV</b><small>Diffuseurs et plateformes officielles</small></div></button>
         <div className="sidebar-foot">MYTECK SPORT <span>Multisport · Gratuit</span></div>
       </aside>
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
@@ -2860,32 +2790,6 @@ export default function App() {
           <small className="m-sport-chat-quota">M Hello reste disponible grâce à une continuité automatique du service. La conversation conserve son contexte lorsque le traitement change de moteur.</small>
         </section>
         <div className="analysis-data-note">Les rencontres et résultats sont actualisés selon la disponibilité des compétitions. Les analyses quotidiennes sont publiées uniquement lorsque les informations sont suffisamment fiables. Le direct et les alertes sont proposés pour les disciplines disposant de données actualisées.</div>
-      </section>}
-      {activePage === "tv" && <section className="tv-page section">
-        <div className="tv-hero"><div className="eyebrow">MYTECK SPORT · LECTEUR VIDÉO INTÉGRÉ</div><h1>SPORT <span>TV</span></h1><p>Les vidéos des diffuseurs officiels se chargent directement ici. Agrandis le lecteur et retrouve les informations sportives en dessous.</p><div className="tv-status">● CONTENUS OFFICIELS · LECTURE INTÉGRÉE</div></div>
-        <div className="tv-mode-switch"><button className={tvMode==="live"?"active":""} onClick={()=>{setTvMode("live");setTvSelectedMatch(null);}}>● Direct & suivi</button><button className={tvMode==="replay"?"active":""} onClick={()=>{setTvMode("replay");setTvSelectedMatch(null);}}>↺ Vidéos officielles</button></div>
-        {tvMode==="live" && <div className="tv-live-board">
-          <div className="tv-toolbar"><div><div className="eyebrow">SUIVI EN DIRECT</div><h2>Rencontres en cours</h2></div><span>{shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).length} rencontre(s)</span></div>
-          {shown.filter(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))).map(({match,key,sportLabel})=><article className="tv-live-match" key={key}><div><small>{text(match.competition ?? match.league,sportLabel)} · {matchStatus(match)}</small><b>{matchTeams(match).home} <span>{matchScore(match)}</span> {matchTeams(match).away}</b></div><button disabled={!TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "")} title={TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Ouvrir les statistiques détaillées en direct" : "La source gratuite ne fournit pas encore les détails live pour cette discipline"} onClick={()=>{const slug=sportKeys[sportLabel]||"";if(!TV_DETAIL_SPORTS.has(slug))return;setTvDetails(null);setTvDetailsError("");setTvDetailsUpdatedAt(null);setTvSelectedMatch(match);setSelectedSport(slug);}}>{TV_DETAIL_SPORTS.has(sportKeys[sportLabel] || "") ? "Voir les statistiques ↓" : "Statistiques non disponibles"}</button></article>)}
-          {!shown.some(({match})=>/live|in progress|1st half|2nd half|q[1-4]|period|en cours|mi-temps/i.test(matchStatus(match))) && <div className="empty-state">Aucune rencontre en direct n'est signalée par les flux sportifs pour le moment.</div>}
-          {tvSelectedMatch && <div className="tv-tactical-screen">
-            <div className="tv-tactical-head"><div><div className="eyebrow">STATISTIQUES EN DIRECT · ACTUALISATION AUTOMATIQUE</div><h3>{matchTeams(tvSelectedMatch).home} – {matchTeams(tvSelectedMatch).away}</h3></div><button onClick={()=>setTvSelectedMatch(null)}>Fermer ×</button></div>
-            <div className="tv-scoreboard"><b>{matchTeams(tvSelectedMatch).home}</b><strong>{matchScore(tvSelectedMatch)}</strong><b>{matchTeams(tvSelectedMatch).away}</b><small>{matchStatus(tvSelectedMatch)} · {matchTime(tvSelectedMatch)}</small></div>
-            <div className="tv-live-stats"><div className="tv-stats-heading"><b>Comparatif des équipes</b><small>{tvDetailsLoading?"Chargement…":tvDetailsUpdatedAt?"Mis à jour à "+new Date(tvDetailsUpdatedAt).toLocaleTimeString("fr-FR"):"En attente des données"}</small></div>
-              {extractMatchStatistics(tvDetails).length>0 ? extractMatchStatistics(tvDetails).map((stat,index)=><div className="tv-stat-row" key={stat.label+"-"+index}><span>{stat.home}</span><div><b>{stat.label}</b></div><span>{stat.away}</span></div>)
-              : <p className="tv-no-stats">{tvDetailsLoading?"Récupération des statistiques officielles…":tvDetailsError||"La source n'a transmis aucune statistique chiffrée pour cette rencontre à cet instant. Le score n'est pas remplacé par des estimations."}</p>}
-            </div>
-            <div className="tv-event-feed"><b>Actions et chronologie du match</b>{extractMatchEvents(tvDetails).length>0?extractMatchEvents(tvDetails).map((event,index)=><p key={index}>{rowField(event,["minute","time","elapsed","clock"],"•")} · {rowField(event,["type","event","detail","description","name","text"],"Événement communiqué par la source")}</p>):<p>Aucune action détaillée n'a été transmise pour le moment.</p>}</div>
-            <div className="tv-stats-attribution">Actualisation automatique toutes les 60 secondes. Les statistiques affichées dépendent des données disponibles pour cette rencontre.</div>
-          </div>}
-          <div className="tv-player-note"><b>Lecteur de direct</b><p>Aucun flux vidéo en direct intégrable et autorisé n'a encore été identifié pour cette rencontre. Les scores et statistiques restent accessibles ici ; les vidéos officielles disponibles sont proposées dans l'onglet « Vidéos officielles ».</p></div>
-        </div>}
-        {tvMode==="replay" && <div className="tv-replay-board"><div className="eyebrow">LECTEUR OFFICIEL INTÉGRÉ</div><h2>Vidéos sportives récentes</h2><p>Les aperçus sont chargés depuis la chaîne officielle World Athletics. Ils ne sont pas présentés comme des directs.</p></div>}
-        <div className="tv-toolbar"><div><div className="eyebrow">LECTURE DANS MYTECK SPORT</div><h2>{tvMode==="live"?"Aperçus vidéo disponibles":"Bibliothèque vidéo officielle"}</h2></div><span>{tvVideos.length} vidéo(s)</span></div>
-        {tvVideosLoading && <div className="empty-state">Chargement des vidéos officielles…</div>}
-        {!tvVideosLoading && tvVideos.length===0 && <div className="empty-state">Aucune vidéo officielle intégrable n'est disponible pour le moment. Réessaie lorsque la source sera accessible.</div>}
-        <div className="tv-grid">{tvVideos.map((video,index)=><article className="tv-card" key={video.id} style={{overflow:"hidden"}}><div style={{position:"relative",width:"100%",aspectRatio:"16 / 9",background:"#07111f",borderRadius:14,overflow:"hidden"}}><iframe title={video.title} src={tvMode==="live"&&index===0?video.embedUrl.replace("autoplay=0","autoplay=1&mute=1"):video.embedUrl} loading={index===0?"eager":"lazy"} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" style={{width:"100%",height:"100%",border:0}} /></div><div className="eyebrow">WORLD ATHLETICS · SOURCE OFFICIELLE</div><h3>{video.title}</h3><span>{video.published ? new Date(video.published).toLocaleDateString("fr-FR") : "Vidéo officielle"}</span><button onClick={()=>setTvExpandedVideo(tvExpandedVideo===video.id?null:video.id)} style={{marginTop:12}}>{tvExpandedVideo===video.id?"Réduire le lecteur":"Agrandir le lecteur ⛶"}</button>{tvExpandedVideo===video.id&&<div style={{position:"fixed",inset:0,zIndex:1000,background:"rgba(0,0,0,.94)",display:"grid",placeItems:"center",padding:12}} onClick={()=>setTvExpandedVideo(null)}><div style={{width:"min(1100px,100%)",aspectRatio:"16 / 9",position:"relative"}} onClick={event=>event.stopPropagation()}><button onClick={()=>setTvExpandedVideo(null)} style={{position:"absolute",right:0,top:-42,zIndex:2}}>Fermer ×</button><iframe title={video.title+" · plein écran"} src={video.embedUrl.replace("autoplay=0","autoplay=1")} allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen style={{width:"100%",height:"100%",border:0}} /></div></div>}</article>)}</div>
-        <div className="tv-legal-note"><b>Transparence</b><p>Les vidéos sont intégrées depuis une chaîne officielle et restent soumises à sa disponibilité géographique et à ses paramètres d'intégration. Cette source propose des vidéos et replays, pas nécessairement un direct. Les statistiques sous les matchs proviennent des flux sportifs connectés.</p></div>
       </section>}
       <section className="hero" style={{ display: activePage === "home" ? undefined : "none" }}>
         <div className="hero-copy">

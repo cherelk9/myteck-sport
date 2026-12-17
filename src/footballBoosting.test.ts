@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, predictFootballBoosting, type FootballBoostingArtifact } from "./footballBoosting";
+import { arbitrateFootballProbabilities } from "./predictions";
 
 describe("CatBoost football inference", () => {
   it("evaluates oblivious-tree leaves and returns normalized away/draw/home probabilities", () => {
@@ -19,7 +20,7 @@ describe("CatBoost football inference", () => {
       classLogitBias: [0, 0, 0],
       blendWeight: 1
     };
-    const probabilities = predictFootballBoosting(artifact, features, [0.34, 0.32, 0.34]);
+    const probabilities = predictFootballBoosting(artifact, features);
     expect(probabilities).not.toBeNull();
     expect(probabilities).toHaveLength(3);
     expect(probabilities!.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
@@ -50,8 +51,8 @@ describe("CatBoost football inference", () => {
       schemaVersion: 1, modelFamily: "catboost-oblivious-ensemble", trainedAt: "",
       featureNames: ["only-one"], models: [], classLogitBias: [0, 0, 0], blendWeight: 1
     };
-    expect(predictFootballBoosting(artifact, [1], [0.3, 0.3, 0.4])).toBeNull();
-    expect(predictFootballBoosting(null, null, [0.3, 0.3, 0.4])).toBeNull();
+    expect(predictFootballBoosting(artifact, [1])).toBeNull();
+    expect(predictFootballBoosting(null, null)).toBeNull();
   });
 
   it("rejects same-length but misordered features, invalid blend metadata and unsupported splits", () => {
@@ -61,10 +62,10 @@ describe("CatBoost football inference", () => {
       models: [{ oblivious_trees: [{ splits: [{ float_feature_index: 0, border: 0.5 }], leaf_values: [0, 0, 0, 0, 0, 0] }] }],
       classLogitBias: [0, 0, 0], blendWeight: 1
     };
-    expect(predictFootballBoosting({ ...valid, featureNames: [...valid.featureNames].reverse() }, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
-    expect(predictFootballBoosting({ ...valid, blendWeight: Number.NaN }, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
+    expect(predictFootballBoosting({ ...valid, featureNames: [...valid.featureNames].reverse() }, Array(32).fill(0))).toBeNull();
+    expect(predictFootballBoosting({ ...valid, classLogitBias: [Number.NaN, 0, 0] }, Array(32).fill(0))).toBeNull();
     const badSplit = { ...valid, models: [{ oblivious_trees: [{ splits: [{ float_feature_index: 99, border: 0.5 }], leaf_values: [0, 0, 0, 0, 0, 0] }] }] };
-    expect(predictFootballBoosting(badSplit, Array(32).fill(0), [0.3, 0.3, 0.4])).toBeNull();
+    expect(predictFootballBoosting(badSplit, Array(32).fill(0))).toBeNull();
   });
 });
 
@@ -93,5 +94,32 @@ describe("indexed football history for prediction batches", () => {
     expect(coldStart![12]).toBe(0);
     expect(coldStart![13]).toBe(7);
     expect(coldStart![14]).toBe(7);
+  });
+});
+
+describe("football Elo / new-model arbitration", () => {
+  it("gives the new model priority when it selects a draw", () => {
+    const result = arbitrateFootballProbabilities([0.62, 0.12, 0.26], [0.28, 0.48, 0.24]);
+    expect(result.source).toBe("new-model");
+    expect(result.probabilities).toEqual([0.28, 0.48, 0.24]);
+  });
+  it("keeps Elo when both models select the same side", () => {
+    const result = arbitrateFootballProbabilities([0.62, 0.18, 0.20], [0.52, 0.28, 0.20]);
+    expect(result.source).toBe("elo");
+    expect(result.probabilities).toEqual([0.62, 0.18, 0.20]);
+  });
+  it("keeps Elo when the new model opposes its home/away winner", () => {
+    const result = arbitrateFootballProbabilities([0.64, 0.16, 0.20], [0.18, 0.24, 0.58]);
+    expect(result.source).toBe("elo");
+    expect(result.probabilities).toEqual([0.64, 0.16, 0.20]);
+  });
+  it("uses the new model's side if Elo itself selects a draw", () => {
+    const result = arbitrateFootballProbabilities([0.25, 0.52, 0.23], [0.58, 0.22, 0.20]);
+    expect(result.source).toBe("new-model");
+    expect(result.probabilities).toEqual([0.58, 0.22, 0.20]);
+  });
+  it("falls back to Elo if the new model is unavailable", () => {
+    const result = arbitrateFootballProbabilities([0.6, 0.2, 0.2], null);
+    expect(result.source).toBe("elo");
   });
 });

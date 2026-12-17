@@ -197,30 +197,23 @@ function predictOne(model: CatBoostJsonModel, features: number[]): number[] | nu
 /** Output order is [away, draw, home], matching the Python training labels. */
 export function predictFootballBoosting(
   artifact: FootballBoostingArtifact | null,
-  features: number[] | null,
-  eloProbabilities: number[]
+  features: number[] | null
 ): number[] | null {
-  if (!artifact || !Array.isArray(features) || !Array.isArray(artifact.featureNames) || !Array.isArray(artifact.models) || !Array.isArray(eloProbabilities) || artifact.schemaVersion !== 1 ||
+  if (!artifact || !Array.isArray(features) || !Array.isArray(artifact.featureNames) || !Array.isArray(artifact.models) || artifact.schemaVersion !== 1 ||
     artifact.modelFamily !== "catboost-oblivious-ensemble" ||
     features.length !== FOOTBALL_BOOSTING_FEATURES.length ||
     artifact.featureNames.length !== FOOTBALL_BOOSTING_FEATURES.length ||
     !FOOTBALL_BOOSTING_FEATURES.every((name, index) => artifact.featureNames[index] === name) ||
-    artifact.models.length === 0 || eloProbabilities.length !== 3 ||
-    !Number.isFinite(Number(artifact.blendWeight)) ||
+    artifact.models.length === 0 ||
     !Array.isArray(artifact.classLogitBias) || artifact.classLogitBias.length !== 3 ||
-    artifact.classLogitBias.some(value => !Number.isFinite(Number(value))) ||
-    eloProbabilities.some(value => !Number.isFinite(value) || value < 0) ||
-    Math.abs(eloProbabilities.reduce((sum, value) => sum + value, 0) - 1) > 1e-5) return null;
+    artifact.classLogitBias.some(value => !Number.isFinite(Number(value)))) return null;
   const memberProbabilities = artifact.models.map(model => predictOne(model, features));
   if (memberProbabilities.some(value => value === null)) return null;
   const boosted = [0, 1, 2].map(index =>
     mean(memberProbabilities.map(value => value![index]), 0)
   );
-  const weight = Math.max(0, Math.min(1, Number(artifact.blendWeight)));
-  const blended = boosted.map((value, index) =>
-    value * weight + eloProbabilities[index] * (1 - weight)
-  );
-  const logit = blended.map((value, index) =>
+  // Keep CatBoost independent at probability level. Elo is arbitrated separately.
+  const logit = boosted.map((value, index) =>
     Math.log(Math.max(1e-9, value)) + Number(artifact.classLogitBias[index] ?? 0)
   );
   return softmax(logit);

@@ -34,30 +34,37 @@ describe("M Football production inference", () => {
     football_boosting_probabilities: [0.2, 0.3, 0.5]
   };
 
-  it("uses the calibrated CatBoost 1X2 probabilities without Elo or weather recalibration", () => {
+  it("uses Elo for a side outcome and keeps probabilities normalized", () => {
     const prediction = buildPrediction({
       ...base,
       weather: { precipitationMm: 90, windKph: 100, temperatureC: -5, humidityPct: 100 }
     }, "football");
     expect(prediction).not.toBeNull();
-    expect(prediction).toMatchObject({ home: 50, draw: 30, away: 20, modelVersion: "2.0.0" });
-    expect(prediction!.engine).toContain("CatBoost");
+    expect(prediction!.home + (prediction!.draw ?? 0) + prediction!.away).toBe(100);
+    expect(prediction!.engine).toContain("Elo prioritaire");
+    expect(prediction!.modelVersion).toBe("2.0.0");
   });
 
-  it("refuses to silently fall back to Elo when the CatBoost artifact is missing", () => {
-    expect(buildPrediction({ ...base, football_boosting_probabilities: undefined }, "football")).toBeNull();
-    expect(buildPrediction({ ...base, football_model_version: "m-football 1.1.2" }, "football")).toBeNull();
+  it("falls back to validated Elo when the new-model artifact is missing or version-mismatched", () => {
+    const missing = buildPrediction({ ...base, football_boosting_probabilities: undefined }, "football");
+    const mismatched = buildPrediction({ ...base, football_model_version: "m-football 1.1.2" }, "football");
+    expect(missing).not.toBeNull();
+    expect(mismatched).not.toBeNull();
+    expect(missing!.engine).toContain("Elo prioritaire");
+    expect(mismatched!.engine).toContain("Elo prioritaire");
   });
 
-  it("does not let legacy form or rating changes override the CatBoost output", () => {
-    const first = buildPrediction({ ...base, home_form: "WWWWW", away_form: "LLLLL" }, "football");
-    const second = buildPrediction({
-      ...base, home_form: "LLLLL", away_form: "WWWWW",
-      home_elo_rating: 1900, away_elo_rating: 1200
-    }, "football");
+  it("lets the new model override Elo when it selects a draw", () => {
+    const drawModel = { ...base, football_boosting_probabilities: [0.2, 0.6, 0.2] };
+    const first = buildPrediction({ ...drawModel, home_elo_rating: 1600, away_elo_rating: 1550 }, "football");
+    const second = buildPrediction({ ...drawModel, home_elo_rating: 1900, away_elo_rating: 1200 }, "football");
     expect(first).not.toBeNull();
     expect(second).not.toBeNull();
-    expect([first!.home, first!.draw, first!.away]).toEqual([second!.home, second!.draw, second!.away]);
+    expect(first!.favorite).toBe("draw");
+    expect(second!.favorite).toBe("draw");
+    expect([first!.home, first!.draw, first!.away]).toEqual([20, 60, 20]);
+    expect([second!.home, second!.draw, second!.away]).toEqual([20, 60, 20]);
+    expect(first!.engine).toContain("Nouveau modèle prioritaire");
   });
 
   it("keeps non-football sport models independent from the football CatBoost requirement", () => {

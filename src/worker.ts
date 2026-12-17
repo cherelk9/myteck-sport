@@ -1011,6 +1011,23 @@ export default {
           Math.abs(footballProbabilityTotal - 1) <= 1e-5
         );
         const footballFeatureInference = await checkFootballFeatureInference(env, footballArtifact);
+        // Exercise the temporary Poisson-Dixon-Coles path independently of Neon/CatBoost.
+        const fallbackSmokePrediction = buildPrediction({
+          sport: "football", status: "scheduled",
+          start_time: new Date(Date.now() + 86400000).toISOString(),
+          home_team: "MyTeck Fallback Home", away_team: "MyTeck Fallback Away",
+          model_validation_ready: false,
+          home_venue_goals_for_10: 1.45, home_venue_goals_against_10: 1.15,
+          away_venue_goals_for_10: 1.15, away_venue_goals_against_10: 1.45
+        }, "football");
+        const footballFallback = {
+          ready: Boolean(fallbackSmokePrediction?.modelId === "m-football-poisson-fallback" &&
+            fallbackSmokePrediction.modelVersion === "poisson-fallback-1.0.0" &&
+            fallbackSmokePrediction.engine.includes("Poisson-Dixon-Coles")),
+          modelFamily: "poisson-dixon-coles",
+          modelVersion: "poisson-fallback-1.0.0",
+          confidence: fallbackSmokePrediction?.confidence ?? null
+        };
         const footballInference = {
           ready: footballInferenceReady,
           artifactMatchesActive: footballArtifactMatchesActive,
@@ -1022,9 +1039,9 @@ export default {
           featureCount: footballArtifact?.featureNames?.length ?? 0,
           ensembleMembers: footballArtifact?.models?.length ?? 0
         };
-        const modelHealthStatus = footballInferenceReady && footballFeatureInference.ready ? "ok" : "degraded";
+        const modelHealthStatus = footballInferenceReady && footballFeatureInference.ready ? "ok" : footballFallback.ready ? "degraded_fallback_active" : "degraded";
         const modelHealthCacheSeconds = footballInferenceReady ? 300 : 30;
-        const body = JSON.stringify({status:modelHealthStatus,models,footballInference,generatedAt:new Date().toISOString()});
+        const body = JSON.stringify({status:modelHealthStatus,models,footballInference,footballFallback,generatedAt:new Date().toISOString()});
         await cachePut(env, modelHealthCacheKey, body, { expirationTtl: modelHealthCacheSeconds }).catch(() => undefined);
         return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age="+modelHealthCacheSeconds} });
       } catch (error) {

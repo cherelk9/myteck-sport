@@ -45,7 +45,9 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
     )
     INSERT INTO sport_notifications (id,sport,event_key,kind,title,message,target_url,created_at)
     SELECT ${payload.id},${payload.sport},${payload.eventKey},${payload.kind},${payload.title},${payload.message},${payload.targetUrl},${record.createdAt}::text
-    FROM receipt ON CONFLICT (event_key) DO NOTHING`;
+    FROM receipt
+    WHERE NOT EXISTS (SELECT 1 FROM notification_tombstones WHERE event_key = ${payload.eventKey})
+    ON CONFLICT (event_key) DO NOTHING`;
     const receipts = await sql`SELECT payload_sha256 FROM database_sync_receipts WHERE operation_id=${record.operationId} LIMIT 1` as unknown as Array<{payload_sha256:string}>;
     if (!receipts.length || String(receipts[0].payload_sha256) !== payloadHash) throw new Error("Notification insert receipt hash mismatch");
     return;

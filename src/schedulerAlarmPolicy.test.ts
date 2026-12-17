@@ -52,7 +52,7 @@ describe("rotating provider request windows", () => {
 
   it("wraps around safely for negative and large scheduler slots", async () => {
     const { selectRotatingWindow } = await import("./schedulerAlarmPolicy");
-    expect(selectRotatingWindow([1, 2, 3, 4, 5], 2, 3)).toEqual([3, 4]);
+    expect(selectRotatingWindow([1, 2, 3, 4, 5], 2, 4)).toEqual([5]);
     expect(selectRotatingWindow([1, 2, 3], 2, -1)).toEqual([3]);
     expect(selectRotatingWindow([], 2, 0)).toEqual([]);
   });

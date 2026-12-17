@@ -17,6 +17,8 @@ export type OddsValueResult = {
   oddsUpdatedAt: string;
 };
 
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+
 function normalize(value: unknown): string {
   return String(value ?? "").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -37,9 +39,13 @@ export function resolveOddsSide(label: unknown, home: string, away: string): Odd
   const h = normalize(home);
   const a = normalize(away);
   if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
-  if (["home", "home team", "1"].includes(value) || (h.length > 2 && value === h)) return "home";
-  if (["away", "away team", "2"].includes(value) || (a.length > 2 && value === a)) return "away";
-  return null;
+  if (["home", "home team", "home win", "1", "w1"].includes(value)) return "home";
+  if (["away", "away team", "away win", "2", "w2"].includes(value)) return "away";
+  const matchesHome = h.length > 2 && oddsTeamNamesMatch(label, home);
+  const matchesAway = a.length > 2 && oddsTeamNamesMatch(label, away);
+  // Ambiguous aliases must never be assigned to either side.
+  if (matchesHome === matchesAway) return null;
+  return matchesHome ? "home" : "away";
 }
 
 export function evaluateBookmakerOdds(

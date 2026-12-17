@@ -170,7 +170,8 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
     pdf.setDrawColor(...line);pdf.setLineWidth(.12);pdf.line(x+pad,cy+row.h,x+w-pad,cy+row.h);
     cy+=row.h;completed++;if(total)onProgress(Math.min(88,Math.round(12+completed/total*72)));
    });
-   const hasReal=ticket.items.length>0&&ticket.items.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1);
+   const bookmakerNames=new Set(ticket.items.map(p=>String(p.bookmakerName??p.oddsProvider??"").normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").trim().toLowerCase()).filter(Boolean));
+    const hasReal=ticket.items.length>0&&ticket.items.every(p=>p.bookmakerOdds!=null&&p.bookmakerOdds>1)&&bookmakerNames.size===1;
    const combined=ticket.items.reduce((sum,p)=>sum*(Number(hasReal?p.bookmakerOdds:p.fairOdds)>0?Number(hasReal?p.bookmakerOdds:p.fairOdds):1),1);
    pdf.setFillColor(...soft);pdf.roundedRect(x+pad,top+h-11,w-2*pad,7.5,1,1,"F");
    pdf.setFont("helvetica","bold");pdf.setFontSize(4.1);pdf.setTextColor(...muted);pdf.text(hasReal?"COTE BOOKMAKER":"COTE JUSTE",x+pad+1.5,top+h-7.8);

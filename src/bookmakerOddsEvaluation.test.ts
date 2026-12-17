@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
+import { bookmakerConsensusProbabilities, collectBookmakerOutcomeOdds, evaluateBookmakerOdds, isFullTimeResultMarket, resolveOddsSide } from "./bookmakerOddsEvaluation";
 
 const market = (name: string, values: Array<{label:string;odd:number}>) => ({
   bookmaker: "Test bookmaker", market: name, updatedAt: "2026-12-17T09:00:00Z", provider: "test", values

@@ -26,3 +26,14 @@ export function isKVDailyWriteLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
   return message.toLowerCase().includes("kv put() limit exceeded for the day") || /daily write limit/i.test(message);
 }
+
+ 
+/** Select one deterministic slice of a catalogue so large provider fan-outs are spread across scheduler cycles. */
+export function selectRotatingWindow<T>(items: readonly T[], windowSize: number, slot: number): T[] {
+  if (!items.length || !Number.isFinite(windowSize) || windowSize < 1) return [];
+  const size = Math.max(1, Math.floor(windowSize));
+  const windows = Math.ceil(items.length / size);
+  const normalizedSlot = ((Math.floor(Number.isFinite(slot) ? slot : 0) % windows) + windows) % windows;
+  const start = normalizedSlot * size;
+  return items.slice(start, start + size);
+}

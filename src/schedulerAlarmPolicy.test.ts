@@ -39,3 +39,21 @@ describe("KV daily write-quota detection", () => {
     expect(isKVDailyWriteLimitError(new Error("KV namespace not found"))).toBe(false);
   });
 });
+
+ 
+describe("rotating provider request windows", () => {
+  it("covers the full catalogue in bounded non-overlapping slices", async () => {
+    const { selectRotatingWindow } = await import("./schedulerAlarmPolicy");
+    const items = Array.from({ length: 26 }, (_, index) => index);
+    const slices = [0, 1, 2].map(slot => selectRotatingWindow(items, 9, slot));
+    expect(slices.map(slice => slice.length)).toEqual([9, 9, 8]);
+    expect(new Set(slices.flat()).size).toBe(26);
+  });
+
+  it("wraps around safely for negative and large scheduler slots", async () => {
+    const { selectRotatingWindow } = await import("./schedulerAlarmPolicy");
+    expect(selectRotatingWindow([1, 2, 3, 4, 5], 2, 5)).toEqual([5]);
+    expect(selectRotatingWindow([1, 2, 3], 2, -1)).toEqual([3]);
+    expect(selectRotatingWindow([], 2, 0)).toEqual([]);
+  });
+});

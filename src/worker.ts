@@ -8,7 +8,8 @@ import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning
 import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
-import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer } from "./schedulerAlarmPolicy";
+import { ensureNearTermSchedulerAlarm, isD1DailyReadLimitError, isKVDailyWriteLimitError, nextUtcMidnightWithBuffer, selectRotatingWindow } from "./schedulerAlarmPolicy";
+import { normalizeNotificationIds, NOTIFICATION_TOMBSTONE_REASONS } from "./notificationPolicy";
 import { loadTeamRatingsFromNeon, mirrorModelSnapshotToNeon } from "./neonModelStore";
 import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredictions } from "./neonPredictionStore";
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
@@ -2264,10 +2265,10 @@ export default {
         const id = (url.searchParams.get("id") || "").trim();
         if (id && !/^[a-f0-9-]{16,64}$/i.test(id)) return Response.json({ error: "Identifiant de notification invalide." }, { status: 400, headers: JSON_HEADERS });
         if (!env.NEON_DATABASE_URL) {
-          if (id) await tombstoneSportNotificationIds(env, [id], "user_deleted");
+          if (id) await tombstoneSportNotificationIds(env, [id], NOTIFICATION_TOMBSTONE_REASONS.userDelete);
           else {
             const rows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
-            await tombstoneSportNotificationIds(env, (rows.results ?? []).map(row => row.id), "user_deleted");
+            await tombstoneSportNotificationIds(env, (rows.results ?? []).map(row => row.id), NOTIFICATION_TOMBSTONE_REASONS.userDelete);
           }
           const result = id
             ? await env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id).run()
@@ -2277,7 +2278,7 @@ export default {
         const sql = neon(env.NEON_DATABASE_URL);
         if (id) {
           try {
-            await tombstoneSportNotificationIds(env, [id], "user_deleted");
+            await tombstoneSportNotificationIds(env, [id], NOTIFICATION_TOMBSTONE_REASONS.userDelete);
             const deleted = await sql`DELETE FROM sport_notifications WHERE id = ${id} RETURNING id`;
             const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
             try { await mutation.run(); } catch (mirrorError) {
@@ -2289,7 +2290,7 @@ export default {
             return Response.json({ deleted: deleted.length, id }, { headers: JSON_HEADERS });
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
-            await tombstoneSportNotificationIds(env, [id], "user_deleted", false);
+            await tombstoneSportNotificationIds(env, [id], NOTIFICATION_TOMBSTONE_REASONS.userDelete, false);
             const mutation = env.DB.prepare("DELETE FROM sport_notifications WHERE id = ?").bind(id);
             await appendFallbackWrite(env.DB as unknown as D1FailoverDatabase, mutation as unknown as D1FailoverStatement, {
               operationId: await stableOperationId("sport_notifications|delete|" + id), entity: "sport_notifications", rowKey: id, operation: "delete", payload: { id }
@@ -2298,6 +2299,16 @@ export default {
           }
         }
         const d1Ids: string[] = [];
+        if (!(await isD1DailyQuotaPaused(env))) {
+          try {
+            const localRows = await env.DB.prepare("SELECT id FROM sport_notifications").all<{id:string}>();
+            d1Ids.push(...normalizeNotificationIds((localRows.results ?? []).map(row => row.id)));
+          } catch (localReadError) {
+            if (!(await pauseD1ForDailyReadQuota(env, localReadError))) {
+              console.warn("D1 notification IDs unavailable during bulk clear", String(localReadError));
+            }
+          }
+        }
         const d1MutationsFor = (ids: string[]) => {
           const mutations: D1PreparedStatement[] = [];
           for (let offset = 0; offset < ids.length; offset += 100) {
@@ -2308,9 +2319,9 @@ export default {
         };
         try {
           const neonRows = await sql`SELECT id FROM sport_notifications` as unknown as Array<{id:string}>;
-          const ids = [...new Set([...d1Ids, ...neonRows.map(row => row.id)])].sort();
+          const ids = normalizeNotificationIds([...d1Ids, ...neonRows.map(row => row.id)]);
           if (!ids.length) return Response.json({ deleted: 0, all: true }, { headers: JSON_HEADERS });
-          await tombstoneSportNotificationIds(env, ids, "user_deleted");
+          await tombstoneSportNotificationIds(env, ids, NOTIFICATION_TOMBSTONE_REASONS.userDelete);
           const deleted = await sql`DELETE FROM sport_notifications WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)) RETURNING id`;
           const mutations = d1MutationsFor(ids);
           try { if (mutations.length) await env.DB.batch(mutations); } catch (mirrorError) {
@@ -2326,9 +2337,9 @@ export default {
           // A failed Neon bulk delete must not turn a successful local clear into
           // a user-facing failure. Tombstone and journal the D1 side for replay.
           console.warn("Neon bulk notification deletion deferred; using D1 journal fallback", String(error));
-          const ids = [...new Set(d1Ids)].sort();
+          const ids = normalizeNotificationIds(d1Ids);
           if (!ids.length) return Response.json({ deleted: 0, all: true, pendingSync: true }, { headers: JSON_HEADERS });
-          await tombstoneSportNotificationIds(env, ids, "user_deleted", false);
+          await tombstoneSportNotificationIds(env, ids, NOTIFICATION_TOMBSTONE_REASONS.userDelete, false);
           const mutations = d1MutationsFor(ids);
           const operationId = await stableOperationId("sport_notifications|delete|all|" + ids.join("|"));
           await appendFallbackWriteGroups(env.DB as unknown as D1FailoverDatabase, [{
@@ -4062,7 +4073,7 @@ async function persistDailyAnalysis(env: Env, record: DailyAnalysisRecord): Prom
 }
 
 async function tombstoneSportNotificationIds(env: Env, ids: string[], reason: string, includeNeon = true): Promise<void> {
-  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  const uniqueIds = normalizeNotificationIds(ids);
   if (!uniqueIds.length) return;
   let neonCommitted = false;
   if (includeNeon && env.NEON_DATABASE_URL) {
@@ -4111,7 +4122,7 @@ async function expireSportNotifications(env: Env): Promise<{d1:number;neon:numbe
     const statements: D1PreparedStatement[] = [];
     for (const id of ids) {
       statements.push(env.DB.prepare(`INSERT OR IGNORE INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-        SELECT event_key,id,CURRENT_TIMESTAMP,'expired_72h' FROM sport_notifications WHERE id = ?`).bind(id));
+        SELECT event_key,id,CURRENT_TIMESTAMP,'ttl_expired' FROM sport_notifications WHERE id = ?`).bind(id));
       statements.push(env.DB.prepare("DELETE FROM sport_notifications WHERE id = ? AND EXISTS (SELECT 1 FROM notification_tombstones t WHERE t.notification_id = sport_notifications.id)").bind(id));
     }
     const results = await env.DB.batch(statements);
@@ -4127,7 +4138,7 @@ async function expireSportNotifications(env: Env): Promise<{d1:number;neon:numbe
           AND created_at::timestamptz <= NOW() - INTERVAL '72 hours'
       ), tombstoned AS (
         INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-        SELECT event_key,id,NOW(),'expired_72h' FROM expired
+        SELECT event_key,id,NOW(),'ttl_expired' FROM expired
         ON CONFLICT (event_key) DO NOTHING RETURNING event_key
       ), deletable AS (
         SELECT e.event_key FROM expired e
@@ -4831,9 +4842,12 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       // Include recently completed fixtures so score refreshes can settle today's and yesterday's predictions.
       const footballHistoryStart = new Date(Date.parse(date + "T00:00:00Z") - 2 * 86400000).toISOString().slice(0, 10);
       if ((sport === "football" || sport === "basketball") && env.ODDSPAPI_API_KEY && ODDS_PAPI_SPORT_IDS[sport]) {
-        const scheduleDates = Array.from({ length: horizonDays }, (_, index) =>
+        const allScheduleDates = Array.from({ length: horizonDays }, (_, index) =>
           new Date(Date.parse(date + "T00:00:00Z") + index * 86400000).toISOString().slice(0, 10)
         );
+        // Spread the seven-day OddsPapi calendar over three scheduler cycles.
+        // This keeps the complete Worker invocation under the free subrequest cap.
+        const scheduleDates = selectRotatingWindow(allScheduleDates, 3, Math.floor(Date.now() / (15 * 60 * 1000)));
         const backoffKey = "oddspapi:schedule-backoff:v1:" + sport;
         const memoryBackoffUntil = oddsPapiScheduleBackoffUntil.get(sport) ?? 0;
         const storedBackoffUntil = Number(await env.CACHE.get(backoffKey).catch(() => "0") || "0");
@@ -4920,7 +4934,7 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       }
       await cachePut(env, stateKey, JSON.stringify(next), { expirationTtl: 4 * 86400 }).catch(() => undefined);
       if (events.length) {
-        for (const providerName of providers) {
+        for (const providerName of [...new Set([...providers, provider])]) {
           await env.DB.prepare("INSERT INTO provider_sync_state (provider, last_success_at, status, error_message) VALUES (?, CURRENT_TIMESTAMP, 'ok', NULL) ON CONFLICT(provider) DO UPDATE SET last_success_at = CURRENT_TIMESTAMP, status = 'ok', error_message = NULL").bind(providerName).run().catch(error => console.warn("Provider success state write deferred", providerName, String(error)));
         }
       }
@@ -4929,7 +4943,10 @@ async function syncScheduledFixtures(env: Env, requestedSports?: string[], force
       console.error("Scheduled fixture sync failed", sport, error);
       // A failed provider attempt must not suppress the next retry for ten minutes.
       await cachePut(env, attemptKey, new Date().toISOString(), { expirationTtl: 60 }).catch(() => undefined);
-      await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message").bind(provider, String(error).slice(0, 500)).run().catch(() => undefined);
+      const failedProviders = [...new Set(provider.split(" + ").map(value => value.trim()).filter(Boolean))];
+      for (const failedProvider of [...new Set([...failedProviders, provider])]) {
+        await env.DB.prepare("INSERT INTO provider_sync_state (provider, status, error_message) VALUES (?, 'error', ?) ON CONFLICT(provider) DO UPDATE SET status = 'error', error_message = excluded.error_message").bind(failedProvider, String(error).slice(0, 500)).run().catch(() => undefined);
+      }
     }
   }
 }
@@ -4946,11 +4963,14 @@ async function fetchEspnMatches(sport: string, date: string, liveOnly = false, t
   const trainingLeagues: Record<string, string[]> = {
     football: ["eng.1", "esp.1", "ger.1", "ita.1", "fra.1", "uefa.champions", "uefa.europa", "bra.1"]
   };
+  const scheduleSlot = Math.floor(Date.now() / (15 * 60 * 1000));
   const leagues = trainingOnly && trainingLeagues[sport]
     ? configuredLeagues.filter(league => trainingLeagues[sport].includes(league))
     : liveOnly && liveLeagues[sport]
       ? configuredLeagues.filter(league => liveLeagues[sport].includes(league))
-      : configuredLeagues;
+      : sport === "football"
+        ? selectRotatingWindow(configuredLeagues, 9, scheduleSlot)
+        : configuredLeagues;
   const results = await Promise.all(leagues.map(async (league) => {
     try {
       const extraParams = "&limit=500" + (league === "mens-college-basketball" || league === "womens-college-basketball" ? "&groups=50" : "");
@@ -5191,10 +5211,13 @@ async function importOpenFootballHistoryToNeon(env: Env): Promise<NeonHistorical
   ];
   const fixtures: NeonHistoricalFixture[] = [];
   const cacheTtls = getOpenFootballCacheTtls(currentSeason, currentSeason);
-  const seasonKey = "m-sports:neon-openfootball:imported:v3:" + currentSeason;
+  const seasonSlot = Math.floor(Date.now() / 86400000) % Math.ceil(leagues.length / 6);
+  const seasonKey = "m-sports:neon-openfootball:imported:v3:" + currentSeason + ":window:" + seasonSlot;
   if (await env.CACHE.get(seasonKey)) return fixtures;
+  // Import six leagues per training run; the daily slot rotates through the full catalogue.
+  // This keeps KV, GitHub and Neon calls under the free Worker subrequest budget.
   let successfulFiles = 0;
-  for (const league of leagues) {
+  for (const league of selectRotatingWindow(leagues, 6, seasonSlot)) {
     try {
       const dataKey = "m-sports:neon-openfootball:data:v3:" + currentSeason + ":" + league;
       let payload: unknown = null;
@@ -5357,7 +5380,7 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
   if (refreshHistory) {
     const now = new Date();
     const to = now.toISOString().slice(0, 10);
-    const from = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+    const from = new Date(now.getTime() - 2 * 86400000).toISOString().slice(0, 10);
     try {
       let matches = await fetchSportScoreHistory(env, selectedSport, from, to);
       let source = "SportScore-" + selectedSport;
@@ -5409,12 +5432,10 @@ async function runNeonMSportsTraining(env: Env, syncSport?: string, refreshHisto
     }
     if (selectedSport === "football") {
       incoming.push(...await importOpenFootballHistoryToNeon(env));
-      const oddsPapiRows = await fetchOddsPapiFootballTrainingHistory(env).catch(error => {
-        console.warn("OddsPapi football training refresh failed; keeping existing Neon history", String(error));
-        return [];
-      });
-      incoming.push(...toNeonTrainingFixtures(selectedSport, oddsPapiRows, "OddsPapi"));
-      sourceLabel = selectedSport + " · OpenFootball CC0 + SportScore/ESPN" + (oddsPapiRows.length ? " + OddsPapi" : "");
+      const existingSources = sourceLabel.startsWith(selectedSport + " · ")
+        ? sourceLabel.slice((selectedSport + " · ").length).split(" + ")
+        : [sourceLabel];
+      sourceLabel = selectedSport + " · " + [...new Set([...existingSources, "OpenFootball CC0"])].filter(Boolean).join(" + ");
     }
   }
   const result = await trainAndPublishNeonSportModel(

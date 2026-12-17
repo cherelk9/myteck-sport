@@ -177,9 +177,9 @@ export async function buildSportsPdf(input:ReportInput,onProgress:(value:number)
    pdf.setFont("helvetica","bold");pdf.setFontSize(6.5);pdf.setTextColor(...accent);pdf.text(ticket.items.length?combined.toFixed(2):"—",x+w-pad-1.5,top+h-6.1,{align:"right"});
   };
   for(const group of groups){
-   const tickets=["safe","balanced","ambitious","strategy"].map(id=>group.tickets.find(ticket=>ticket.id===id)).filter((ticket):ticket is TicketSnapshot=>Boolean(ticket));
+   const tickets=group.tickets.filter(ticket=>ticket.items.length>0);
    if(!tickets.length)continue;
-   const colGap=3,colW=(W-2*m-3*colGap)/4;
+   const colGap=3,colCount=Math.min(4,tickets.length),colW=(W-2*m-(colCount-1)*colGap)/colCount;
    const estimates=tickets.map(ticket=>19+Math.max(8,compactRows(ticket,colW).reduce((sum,row)=>sum+row.h,0))+11);
    const cardH=Math.max(...estimates,42);
    if(y+12+cardH>bottom){addPage();}

@@ -2734,3 +2734,5 @@ body.bookmaker-dialog-open .bookmaker-probability-text.unknown{color:#899895!imp
   .ai-ticket-track .ai-ticket-totals,
   .ai-other-outcomes-rail .ai-ticket-totals{padding:11px 8px}
 }
+
+/* Ensure the merged ticket presentation is picked up by the production workflow. */

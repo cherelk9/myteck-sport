@@ -28,7 +28,7 @@ export function isFullTimeResultMarket(market: unknown): boolean {
   if (!name || /\b(first half|second half|half time|half-time|1st half|2nd half|quarter|period|set|inning|map|double chance|draw no bet|correct score|over under|total|handicap|corners|cards)\b/.test(name)) {
     return false;
   }
-  return /^(1x2|match result|full time result|full time winner|match winner|game winner|moneyline|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
+  return /^(1x2|match result|full time result|full time winner|match winner|game winner|head to head|moneyline|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
 }
 
 /** Resolve only mutually exclusive 1X2/winner outcomes. 1X and X2 are double-chance markets, not home/away wins. */
@@ -83,4 +83,46 @@ export function evaluateBookmakerOdds(
     if (!best || candidate.bookmakerOdds > best.bookmakerOdds) best = candidate;
   }
   return best;
+}
+
+
+export type BookmakerOutcomeOdds = {
+  bookmakerName: string;
+  market: string;
+  provider: string;
+  updatedAt: string;
+  home: number;
+  draw: number;
+  away: number;
+};
+
+/** Preserve complete, real 1X2 price sets so a ticket can use one bookmaker for every leg. */
+export function collectBookmakerOutcomeOdds(
+  markets: OddsMarketInput[],
+  home: string,
+  away: string
+): BookmakerOutcomeOdds[] {
+  const collected: BookmakerOutcomeOdds[] = [];
+  for (const market of markets) {
+    if (!isFullTimeResultMarket(market.market)) continue;
+    const prices: Partial<Record<OddsSide, number>> = {};
+    for (const value of market.values) {
+      const side = resolveOddsSide(value.label, home, away);
+      if (side && Number.isFinite(value.odd) && value.odd > 1) {
+        prices[side] = Math.max(prices[side] ?? 0, value.odd);
+      }
+    }
+    if (!prices.home || !prices.draw || !prices.away) continue;
+    if (!market.bookmaker.trim() || !market.provider.trim() || !market.updatedAt) continue;
+    collected.push({
+      bookmakerName: market.bookmaker,
+      market: market.market,
+      provider: market.provider,
+      updatedAt: market.updatedAt,
+      home: Math.round(prices.home * 1000) / 1000,
+      draw: Math.round(prices.draw * 1000) / 1000,
+      away: Math.round(prices.away * 1000) / 1000
+    });
+  }
+  return collected;
 }

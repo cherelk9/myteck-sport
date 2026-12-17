@@ -513,13 +513,15 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
   if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
     return footballBoostingArtifactMemory.artifact;
   }
-  const cacheKey = "m-sports:football:boosting-artifact:v2";
+  const cacheKey = "m-sports:football:boosting-artifact:v3";
   const cached = await env.CACHE.get(cacheKey).catch(() => null);
   if (cached) {
     try {
       const artifact = JSON.parse(cached) as FootballBoostingArtifact;
       if (artifact.schemaVersion === 1 && artifact.modelFamily === "catboost-oblivious-ensemble" &&
-        Array.isArray(artifact.models) && Array.isArray(artifact.featureNames)) {
+        typeof artifact.blendWeight === "number" && Number.isFinite(artifact.blendWeight) &&
+        artifact.blendWeight >= 0 && artifact.blendWeight <= 1 &&
+        Array.isArray(artifact.models) && artifact.models.length > 0 && Array.isArray(artifact.featureNames)) {
         footballBoostingArtifactMemory = { artifact, expiresAt: now + 300_000 };
         return artifact;
       }
@@ -540,7 +542,9 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
     }
     const artifact = JSON.parse(raw) as FootballBoostingArtifact;
     if (artifact.schemaVersion !== 1 || artifact.modelFamily !== "catboost-oblivious-ensemble" ||
-      !Array.isArray(artifact.models) || !Array.isArray(artifact.featureNames)) {
+      typeof artifact.blendWeight !== "number" || !Number.isFinite(artifact.blendWeight) ||
+      artifact.blendWeight < 0 || artifact.blendWeight > 1 ||
+      !Array.isArray(artifact.models) || artifact.models.length === 0 || !Array.isArray(artifact.featureNames)) {
       footballBoostingArtifactMemory = { artifact: null, expiresAt: now + 60_000 };
       return null;
     }
@@ -986,7 +990,7 @@ export default {
     }
 
     if (url.pathname === "/api/intelligence/model-health" && request.method === "GET") {
-      const modelHealthCacheKey = "api:model-health:v7";
+      const modelHealthCacheKey = "api:model-health:v8";
       const cachedModelHealth = await env.CACHE.get(modelHealthCacheKey).catch(() => null);
       if (cachedModelHealth) return new Response(cachedModelHealth, { headers: { ...JSON_HEADERS, "Cache-Control": "public, max-age=300" } });
       try {

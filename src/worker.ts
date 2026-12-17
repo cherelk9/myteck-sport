@@ -553,21 +553,17 @@ async function loadFootballBoostingArtifactUncached(env: Env): Promise<FootballB
     return null;
   }
 }
-let footballBoostingArtifactPromise: Promise<FootballBoostingArtifact | null> | null = null;
-
 async function loadFootballBoostingArtifact(env: Env): Promise<FootballBoostingArtifact | null> {
   const now = Date.now();
   if (footballBoostingArtifactMemory && footballBoostingArtifactMemory.expiresAt > now) {
     return footballBoostingArtifactMemory.artifact;
   }
-  if (footballBoostingArtifactPromise) return footballBoostingArtifactPromise;
-  const pending = loadFootballBoostingArtifactUncached(env);
-  footballBoostingArtifactPromise = pending;
-  try {
-    return await pending;
-  } finally {
-    if (footballBoostingArtifactPromise === pending) footballBoostingArtifactPromise = null;
-  }
+  // Do not share an in-flight Promise between Worker requests. A promise created
+  // while handling one request cannot safely be awaited by a later request after
+  // its originating request has ended (Cloudflare cross-request promise error).
+  // The resolved artifact itself remains safely cached in isolate memory by the
+  // uncached loader, and KV/Neon remain the durable cache/source of truth.
+  return await loadFootballBoostingArtifactUncached(env);
 }
 
 function footballBoostingProbabilities(

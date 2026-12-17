@@ -1083,6 +1083,41 @@ export default function App() {
     return () => { cancelled = true; };
   }, [activePage, online]);
   useEffect(() => {
+    if (activePage !== "upcoming" || !online) return;
+    const footballRows = upcomingMatches.filter(item => item.sport === "football").map(item => {
+      const teams = matchTeams(item.match);
+      const kickoff = upcomingKickoff(item.match);
+      return { id: footballPredictionKey(teams.home, teams.away, kickoff), home: teams.home, away: teams.away, kickoff };
+    }).filter(row => row.home !== "Équipe à confirmer" && row.away !== "Équipe à confirmer" && Number.isFinite(Date.parse(row.kickoff)));
+    if (!footballRows.length) return;
+    let cancelled = false;
+    const load = async () => {
+      for (let offset = 0; offset < footballRows.length; offset += 10) {
+        if (cancelled) return;
+        const batch = footballRows.slice(offset, offset + 10);
+        try {
+          const response = await fetch("/api/intelligence/football-predictions", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ matches: batch.map(row => ({ id: row.id, home: row.home, away: row.away, kickoff: row.kickoff })) }),
+            cache: "no-store"
+          });
+          const payload = await response.json() as { predictions?: Array<{ id:string; prediction?: FootballPrediction }> };
+          if (!response.ok || cancelled) continue;
+          setFootballPredictions(previous => {
+            const next = { ...previous };
+            for (const row of payload.predictions ?? []) if (row.prediction) next[row.id] = row.prediction;
+            return next;
+          });
+        } catch (error) {
+          if (!cancelled) console.warn("Avenir CatBoost batch prediction unavailable", error);
+        }
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [activePage, online, upcomingMatches]);
+
+  useEffect(() => {
     if (activePage !== "news" || !online) return;
     let cancelled = false;
     setNewsLoading(true);
@@ -2462,7 +2497,7 @@ export default function App() {
         <div className="upcoming-grid">{upcomingMatches.filter(item=>(upcomingSport==="all"||item.sport===upcomingSport)&&(upcomingDay==="all"||text(item.match.start_time??item.match.date??item.match.dateEvent??item.match.date_utc,"").slice(0,10)===upcomingDay)).map((item,index)=>{
           const teams=matchTeams(item.match);const kickoff=upcomingKickoff(item.match);const league=text(item.match.competition??item.match.league??item.match.strLeague,SPORT_CATALOG.find(s=>s.slug===item.sport)?.name||item.sport);const id=[item.sport,teams.home,teams.away,kickoff.slice(0,16)].join("|");
           const homeModel=modelRatings[item.sport+"|"+teamIdentity(teams.home)];const awayModel=modelRatings[item.sport+"|"+teamIdentity(teams.away)];const nativePrediction=item.sport==="football"?(footballPredictions[footballPredictionKey(teams.home,teams.away,kickoff)]??null):buildPrediction({...predictionValidationContext(mSportsStatus?.validationBySport?.[item.sport]),...item.match,home_elo_rating:homeModel?.rating,away_elo_rating:awayModel?.rating,home_elo_matches:homeModel?.matches,away_elo_matches:awayModel?.matches},item.sport);
-          return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><button className="upcoming-prediction-toggle" onClick={()=>{setHistorySport(item.sport);setCompareTeamA(teams.home);setCompareTeamB(teams.away);setActivePage("stats");window.history.pushState({}, "", "/?page=stats&sport="+encodeURIComponent(item.sport)+"&teamA="+encodeURIComponent(teams.home)+"&teamB="+encodeURIComponent(teams.away));window.scrollTo({top:0,behavior:"smooth"});}}>Comparer les statistiques ↗</button><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions M Sports ↓"}</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{nativePrediction?<><b>{nativePrediction.label}</b><span>{nativePrediction.home}% domicile{nativePrediction.draw===null?"":" · "+nativePrediction.draw+"% nul"} · {nativePrediction.away}% extérieur</span><small>{nativePrediction.engine} · Confiance des données : {nativePrediction.confidence}</small><small>{nativePrediction.explanation}</small></>:<p>Le modèle M Sports ne dispose pas encore d’un historique suffisant pour les deux équipes. Aucun pourcentage n’est inventé.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
+          return <article className="upcoming-card" key={id}><div className="upcoming-card-top"><span>{SPORT_CATALOG.find(s=>s.slug===item.sport)?.icon} {SPORT_CATALOG.find(s=>s.slug===item.sport)?.name}</span><small>{league}</small></div><div className="upcoming-date">{kickoff?new Date(kickoff).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"Horaire non communiqué"}</div><div className="upcoming-teams"><b>{teams.home}</b><span>VS</span><b>{teams.away}</b></div><button className="upcoming-prediction-toggle" onClick={()=>{setHistorySport(item.sport);setCompareTeamA(teams.home);setCompareTeamB(teams.away);setActivePage("stats");window.history.pushState({}, "", "/?page=stats&sport="+encodeURIComponent(item.sport)+"&teamA="+encodeURIComponent(teams.home)+"&teamB="+encodeURIComponent(teams.away));window.scrollTo({top:0,behavior:"smooth"});}}>Comparer les statistiques ↗</button><button className="upcoming-prediction-toggle" onClick={()=>setUpcomingPredictionOpen(upcomingPredictionOpen===id?null:id)}>{upcomingPredictionOpen===id?"Masquer":"Prévisions M Sports ↓"}</button><button className="upcoming-prediction-toggle" onClick={()=>void openBookmakerOdds({game:teams.home+" – "+teams.away,gameTimeUtc:kickoff||null,competition:league,sport:item.sport,homeTeam:teams.home,awayTeam:teams.away,providerFixtureId:text(item.match.id??item.match.eventId??item.match.fixture_id,""),fixtureProvider:text(item.match.provider??item.match.source,"")})}>Cotes & marchés ↗</button>{upcomingPredictionOpen===id&&<div className="upcoming-prediction">{nativePrediction?<><b>{nativePrediction.label}</b><span>{nativePrediction.home}% domicile{nativePrediction.draw===null?"":" · "+nativePrediction.draw+"% nul"} · {nativePrediction.away}% extérieur</span><small>{nativePrediction.engine} · Confiance des données : {nativePrediction.confidence}</small><small>{nativePrediction.explanation}</small></>:<p>Le modèle M Sports ne dispose pas encore d’un historique suffisant pour les deux équipes. Aucun pourcentage n’est inventé.</p>}</div>}<div className="upcoming-bookmakers"><b>Cotes bookmakers</b><p>Non disponibles : aucun flux de cotes bookmaker authentifié et vérifié n'est actuellement connecté.</p></div></article>;
         })}</div>
         <div className="upcoming-disclaimer">La disponibilité des rencontres varie selon les compétitions. Les prévisions sont indicatives et ne constituent pas des cotes de bookmaker.</div>
       </section>}

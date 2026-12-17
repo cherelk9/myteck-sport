@@ -4,7 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { appendFallbackWrite, appendFallbackWriteGroups, appendFallbackWrites, isTransientDatabaseFailure, nextDatabaseMode, persistFailoverState, readFailoverState, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement, type FallbackWrite } from "./databaseFailover";
 import { replayPendingSportsJournal } from "./databaseFailoverReplay";
 import { createStoredPassword, verifyStoredPassword } from "./passwordCrypto";
-import { legacyFootballEloProbabilities, parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
+import { parseOpenFootballSeason, type LearningFixture } from "./mSportsLearning";
 import { FOOTBALL_BOOSTING_FEATURES, buildFootballBoostingFeatures, buildFootballBoostingFeaturesFromIndex, buildFootballBoostingHistoryIndex, predictFootballBoosting, type FootballBoostingArtifact, type FootballBoostingHistoryIndex } from "./footballBoosting";
 import { getOpenFootballCacheTtls, requireNeonTrainingDatabase } from "./neonTrainingPolicy";
 import { parseOddsPapiTrainingResult } from "./oddsPapiTraining";
@@ -1966,6 +1966,7 @@ export default {
             ...f,home_elo_rating:h?.rating,away_elo_rating:a?.rating,home_elo_matches:h?.matches,away_elo_matches:a?.matches,
             football_model_version:activeFootballModelVersion,
             football_boosting_probabilities:boostingProbabilities,
+            football_elo_only:sport==="football",
             home_performance_adjustment:teamFeatureRatingAdjustment(homeFeatures),
             away_performance_adjustment:teamFeatureRatingAdjustment(awayFeatures),
             home_rest_days:sport==="football"?homeFeatures?.restDays:undefined,away_rest_days:sport==="football"?awayFeatures?.restDays:undefined,
@@ -2177,29 +2178,6 @@ export default {
       }
     }
 
-    if (url.pathname === "/api/tv/videos" && request.method === "GET") {
-      const cacheKey = "tv:official-feed:v2";
-      try {
-        const cached = await env.CACHE.get(cacheKey);
-        if (cached) return new Response(cached, { headers: JSON_HEADERS });
-        const feed = await fetchWithTimeout("https://www.youtube.com/feeds/videos.xml?channel_id=UCQk7fWv15ChjMJLCRVmtApw", { headers: { Accept: "application/atom+xml, application/xml" } }, 7000);
-        if (!feed.ok) throw new Error("Official video feed HTTP " + feed.status);
-        const xml = await feed.text();
-        const videos = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 12).map((match) => {
-          const entry = match[1];
-          const id = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1] ?? "";
-          const title = entry.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">") ?? "Vidéo officielle";
-          const published = entry.match(/<published>([^<]+)<\/published>/)?.[1] ?? "";
-          return { id, title, published, embedUrl: id ? "https://www.youtube-nocookie.com/embed/" + encodeURIComponent(id) + "?autoplay=0&rel=0" : "" };
-        }).filter((video) => /^[a-zA-Z0-9_-]{11}$/.test(video.id));
-        const payload = JSON.stringify({ videos, updatedAt: new Date().toISOString(), live: false });
-        await cachePut(env, cacheKey, payload, { expirationTtl: 900 }).catch(() => undefined);
-        return new Response(payload, { headers: JSON_HEADERS });
-      } catch (error) {
-        console.error("Official TV video feed unavailable", error);
-        return Response.json({ error: "Les vidéos officielles sont momentanément indisponibles.", videos: [] }, { status: 502, headers: JSON_HEADERS });
-      }
-    }
 
     if (url.pathname === "/api/news" && request.method === "GET") {
       const query = (url.searchParams.get("q") || "sports actualités football basketball tennis").trim().slice(0, 120);

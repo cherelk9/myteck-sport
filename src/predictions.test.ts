@@ -56,7 +56,7 @@ describe("prediction confidence from version-matched model validation", () => {
     expect(prediction?.modelName).toContain("relais temporaire");
     expect(prediction?.modelVersion).toBe("poisson-fallback-1.0.0");
     expect(prediction?.confidence).toBe("faible");
-    expect(prediction?.home + (prediction?.draw ?? 0) + (prediction?.away ?? 0)).toBe(100);
+    expect((prediction?.home ?? 0) + (prediction?.draw ?? 0) + (prediction?.away ?? 0)).toBe(100);
   });
 
   it("returns to CatBook automatically when its validated probabilities are available", () => {

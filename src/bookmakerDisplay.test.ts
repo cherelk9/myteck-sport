@@ -37,7 +37,11 @@ describe("bookmaker market-aware selection mapping", () => {
     expect(bookmakerSelectionLabel("No", home, away, "Both Teams To Score")).toBe("No · At Least One Team Fails To Score");
   });
 
-  it("does not guess a side from a partial team-name fragment", () => {
+  it("matches provider short names but never accepts partial team-name fragments", () => {
+    expect(oddsOutcomeSide("Kuwait", "Kuwait SC", "Kazma SC")).toBe("home");
+    expect(oddsOutcomeSide("Kazma", "Kuwait SC", "Kazma SC")).toBe("away");
+    expect(bookmakerMarketKind("Match Odds")).toBe("three-way");
+    expect(bookmakerMarketKind("H2H")).toBe("three-way");
     expect(oddsOutcomeSide("Chiangr", home, away)).toBeNull();
     expect(oddsOutcomeSide("Mahasara", home, away)).toBeNull();
     expect(oddsOutcomeSide("Mahasarakham", home, away)).toBe("away");

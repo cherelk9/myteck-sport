@@ -1805,8 +1805,12 @@ export default {
         }
       }
       const fixtureVersion = await env.CACHE.get("m-sports:fixtures-version:" + sport).catch(() => null) || "initial";
-      const cacheKey="m-sports:picks:v10:"+sport+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
-      const staleCacheKey="m-sports:picks:last-success:v1:"+sport+":"+(getSportModelProfile(sport)?.version||"unknown")+":"+encodeURIComponent(leagueRaw);
+      const activeFootballModelVersion = sport === "football"
+        ? await loadActiveFootballModelVersion(env)
+        : getSportModelProfile(sport)?.version || "unknown";
+      // A model promotion must never keep serving predictions from the prior model.
+      const cacheKey="m-sports:picks:v11:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw)+":"+fixtureVersion;
+      const staleCacheKey="m-sports:picks:last-success:v2:"+sport+":"+encodeURIComponent(activeFootballModelVersion)+":"+encodeURIComponent(leagueRaw);
       try{
         const cached=await env.CACHE.get(cacheKey);if(cached&&!forceRefresh)return new Response(cached,{headers:JSON_HEADERS});
         if (env.NEON_DATABASE_URL && !(await isD1DailyQuotaPaused(env))) {
@@ -1950,8 +1954,6 @@ export default {
         const validationContext = await loadSportPredictionValidation(env, sport);
         const shrinkVenueRate = (average: number, count: number, prior: number) =>
           (average * count + prior * 5) / (count + 5);
-        const activeFootballModelVersion = sport === "football"
-          ? await loadActiveFootballModelVersion(env) : undefined;
         const footballArtifact = sport === "football" ? await loadFootballBoostingArtifact(env) : null;
         // Spread the bounded prediction batch across the real kickoff schedule instead of
         // permanently prioritizing top-tier competitions and starving lower divisions.

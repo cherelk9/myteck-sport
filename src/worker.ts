@@ -15,7 +15,7 @@ import { getNeonAiPredictionStats, listNeonAiPredictionHistory, listNeonAiPredic
 import { decodeNeonModelStateValue, getLatestNeonTrainingRun, getNeonTrainingOverview, loadNeonModelState, loadNeonRatings, mirrorNeonPredictions, settleNeonPredictionFeedback, trainAndPublishNeonSportModel, type NeonHistoricalFixture } from "./neonSportsLearning";
 import { buildPrediction } from "./predictions";
 import { predictionCandidateLimit, INSIGHTS_PREDICTION_LIMIT } from "./predictionWorkload";
-import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+import { oddsTeamNameVariants, oddsTeamNamesMatch } from "./oddsTeamMatching";
 import { buildTeamMatchFeatureIndex, deriveTeamMatchFeatures, deriveTeamMatchFeaturesFromIndex, teamFeatureRatingAdjustment, type HistoricalTeamMatch } from "./mSportsMatchFeatures";
 import { analyzeOddsMarkets, deriveHistoricalGoalRates, type HistoricalGoalFixture } from "./bookmakerMarketModel";
 import { getSportModelProfile, hasReliableValidationSample, SPORT_MODEL_REGISTRY, VALIDATION_MINIMUM_SAMPLE_COUNT } from "./mSportsModels";
@@ -164,9 +164,11 @@ async function loadHistoricalBookmakerGoalRates(env: Env, home: string, away: st
   if (!env.NEON_DATABASE_URL || !home.trim() || !away.trim()) return null;
   const kickoff = Date.parse(startsAt); if (!Number.isFinite(kickoff)) return null;
   const sql = neon(env.NEON_DATABASE_URL); const cutoff = new Date(kickoff - 730 * 86400000).toISOString(); const before = new Date(kickoff).toISOString();
+  const homeVariants = oddsTeamNameVariants(home);
+  const awayVariants = oddsTeamNameVariants(away);
   const [homeRows, awayRows, baselineRows] = await Promise.all([
-    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(home_team)) = lower(trim(${home})) ORDER BY starts_at DESC LIMIT 30`,
-    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(away_team)) = lower(trim(${away})) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(home_team)) = ANY(${homeVariants}::text[]) ORDER BY starts_at DESC LIMIT 30`,
+    sql`SELECT home_team AS "homeTeam", away_team AS "awayTeam", home_score AS "homeScore", away_score AS "awayScore" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND lower(trim(away_team)) = ANY(${awayVariants}::text[]) ORDER BY starts_at DESC LIMIT 30`,
     sql`SELECT AVG(home_score)::float8 AS "homeGoals", AVG(away_score)::float8 AS "awayGoals", COUNT(*)::int AS "sampleCount" FROM m_sports_training_fixtures WHERE sport = 'football' AND starts_at < ${before} AND starts_at >= ${cutoff} AND (${competition} = '' OR lower(trim(competition)) = lower(trim(${competition})))`
   ]);
   let baseline = baselineRows[0] as {homeGoals:number|null;awayGoals:number|null;sampleCount:number};
@@ -353,11 +355,10 @@ const API_SPORTS_GAMES: Record<string, string> = {
   rugby: "https://v1.rugby.api-sports.io"
 };
 const DAILY_ANALYSIS_SPORTS = new Set(Object.keys(SPORTS));
+// Keep only model IDs verified in the live Cloudflare Workers AI catalog.
 const M_SPORT_AI_MODELS = [
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/zai-org/glm-4.7-flash",
-  "@cf/qwen/qwen3-30b-a3b-fp8",
-  "@cf/meta/llama-3.1-8b-instruct-fp8"
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 ] as const;
 
 type AIMessage = { role: string; content: string };
@@ -434,12 +435,17 @@ function isMDialogueInScope(question: string, history: AIMessage[]): boolean {
 async function runMDialogueAI(env: Env, messages: AIMessage[], maxTokens: number, temperature: number) {
   // Separate conversational engine. M Hello keeps its existing route and routing order.
   if (env.AI) {
-    try {
-      const result = await env.AI.run("@cf/qwen/qwen3-30b-a3b-fp8", { messages, max_tokens: maxTokens, temperature });
-      const payload = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
-      const answer = payload.choices?.[0]?.message?.content ?? payload.response ?? "";
-      if (answer.trim()) return answer.trim();
-    } catch (error) { console.warn("M Dialogue primary model unavailable", String(error)); }
+    for (const model of M_SPORT_AI_MODELS) {
+      try {
+        const result = await env.AI.run(model, { messages, max_tokens: maxTokens, temperature });
+        const payload = result as { response?: string; choices?: Array<{ message?: { content?: string } }> };
+        const answer = payload.choices?.[0]?.message?.content ?? payload.response ?? "";
+        if (answer.trim()) return answer.trim();
+        throw new Error("Réponse IA vide pour " + model);
+      } catch (error) {
+        console.warn("M Dialogue Workers AI fallback unavailable", model, String(error));
+      }
+    }
   }
   const fallbacks: Array<() => Promise<{answer:string;model:string}>> = [];
   if (env.GEMINI_API_KEY) fallbacks.push(() => runGeminiAI(env.GEMINI_API_KEY!, messages, maxTokens, temperature));
@@ -2902,12 +2908,8 @@ export default {
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
             const expected = Date.parse(startsAt);
-            const sameTeam = (left: unknown, right: string) => {
-              const a = normalizeOddsName(left), b = normalizeOddsName(right);
-              return a.length > 2 && b.length > 2 && (a === b || a.includes(b) || b.includes(a));
-            };
             const fixture = fixtures.find(row => {
-              if (!sameTeam(row.home, home) || !sameTeam(row.away, away)) return false;
+              if (!oddsTeamNamesMatch(row.home, home) || !oddsTeamNamesMatch(row.away, away)) return false;
               const actual = Date.parse(String(row.startsAt ?? ""));
               return !Number.isFinite(actual) || !Number.isFinite(expected) || Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
             });

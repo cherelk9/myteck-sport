@@ -66,7 +66,7 @@ async function replayNotification(databaseUrl: string, record: JournalRecord): P
       WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
     ), tombstoned AS (
       INSERT INTO notification_tombstones (event_key,notification_id,deleted_at,reason)
-      SELECT event_key,id,NOW(),'user_deleted' FROM target
+      SELECT event_key,id,NOW(),'user_delete' FROM target
       ON CONFLICT (event_key) DO NOTHING RETURNING event_key
     )
     DELETE FROM sport_notifications n USING target t

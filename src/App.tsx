@@ -2186,7 +2186,10 @@ export default function App() {
           const period=archive.period;
           const key=archive.sport+"::"+period;
           const group=predictionGroups.get(key)??{sport:archive.sport,period,tickets:new Map<string,TicketSnapshot>()};
-          for(const ticket of archive.tickets??[]){
+          const combinedSourceTickets:TicketSnapshot[]=activeDownloadOutcome==="matches"
+            ? [{id:"all",name:"Toutes les rencontres",tag:"LISTE COMPLÈTE",description:"Pronostics disponibles pour chaque rencontre de la période choisie.",items:(archive.picks??[]).filter(isInsideSelectedPeriod)}]
+            : (archive.tickets??[]).filter(ticket=>activeDownloadOutcome==="all"?["safe","balanced","ambitious","strategy"].includes(ticket.id):ticket.id===activeDownloadOutcome);
+          for(const ticket of combinedSourceTickets){
             const previous=group.tickets.get(ticket.id)??{...ticket,items:[]};
             const merged=new Map(previous.items.map(pick=>[pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick]));
             for(const pick of ticket.items??[])if(isInsideSelectedPeriod(pick))merged.set(pick.game+"::"+(pick.gameTimeUtc||"")+"::"+pick.market+"::"+pick.selection,pick);

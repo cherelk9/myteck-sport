@@ -1913,11 +1913,15 @@ export default function App() {
        }
       const response = await fetch("/api/bookmaker-odds?" + params.toString(), { cache: "no-store", signal: controller.signal });
       const raw = await response.text();
-      let payload: NonNullable<typeof bookmakerDetail> & {error?:string};
-      try { payload = JSON.parse(raw) as NonNullable<typeof bookmakerDetail> & {error?:string}; }
+      let payload: NonNullable<typeof bookmakerDetail> & {error?:string;providers?:Array<{provider:string;status:string;detail?:string}>};
+      try { payload = JSON.parse(raw) as NonNullable<typeof bookmakerDetail> & {error?:string;providers?:Array<{provider:string;status:string;detail?:string}>}; }
       catch { throw new Error("Aucune cote disponible pour cet événement."); }
       if (requestId !== bookmakerRequestIdRef.current) return;
-      if (!response.ok) throw new Error(payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + "."));
+      const providerDiagnostics = (payload.providers || [])
+        .filter(item => item.status === "error")
+        .map(item => item.provider + (item.detail ? ": " + item.detail : ": erreur fournisseur"));
+      const providerDetails = providerDiagnostics.length ? " Détails fournisseurs : " + providerDiagnostics.join(" · ") : "";
+      if (!response.ok) throw new Error((payload.error || payload.message || ("Le service de cotes répond avec le statut HTTP " + response.status + ".")) + providerDetails);
       if (!payload.available || !payload.bookmakers?.some(book=>book.bets?.some(bet=>bet.values?.some(value=>Number.isFinite(value.odd)&&value.odd>1)))) {
         if (archivedOdds) {
           setBookmakerDetail({
@@ -1930,7 +1934,7 @@ export default function App() {
           return;
         }
         setBookmakerDetail(null);
-        setBookmakerDetailError(payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.");
+        setBookmakerDetailError((payload.message || "Aucun bookmaker ne publie actuellement de marché exploitable pour cette rencontre.") + providerDetails);
         return;
       }
       setBookmakerDetail(payload);

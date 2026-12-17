@@ -4,6 +4,7 @@ import { oddsTeamNamesMatch } from "./oddsTeamMatching";
 describe("oddsTeamNamesMatch", () => {
   it.each([
     ["Kuwait SC", "Al Kuwait"],
+    ["Kuwait SC", "Kuwait"],
     ["Al-Kuwait Club", "Kuwait"],
     ["Bayern Munich", "Bayern"],
     ["Paris Saint-Germain", "PSG"],
@@ -16,6 +17,7 @@ describe("oddsTeamNamesMatch", () => {
 
   it.each([
     ["Manchester City", "Manchester United"],
+    ["Manchester", "Manchester City"],
     ["Kuwait SC", "Kazma SC"],
     ["Bayern Munich", "Borussia Dortmund"],
     ["Al Ahly", "Al Hilal"],

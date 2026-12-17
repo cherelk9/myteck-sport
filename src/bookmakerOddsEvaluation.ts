@@ -17,6 +17,8 @@ export type OddsValueResult = {
   oddsUpdatedAt: string;
 };
 
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+
 function normalize(value: unknown): string {
   return String(value ?? "").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -28,7 +30,7 @@ export function isFullTimeResultMarket(market: unknown): boolean {
   if (!name || /\b(first half|second half|half time|half-time|1st half|2nd half|quarter|period|set|inning|map|double chance|draw no bet|correct score|over under|total|handicap|corners|cards)\b/.test(name)) {
     return false;
   }
-  return /^(1x2|match result|full time result|full time winner|match winner|game winner|head to head|moneyline|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
+  return /^(1x2|match odds|match result|full time result|full time winner|match winner|game winner|head to head|h2h|moneyline|money line|winner)(?:\s+(?:90 minutes|regular time|including overtime|incl overtime))?$/.test(name);
 }
 
 /** Resolve only mutually exclusive 1X2/winner outcomes. 1X and X2 are double-chance markets, not home/away wins. */
@@ -37,9 +39,13 @@ export function resolveOddsSide(label: unknown, home: string, away: string): Odd
   const h = normalize(home);
   const a = normalize(away);
   if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
-  if (["home", "home team", "1"].includes(value) || (h.length > 2 && value === h)) return "home";
-  if (["away", "away team", "2"].includes(value) || (a.length > 2 && value === a)) return "away";
-  return null;
+  if (["home", "home team", "home win", "1", "w1"].includes(value)) return "home";
+  if (["away", "away team", "away win", "2", "w2"].includes(value)) return "away";
+  const matchesHome = h.length > 2 && oddsTeamNamesMatch(label, home);
+  const matchesAway = a.length > 2 && oddsTeamNamesMatch(label, away);
+  // Ambiguous aliases must never be assigned to either side.
+  if (matchesHome === matchesAway) return null;
+  return matchesHome ? "home" : "away";
 }
 
 export function evaluateBookmakerOdds(

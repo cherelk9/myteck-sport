@@ -100,12 +100,22 @@ function apiSportsOddsMarkets(row: Record<string, unknown>): OddsMarketInput[] {
 }
 
 const ODDS_PAPI_SPORT_IDS: Record<string, number> = { football:10, basketball:11, tennis:12, baseball:13, hockey:15, mma:20, esports:17, boxing:21, "table-tennis":25, cricket:27, volleyball:23, rugby:26, handball:22 };
+function oddsKickoffMatches(actualValue: unknown, expectedValue: unknown): boolean {
+  const actual = Date.parse(String(actualValue ?? ""));
+  const expected = Date.parse(String(expectedValue ?? ""));
+  // Never accept a same-name fixture when either kickoff is missing or invalid.
+  // Keep the established eight-hour provider timezone tolerance.
+  return Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
+}
 function oddsPapiTeamMatches(fixture: Record<string, unknown>, home: string, away: string, startsAt: string): boolean {
-  const first=normalizeOddsName(fixture.participant1Name ?? fixture.participant1ShortName), second=normalizeOddsName(fixture.participant2Name ?? fixture.participant2ShortName);
-  const h=normalizeOddsName(home), a=normalizeOddsName(away);
-  if(!oddsTeamNamesMatch(first,h)||!oddsTeamNamesMatch(second,a)) return false;
-  const actual=Date.parse(String(fixture.startTime??"")), expected=Date.parse(startsAt);
-  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+  // Some provider feeds publish an official name and a separate short name.
+  // Try both: a non-empty but differently localized official label must not
+  // prevent a valid short-name match.
+  const firstNames = [fixture.participant1Name, fixture.participant1ShortName].filter(value => typeof value === "string" && value.trim());
+  const secondNames = [fixture.participant2Name, fixture.participant2ShortName].filter(value => typeof value === "string" && value.trim());
+  const firstMatches = firstNames.some(value => oddsTeamNamesMatch(value, home));
+  const secondMatches = secondNames.some(value => oddsTeamNamesMatch(value, away));
+  return firstMatches && secondMatches && oddsKickoffMatches(fixture.startTime, startsAt);
 }
 function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away: string, startsAt: string): boolean {
   const fixture=row.fixture&&typeof row.fixture==="object"?row.fixture as Record<string,unknown>:{};
@@ -115,8 +125,7 @@ function apiSportsFixtureMatches(row: Record<string,unknown>, home: string, away
   const actualHome=String(homeRow.name??"");
   const actualAway=String(awayRow.name??"");
   if(!oddsTeamNamesMatch(actualHome,home)||!oddsTeamNamesMatch(actualAway,away)) return false;
-  const actual=Date.parse(String(fixture.date??"")), expected=Date.parse(startsAt);
-  return !Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)<=8*60*60*1000;
+  return oddsKickoffMatches(fixture.date, startsAt);
 }
 
 async function loadHistoricalBookmakerGoalRates(env: Env, home: string, away: string, competition: string, startsAt: string): Promise<ReturnType<typeof deriveHistoricalGoalRates>> {
@@ -262,11 +271,7 @@ function oddsApiEventMatches(event: Record<string, unknown>, home: string, away:
   const expectedHome = normalizeOddsName(home);
   const expectedAway = normalizeOddsName(away);
   if (!oddsTeamNamesMatch(eventHome, expectedHome) || !oddsTeamNamesMatch(eventAway, expectedAway)) return false;
-  if (startsAt) {
-    const eventTime = Date.parse(String(event.commence_time ?? ""));
-    const expectedTime = Date.parse(startsAt);
-    if (Number.isFinite(eventTime) && Number.isFinite(expectedTime) && Math.abs(eventTime - expectedTime) > 8 * 60 * 60 * 1000) return false;
-  }
+  if (startsAt && !oddsKickoffMatches(event.commence_time, startsAt)) return false;
   return true;
 }
 function oddsApiEventMarkets(event: Record<string, unknown>): OddsMarketInput[] {
@@ -1006,6 +1011,23 @@ export default {
           Math.abs(footballProbabilityTotal - 1) <= 1e-5
         );
         const footballFeatureInference = await checkFootballFeatureInference(env, footballArtifact);
+        // Exercise the temporary Poisson-Dixon-Coles path independently of Neon/CatBoost.
+        const fallbackSmokePrediction = buildPrediction({
+          sport: "football", status: "scheduled",
+          start_time: new Date(Date.now() + 86400000).toISOString(),
+          home_team: "MyTeck Fallback Home", away_team: "MyTeck Fallback Away",
+          model_validation_ready: false,
+          home_venue_goals_for_10: 1.45, home_venue_goals_against_10: 1.15,
+          away_venue_goals_for_10: 1.15, away_venue_goals_against_10: 1.45
+        }, "football");
+        const footballFallback = {
+          ready: Boolean(fallbackSmokePrediction?.modelId === "m-football-poisson-fallback" &&
+            fallbackSmokePrediction.modelVersion === "poisson-fallback-1.0.0" &&
+            fallbackSmokePrediction.engine.includes("Poisson-Dixon-Coles")),
+          modelFamily: "poisson-dixon-coles",
+          modelVersion: "poisson-fallback-1.0.0",
+          confidence: fallbackSmokePrediction?.confidence ?? null
+        };
         const footballInference = {
           ready: footballInferenceReady,
           artifactMatchesActive: footballArtifactMatchesActive,
@@ -1017,9 +1039,9 @@ export default {
           featureCount: footballArtifact?.featureNames?.length ?? 0,
           ensembleMembers: footballArtifact?.models?.length ?? 0
         };
-        const modelHealthStatus = footballInferenceReady && footballFeatureInference.ready ? "ok" : "degraded";
+        const modelHealthStatus = footballInferenceReady && footballFeatureInference.ready ? "ok" : footballFallback.ready ? "degraded_fallback_active" : "degraded";
         const modelHealthCacheSeconds = footballInferenceReady ? 300 : 30;
-        const body = JSON.stringify({status:modelHealthStatus,models,footballInference,generatedAt:new Date().toISOString()});
+        const body = JSON.stringify({status:modelHealthStatus,models,footballInference,footballFallback,generatedAt:new Date().toISOString()});
         await cachePut(env, modelHealthCacheKey, body, { expirationTtl: modelHealthCacheSeconds }).catch(() => undefined);
         return new Response(body, { headers:{...JSON_HEADERS,"Cache-Control":"public, max-age="+modelHealthCacheSeconds} });
       } catch (error) {
@@ -1368,7 +1390,37 @@ export default {
             awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed
               ? shrinkVenueRate(awayFeatures.venueGoalsAgainst10, awayFeatures.venueMatchesUsed, 1.45) : undefined;
           } catch (historyError) {
-            if (!isTransientDatabaseFailure(historyError)) console.warn("M Sports contextual history unavailable", String(historyError));
+            console.warn("Neon contextual history unavailable; trying the preserved D1 fixture archive", String(historyError));
+            if (matchData.sport === "football") {
+              try {
+                const rows = await env.DB.prepare(
+                  "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
+                  "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (?,?) OR away_team COLLATE NOCASE IN (?,?)) " +
+                  "ORDER BY starts_at DESC LIMIT 1200"
+                ).bind(matchData.startTime, matchData.homeTeam, matchData.awayTeam, matchData.homeTeam, matchData.awayTeam).all<HistoricalTeamMatch>();
+                const history = rows.results ?? [];
+                footballBoostingHistory = history;
+                const index = buildTeamMatchFeatureIndex(history);
+                const homeFeatures = deriveTeamMatchFeaturesFromIndex(index, matchData.homeTeam, "home", matchData.startTime);
+                const awayFeatures = deriveTeamMatchFeaturesFromIndex(index, matchData.awayTeam, "away", matchData.startTime);
+                homeHistoricalFormAvailable = homeFeatures !== null;
+                awayHistoricalFormAvailable = awayFeatures !== null;
+                homePerformanceAdjustment = teamFeatureRatingAdjustment(homeFeatures);
+                awayPerformanceAdjustment = teamFeatureRatingAdjustment(awayFeatures);
+                homeRestDays = homeFeatures?.restDays;
+                awayRestDays = awayFeatures?.restDays;
+                homeMatchesLast7Days = homeFeatures?.matchesLast7Days;
+                awayMatchesLast7Days = awayFeatures?.matchesLast7Days;
+                const shrink = (average: number, count: number, prior: number) => (average * count + prior * 5) / (count + 5);
+                homeVenueGoalsFor10 = homeFeatures?.venueMatchesUsed ? shrink(homeFeatures.venueGoalsFor10, homeFeatures.venueMatchesUsed, 1.45) : undefined;
+                homeVenueGoalsAgainst10 = homeFeatures?.venueMatchesUsed ? shrink(homeFeatures.venueGoalsAgainst10, homeFeatures.venueMatchesUsed, 1.15) : undefined;
+                awayVenueGoalsFor10 = awayFeatures?.venueMatchesUsed ? shrink(awayFeatures.venueGoalsFor10, awayFeatures.venueMatchesUsed, 1.15) : undefined;
+                awayVenueGoalsAgainst10 = awayFeatures?.venueMatchesUsed ? shrink(awayFeatures.venueGoalsAgainst10, awayFeatures.venueMatchesUsed, 1.45) : undefined;
+              } catch (d1HistoryError) {
+                if (isD1DailyReadLimitError(d1HistoryError)) await pauseD1ForDailyReadQuota(env, d1HistoryError);
+                console.warn("D1 contextual football history fallback unavailable", String(d1HistoryError));
+              }
+            }
           }
         }
         const activeFootballModelVersion = matchData.sport === "football"
@@ -1886,7 +1938,8 @@ export default {
             const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, sport, 5000);
             ratingRows = neonRows.map(row => ({team_name:row.team,rating:row.rating,matches:row.matches}));
           } catch (neonError) {
-            if (!isTransientDatabaseFailure(neonError)) throw neonError;
+            // Neon may be quota-blocked (HTTP 402), not only transiently offline.
+            // D1 is the preserved local snapshot and must remain usable in that case.
             console.warn("Primary Neon prediction model unavailable; using preserved D1 model snapshot", sport, String(neonError));
           }
         }
@@ -1934,7 +1987,24 @@ export default {
                 ORDER BY starts_at DESC LIMIT 12000` as HistoricalTeamMatch[];
             }
           } catch (historyError) {
-            if (!isTransientDatabaseFailure(historyError)) console.warn("Football venue-goal history unavailable for upcoming predictions", String(historyError));
+            console.warn("Neon football history unavailable; trying the preserved D1 fixture archive", String(historyError));
+            // A Neon quota error must not disable the football ticket engine.
+            // Query only clubs represented in this bounded prediction batch.
+            try {
+              const teamNames = [...new Set(candidates.flatMap(f => [String(f.home_team), String(f.away_team)]).filter(Boolean))].slice(0, 450);
+              if (teamNames.length) {
+                const slots = teamNames.map(() => "?").join(",");
+                const rows = await env.DB.prepare(
+                  "SELECT sport,home_team,away_team,home_score,away_score,starts_at FROM m_sports_training_fixtures " +
+                  "WHERE sport='football' AND starts_at < ? AND (home_team COLLATE NOCASE IN (" + slots + ") OR away_team COLLATE NOCASE IN (" + slots + ")) " +
+                  "ORDER BY starts_at DESC LIMIT 12000"
+                ).bind(new Date().toISOString(), ...teamNames, ...teamNames).all<HistoricalTeamMatch>();
+                footballGoalHistory = rows.results ?? [];
+              }
+            } catch (d1HistoryError) {
+              if (isD1DailyReadLimitError(d1HistoryError)) await pauseD1ForDailyReadQuota(env, d1HistoryError);
+              console.warn("D1 football history fallback unavailable; statistical fallback will abstain rather than invent rates", String(d1HistoryError));
+            }
           }
         }
         const footballHistoryIndex = buildFootballBoostingHistoryIndex(footballGoalHistory);
@@ -2000,23 +2070,86 @@ export default {
             } catch (error) { console.warn("API-Football bookmaker odds unavailable for date", date, error); }
           }
         }
-        let oddsApiEvents: Array<Record<string, unknown>> = [];
-        let oddsApiFetchedAt = "";
+        const oddsApiEventsBySport = new Map<string, {events:Array<Record<string, unknown>>;fetchedAt:string}>();
         if (env.THE_ODDS_API_KEY) {
-          const oddsKey = "bookmaker-odds:the-odds-api:upcoming:v1";
+          // The global "upcoming" endpoint only exposes a tiny cross-sport window.
+          // Query each represented competition feed so the prediction list can
+          // compare the same matches as the individual bookmaker detail screen.
+          const oddsSportKeys = [...new Set(picks.map(p => theOddsApiSportKey(sport, p.competition || leagueRaw)))].slice(0, 4);
+          for (const oddsSportKey of oddsSportKeys) {
+            const oddsKey = "bookmaker-odds:the-odds-api:" + oddsSportKey + ":v2";
+            try {
+              let cachedOdds = await env.CACHE.get(oddsKey);
+              if (!cachedOdds) {
+                const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/" + encodeURIComponent(oddsSportKey) + "/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } }, 4500);
+                if (!response.ok) throw new Error("The Odds API " + oddsSportKey + " HTTP " + response.status);
+                const payload = await response.json() as Array<Record<string, unknown>>;
+                cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
+                await cachePut(env, oddsKey, cachedOdds, { expirationTtl: oddsSportKey === "upcoming" ? 600 : 1800 }).catch(() => undefined);
+              }
+              const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
+              oddsApiEventsBySport.set(oddsSportKey, { events: Array.isArray(parsed.events) ? parsed.events : [], fetchedAt: parsed.fetchedAt || new Date().toISOString() });
+            } catch (error) { console.warn("The Odds API bookmaker feed unavailable", oddsSportKey, error); }
+          }
+        }
+        const oddsPapiMarketsByFixture = new Map<string, {markets:OddsMarketInput[];fetchedAt:string}>();
+        const oddsPapiFixtureIds = [...new Set(picks
+          .filter(p => /OddsPapi/i.test(String(p.fixtureProvider || "")) && p.providerFixtureId)
+          .map(p => String(p.providerFixtureId).replace(new RegExp("^" + sport + ":"), ""))
+          .filter(id => /^[A-Za-z0-9_-]{1,64}$/.test(id)))].slice(0, 8);
+        if (env.ODDSPAPI_API_KEY && oddsPapiFixtureIds.length) {
+          const marketsCacheKey = "oddspapi:markets:v1:fr";
+          let marketsRaw = await env.CACHE.get(marketsCacheKey).catch(() => null);
           try {
-            let cachedOdds = await env.CACHE.get(oddsKey);
-            if (!cachedOdds) {
-              const response = await fetchWithTimeout("https://api.the-odds-api.com/v4/sports/upcoming/odds?regions=eu&markets=h2h&oddsFormat=decimal", { headers: { "x-api-key": env.THE_ODDS_API_KEY, Accept: "application/json" } });
-              if (!response.ok) throw new Error("The Odds API HTTP " + response.status);
-              const payload = await response.json() as Array<Record<string, unknown>>;
-              cachedOdds = JSON.stringify({ events: Array.isArray(payload) ? payload : [], fetchedAt: new Date().toISOString(), remaining: response.headers.get("x-requests-remaining") });
-              await cachePut(env, oddsKey, cachedOdds, { expirationTtl: 10800 }).catch(() => undefined);
+            if (!marketsRaw) {
+              const marketsUrl = new URL("https://api.oddspapi.io/v4/markets");
+              marketsUrl.searchParams.set("language", "fr");
+              marketsUrl.searchParams.set("apiKey", env.ODDSPAPI_API_KEY);
+              const marketsResponse = await fetchWithTimeout(marketsUrl.toString(), { headers: { Accept: "application/json" } }, 3500);
+              if (!marketsResponse.ok) throw new Error("OddsPapi markets HTTP " + marketsResponse.status);
+              const definitions = await marketsResponse.json() as unknown;
+              marketsRaw = JSON.stringify(Array.isArray(definitions) ? definitions : []);
+              await cachePut(env, marketsCacheKey, marketsRaw, { expirationTtl: 86400 }).catch(() => undefined);
             }
-            const parsed = JSON.parse(cachedOdds) as { events?: Array<Record<string, unknown>>; fetchedAt?: string };
-            oddsApiEvents = Array.isArray(parsed.events) ? parsed.events : [];
-            oddsApiFetchedAt = parsed.fetchedAt || new Date().toISOString();
-          } catch (error) { console.warn("The Odds API bookmaker feed unavailable", error); }
+            const marketDefinitions = JSON.parse(marketsRaw) as Array<Record<string, unknown>>;
+            for (let offset = 0; offset < oddsPapiFixtureIds.length; offset += 4) {
+              const batch = oddsPapiFixtureIds.slice(offset, offset + 4);
+              const results = await Promise.all(batch.map(async fixtureId => {
+                try {
+                  const oddsCacheKey = "oddspapi:odds:v1:" + fixtureId;
+                  let oddsRaw = await env.CACHE.get(oddsCacheKey).catch(() => null);
+                  if (!oddsRaw) {
+                    const oddsUrl = new URL("https://api.oddspapi.io/v4/odds");
+                    oddsUrl.searchParams.set("fixtureId", fixtureId);
+                    oddsUrl.searchParams.set("language", "fr");
+                    oddsUrl.searchParams.set("verbosity", "3");
+                    oddsUrl.searchParams.set("apiKey", env.ODDSPAPI_API_KEY!);
+                    const oddsResponse = await fetchWithTimeout(oddsUrl.toString(), { headers: { Accept: "application/json" } }, 4000);
+                    if (!oddsResponse.ok) throw new Error("OddsPapi odds HTTP " + oddsResponse.status);
+                    oddsRaw = JSON.stringify(await oddsResponse.json());
+                    await cachePut(env, oddsCacheKey, oddsRaw, { expirationTtl: 900 }).catch(() => undefined);
+                  }
+                  const payload = JSON.parse(oddsRaw) as Record<string, unknown>;
+                  const fetchedAt = String(payload.updatedAt ?? new Date().toISOString());
+                  const markets = oddsPapiBookmakers(payload, marketDefinitions).flatMap(bookmaker =>
+                    bookmaker.bets.map(bet => ({
+                      bookmaker: bookmaker.name, market: bet.name, updatedAt: bet.updatedAt || fetchedAt,
+                      provider: "OddsPapi", values: bet.values.map(value => ({ label: value.label, odd: value.odd }))
+                    }))
+                  );
+                  return { fixtureId, markets, fetchedAt };
+                } catch (error) {
+                  console.warn("OddsPapi prediction-list odds unavailable for fixture", fixtureId, error);
+                  return null;
+                }
+              }));
+              for (const result of results) if (result?.markets.length) {
+                oddsPapiMarketsByFixture.set(result.fixtureId, { markets: result.markets, fetchedAt: result.fetchedAt });
+              }
+            }
+          } catch (error) {
+            console.warn("OddsPapi market definitions unavailable for prediction enrichment", error);
+          }
         }
         const enrichedPicks = picks.map(p => {
           let markets: OddsMarketInput[] = [];
@@ -2026,9 +2159,15 @@ export default {
             const row = source?.rows.find(item => Number((item.fixture as Record<string, unknown> | undefined)?.id) === fixtureId);
             if (row) markets = apiSportsOddsMarkets(row).map(market => ({ ...market, updatedAt: source?.fetchedAt || market.updatedAt }));
           }
+          if (!markets.length && /OddsPapi/i.test(String(p.fixtureProvider || "")) && p.providerFixtureId) {
+            const fixtureId = String(p.providerFixtureId).replace(new RegExp("^" + sport + ":"), "");
+            markets = oddsPapiMarketsByFixture.get(fixtureId)?.markets ?? [];
+          }
           if (!markets.length) {
-            const event = oddsApiEvents.find(item => oddsApiEventMatches(item, p.homeTeam, p.awayTeam, p.gameTimeUtc));
-            if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: oddsApiFetchedAt || market.updatedAt }));
+            const oddsSportKey = theOddsApiSportKey(sport, p.competition || leagueRaw);
+            const feed = oddsApiEventsBySport.get(oddsSportKey);
+            const event = feed?.events.find(item => oddsApiEventMatches(item, p.homeTeam, p.awayTeam, p.gameTimeUtc));
+            if (event) markets = oddsApiEventMarkets(event).map(market => ({ ...market, updatedAt: feed?.fetchedAt || market.updatedAt }));
           }
           const odds = evaluateBookmakerOdds(markets, p.homeTeam, p.awayTeam, p.outcome, p.modelProbabilityPct, p.drawExpected);
           return { ...p, bookmakerOdds: odds?.bookmakerOdds ?? null, bookmakerName: odds?.bookmakerName ?? null, bookmakerMarket: odds?.bookmakerMarket ?? null, bookmakerProbabilityPct: odds?.bookmakerProbabilityPct ?? null, valueEdgePct: odds?.valueEdgePct ?? null, expectedValuePct: odds?.expectedValuePct ?? null, oddsProvider: odds?.oddsProvider ?? null, oddsUpdatedAt: odds?.oddsUpdatedAt ?? null, bookmakerOutcomeOdds: collectBookmakerOutcomeOdds(markets,p.homeTeam,p.awayTeam), valueSignal: !odds ? "Cote réelle indisponible" : odds.valueEdgePct >= 2 && odds.expectedValuePct >= 3 ? "Écart positif à surveiller" : odds.expectedValuePct > 0 ? "Potentiel positif faible" : "Pas de valeur détectée" };
@@ -2892,16 +3031,10 @@ export default {
             if (!fixturesResponse.ok) throw new Error("FixtureOdds demo fixtures HTTP " + fixturesResponse.status);
             const fixturesPayload = await fixturesResponse.json() as { data?: Array<Record<string, unknown>> };
             const fixtures = Array.isArray(fixturesPayload.data) ? fixturesPayload.data : [];
-            const expected = Date.parse(startsAt);
-            const sameTeam = (left: unknown, right: string) => {
-              const a = normalizeOddsName(left), b = normalizeOddsName(right);
-              return a.length > 2 && b.length > 2 && (a === b || a.includes(b) || b.includes(a));
-            };
-            const fixture = fixtures.find(row => {
-              if (!sameTeam(row.home, home) || !sameTeam(row.away, away)) return false;
-              const actual = Date.parse(String(row.startsAt ?? ""));
-              return !Number.isFinite(actual) || !Number.isFinite(expected) || Math.abs(actual - expected) <= 8 * 60 * 60 * 1000;
-            });
+            const fixture = fixtures.find(row =>
+              oddsTeamNamesMatch(row.home, home) && oddsTeamNamesMatch(row.away, away) &&
+              oddsKickoffMatches(row.startsAt, startsAt)
+            );
             if (fixture?.id) {
               const marketsResponse = await oddsFetch("https://fixtureodds.com/api/v1/1xbet/fixtures/" + encodeURIComponent(String(fixture.id)) + "/markets",
                 { headers: demoHeaders },2500);

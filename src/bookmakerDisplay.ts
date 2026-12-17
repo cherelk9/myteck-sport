@@ -1,3 +1,5 @@
+import { oddsTeamNamesMatch } from "./oddsTeamMatching";
+
 export type OddsSide = "home" | "draw" | "away";
 export type OddsProbabilityBand = "green" | "orange" | "red" | "unknown";
 
@@ -8,7 +10,7 @@ export function normalizeOddsOutcome(value: unknown): string {
 export function bookmakerMarketKind(label: string): "correct-score" | "three-way" | "totals" | "generic" {
   const value = normalizeOddsOutcome(bookmakerMarketLabel(label));
   if (/correct score|score correct|score exact/.test(value)) return "correct-score";
-  if (/(^| )(1x2|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
+  if (/(^| )(1x2|match odds|match winner|winner|full time result|match result|first half result|1st half result|half time result|head to head|h2h|moneyline|money line|to win)( |$)/.test(value) || /resultat (premiere|deuxieme) mi temps/.test(value)) return "three-way";
   if (/over under|totals?|total goals|goals over|team total|corners|cards/.test(value)) return "totals";
   return "generic";
 }
@@ -41,9 +43,12 @@ export function oddsOutcomeSide(label: unknown, homeTeam: string, awayTeam: stri
   const home = normalizeOddsOutcome(homeTeam);
   const away = normalizeOddsOutcome(awayTeam);
   if (["draw", "tie", "x", "the draw", "match nul", "egalite"].includes(value)) return "draw";
-  if (["1", "home", "home team", "home win"].includes(value) || (home.length > 2 && value === home)) return "home";
-  if (["2", "away", "away team", "away win"].includes(value) || (away.length > 2 && value === away)) return "away";
-  return null;
+  if (["1", "home", "home team", "home win", "w1"].includes(value)) return "home";
+  if (["2", "away", "away team", "away win", "w2"].includes(value)) return "away";
+  const matchesHome = home.length > 2 && oddsTeamNamesMatch(label, homeTeam);
+  const matchesAway = away.length > 2 && oddsTeamNamesMatch(label, awayTeam);
+  if (matchesHome === matchesAway) return null;
+  return matchesHome ? "home" : "away";
 }
 
 export function sortBookmakerOutcomes<T extends { label: string }>(values: T[], home: string, away: string, marketLabel: string): T[] {

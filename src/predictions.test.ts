@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arbitrateFootballProbabilities, buildPrediction } from "./predictions";
+import { arbitrateFootballProbabilities, buildPrediction, poissonDixonColesProbabilities } from "./predictions";
 
 const baseFootballMatch = {
   sport: "football",
@@ -38,6 +38,48 @@ describe("prediction confidence from version-matched model validation", () => {
   it("does not fall back to Elo when football validation metadata is missing", () => {
     const { model_validation_ready: _validationReady, ...unvalidatedMatch } = baseFootballMatch;
     expect(buildPrediction(unvalidatedMatch, "football")).toBeNull();
+  });
+
+
+  it("uses the temporary Poisson-Dixon-Coles relay when CatBook is unavailable and venue history exists", () => {
+    const prediction = buildPrediction({
+      ...baseFootballMatch,
+      model_validation_ready: false,
+      football_boosting_probabilities: null,
+      home_venue_goals_for_10: 1.8,
+      home_venue_goals_against_10: 0.9,
+      away_venue_goals_for_10: 1.1,
+      away_venue_goals_against_10: 1.6
+    }, "football");
+    expect(prediction).not.toBeNull();
+    expect(prediction?.engine).toContain("Poisson-Dixon-Coles");
+    expect(prediction?.modelName).toContain("relais temporaire");
+    expect(prediction?.modelVersion).toBe("poisson-fallback-1.0.0");
+    expect(prediction?.confidence).toBe("faible");
+    expect((prediction?.home ?? 0) + (prediction?.draw ?? 0) + (prediction?.away ?? 0)).toBe(100);
+  });
+
+  it("returns to CatBook automatically when its validated probabilities are available", () => {
+    const prediction = buildPrediction(baseFootballMatch, "football");
+    expect(prediction?.engine).toContain("CatBook");
+    expect(prediction?.modelId).toBe("m-football");
+    expect(prediction?.modelVersion).toBe("2.0.0");
+  });
+
+  it("does not fabricate a temporary forecast when historical venue-goal rates are missing", () => {
+    expect(buildPrediction({ ...baseFootballMatch, model_validation_ready: false }, "football")).toBeNull();
+  });
+
+  it("normalizes the Poisson-Dixon-Coles outcome probabilities", () => {
+    const result = poissonDixonColesProbabilities({
+      home_venue_goals_for_10: 1.7,
+      home_venue_goals_against_10: 1.1,
+      away_venue_goals_for_10: 1.2,
+      away_venue_goals_against_10: 1.5
+    });
+    expect(result).not.toBeNull();
+    expect(result?.every(value => Number.isFinite(value) && value >= 0)).toBe(true);
+    expect(result?.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 8);
   });
 
   it("does not publish non-football predictions from an unvalidated model version", () => {

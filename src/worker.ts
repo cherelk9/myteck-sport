@@ -1154,16 +1154,18 @@ export default {
         const modelProfile = getSportModelProfile(localSport);
         if (!modelProfile) return Response.json({ error: "Aucun modèle spécialisé n’est disponible pour cette discipline. Sélectionne un sport pris en charge." }, { status: 400, headers: JSON_HEADERS });
         let localRatingRows: Array<{team_name:string;rating:number;matches:number}> = [];
+        let allowD1RatingFallback = !env.NEON_DATABASE_URL;
         if (env.NEON_DATABASE_URL) {
           try {
             const neonRows = await loadNeonRatings(env.NEON_DATABASE_URL, localSport, 1000);
             localRatingRows = neonRows.map(row=>({team_name:row.team,rating:row.rating,matches:row.matches}));
           } catch (error) {
             if (!isTransientDatabaseFailure(error)) throw error;
+            allowD1RatingFallback = true;
             console.warn("M Sports chat using D1 ratings after Neon outage", localSport, String(error));
           }
         }
-        if (!localRatingRows.length) {
+        if (allowD1RatingFallback && !(await isD1DailyQuotaPaused(env))) {
           const legacy = await env.DB.prepare("SELECT team_name, rating, matches FROM m_sports_team_ratings WHERE sport = ? ORDER BY rating DESC LIMIT 1000").bind(localSport).all<{team_name:string;rating:number;matches:number}>();
           localRatingRows = legacy.results ?? [];
         }
@@ -1198,6 +1200,7 @@ export default {
           } else {
             const top = localRatingRows.slice(0,10);
             let modelStateRows: Array<{state_key:string;state_value:string}> = [];
+            let allowD1ModelStateFallback = !env.NEON_DATABASE_URL;
             if (env.NEON_DATABASE_URL) {
               try {
                 const sql = neon(env.NEON_DATABASE_URL);
@@ -1208,10 +1211,11 @@ export default {
                     OR state_key = ${modelVersionKey} OR state_key = ${modelTrainedAtKey}` as typeof modelStateRows;
               } catch (error) {
                 if (!isTransientDatabaseFailure(error)) throw error;
+                allowD1ModelStateFallback = true;
                 console.warn("M Sports model state using D1 after Neon outage", String(error));
               }
             }
-            if (!modelStateRows.length && !(await isD1DailyQuotaPaused(env))) {
+            if (allowD1ModelStateFallback && !(await isD1DailyQuotaPaused(env))) {
               try {
                 const legacyState = await env.DB.prepare("SELECT state_key,state_value FROM m_sports_model_state WHERE state_key IN ('validation_by_sport','trained_at',?,?)")
                   .bind("model_version_" + localSport, "trained_at_" + localSport)
@@ -1230,6 +1234,7 @@ export default {
             const rawValidation = validationBySport[localSport];
             const validation = modelVersionMatches && rawValidation && hasReliableValidationSample(rawValidation.sampleCount) ? rawValidation : null;
             let trainingTotal = 0;
+            let allowD1TrainingCountFallback = !env.NEON_DATABASE_URL;
             if (env.NEON_DATABASE_URL) {
               try {
                 const sql = neon(env.NEON_DATABASE_URL);
@@ -1237,10 +1242,11 @@ export default {
                 trainingTotal = Number(countRows[0]?.total ?? 0);
               } catch (error) {
                 if (!isTransientDatabaseFailure(error)) throw error;
+                allowD1TrainingCountFallback = true;
                 console.warn("M Sports training count using D1 after Neon outage", String(error));
               }
             }
-            if (!trainingTotal && !(await isD1DailyQuotaPaused(env))) {
+            if (allowD1TrainingCountFallback && !(await isD1DailyQuotaPaused(env))) {
               try {
                 const legacyCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM m_sports_training_fixtures WHERE sport = ?").bind(localSport).first<{total:number}>();
                 trainingTotal = Number(legacyCount?.total ?? 0);

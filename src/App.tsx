@@ -5,7 +5,7 @@ import { formatPredictionSelection } from "./predictionDisplay";
 import { buildOutcomeTicketCards, buildOutcomeTicketGroups, combinedBookmakerQuote } from "./outcomeTickets";
 import { summarizePredictionBilan } from "./predictionBilan";
 import { formatAge, pruneExpiredSnapshots, readDaySnapshot, saveDaySnapshot } from "./offlineDb";
-import { archivePredictions, buildSportsPdf, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
+import { archivePredictions, buildSportsPdf, clearLocalDocuments, createCompleteTicketSnapshots, createTicketSnapshots, deliverPdf, deleteLocalDocument, listArchivedPredictions, listLocalDocuments, listModelSnapshots, readArchivedPredictions, saveLocalDocument, saveModelSnapshot, type LocalDocument, type PredictionArchive, type TicketSnapshot } from "./localArchive";
 import { formLabel, formPoints, recentForm, teamIdentity } from "./analysis";
 import { clearOfflineAccessGrant, clearOfflineSession, findOfflineAccessGrantEmail, findOfflineCredentialEmail, readOfflineSession, saveOfflineAccessGrant, saveOfflineCredential, saveOfflineSession, verifyOfflineCredential } from "./offlineAuth";
 import { buildPrediction } from "./predictions";
@@ -2022,6 +2022,19 @@ export default function App() {
     }
   };
 
+  const removeLocalPdf = async (document:LocalDocument) => {
+    if(!window.confirm("Supprimer « "+document.name+" » de Mes documents sur cet appareil ?"))return;
+    try{await deleteLocalDocument(document.id);await refreshLocalArchive();setDownloadMessage("PDF supprimé de Mes documents. Si tu l’avais aussi enregistré dans Fichiers ou Téléchargements de ton iPhone, cette copie reste indépendante.");}
+    catch(error){setDownloadMessage(error instanceof Error?error.message:"Impossible de supprimer ce PDF.");}
+  };
+
+  const removeAllLocalPdfs = async () => {
+    if(!localDocuments.length)return;
+    if(!window.confirm("Supprimer les "+localDocuments.length+" PDF de Mes documents sur cet appareil ? Cette action est définitive pour la bibliothèque MyTeck Sport."))return;
+    try{await clearLocalDocuments();await refreshLocalArchive();setDownloadMessage("Tous les PDF ont été supprimés de la bibliothèque MyTeck Sport sur cet appareil.");}
+    catch(error){setDownloadMessage(error instanceof Error?error.message:"Impossible de supprimer les PDF.");}
+  };
+
   const exportLocalReport = async (options?: {kind?: typeof downloadKind; sport?: string; period?: "today"|"3days"|"week"; outcome?: "all"|"matches"|"draws"|"wins"|"mixed"}) => {
     if (downloadProgress !== null) return;
     const activeDownloadKind=options?.kind??downloadKind;
@@ -2465,7 +2478,7 @@ export default function App() {
       {sidebarOpen && <button className="sidebar-scrim" aria-label="Fermer le menu" onClick={() => setSidebarOpen(false)} />}
       {activePage === "downloads" && <section className="local-downloads-page section">
         <div className="local-downloads-hero"><div className="eyebrow">MYTECK SPORT · ARCHIVE PERSONNELLE</div><h1>Téléchargements <span>& documents</span></h1><p>Retrouve tes pronostics et rapports enregistrés sur cet appareil, même sans connexion.</p><div className="local-downloads-status"><i/> Stockage local PWA · {localPredictionArchives.length} archive(s) · {localDocuments.length} document(s)</div></div>
-        <div className="local-documents-card"><header><div><div className="eyebrow">BIBLIOTHÈQUE LOCALE</div><h2>Mes documents</h2><p>Les PDF déjà créés sur cet appareil.</p></div><button onClick={()=>void refreshLocalArchive()}>↻ Actualiser</button></header>{localDocuments.length?localDocuments.map(document=><article key={document.id}><span className="local-pdf-icon">PDF</span><div><b>{document.name}</b><small>{new Date(document.createdAt).toLocaleString("fr-FR")} · {(document.size/1024/1024).toFixed(2)} Mo</small></div><button aria-label={"Télécharger "+document.name} onClick={()=>void deliverPdf(document.blob,document.name)}>↓</button></article>):<div className="empty-state">Aucun PDF enregistré pour le moment. Tes rapports apparaîtront ici.</div>}</div>
+        <div className="local-documents-card"><header><div><div className="eyebrow">BIBLIOTHÈQUE LOCALE</div><h2>Mes documents</h2><p>Les PDF déjà créés sur cet appareil.</p></div><div className="local-documents-actions"><button onClick={()=>void refreshLocalArchive()}>↻ Actualiser</button><button className="local-documents-delete-all" disabled={!localDocuments.length} onClick={()=>void removeAllLocalPdfs()}>Tout supprimer</button></div></header>{downloadMessage&&<p className="local-documents-feedback" role="status">{downloadMessage}</p>}{localDocuments.length?localDocuments.map(document=><article key={document.id}><span className="local-pdf-icon">PDF</span><div><b>{document.name}</b><small>{new Date(document.createdAt).toLocaleString("fr-FR")} · {(document.size/1024/1024).toFixed(2)} Mo</small></div><div className="local-document-item-actions"><button aria-label={"Télécharger "+document.name} title="Télécharger" onClick={()=>void deliverPdf(document.blob,document.name)}>↓</button><button className="local-document-delete" aria-label={"Supprimer "+document.name} title="Supprimer" onClick={()=>void removeLocalPdf(document)}>×</button></div></article>):<div className="empty-state">Aucun PDF enregistré pour le moment. Tes rapports apparaîtront ici.</div>}<small className="local-documents-note">La suppression concerne la bibliothèque MyTeck Sport sur cet appareil. Les copies déjà enregistrées dans Fichiers ou Téléchargements restent indépendantes.</small></div>
       </section>}
       {activePage === "upcoming" && <section className="upcoming-page section">
         <div className="upcoming-hero"><div className="eyebrow">MYTECK SPORT · AGENDA MULTISPORT</div><h1>À <span>venir</span></h1><p>Les prochaines rencontres et grands rendez-vous sportifs des sept prochains jours.</p><div className="upcoming-meta">{upcomingMatches.length} rencontre(s) vérifiée(s) · actualisation toutes les 5 minutes</div></div>

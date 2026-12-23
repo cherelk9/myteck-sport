@@ -3,6 +3,9 @@ import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallb
 describe("database failover state machine", () => {
   it("falls back only for infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
+    // Neon Free suspends compute and returns HTTP 402 after quota exhaustion.
+    // This is an infrastructure availability failure and must use D1 fallback.
+    expect(isTransientDatabaseFailure(new Error("Neon HTTP 402 quota exceeded"))).toBe(true);
     expect(isTransientDatabaseFailure(new Error("connection timed out"))).toBe(true);
     expect(isTransientDatabaseFailure(new Error("duplicate key violates unique constraint"))).toBe(false);
     expect(isTransientDatabaseFailure(new Error("invalid input syntax for integer"))).toBe(false);

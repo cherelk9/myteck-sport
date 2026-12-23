@@ -29,7 +29,7 @@ export interface JournalRecord extends FallbackWrite {
 const TRANSIENT_PATTERNS = [
   /timeout/i, /timed out/i, /connection reset/i, /connection refused/i,
   /network/i, /fetch failed/i, /temporar/i, /too many connections/i,
-  /rate.?limit/i, /http\s*(429|500|502|503|504)/i, /\b(429|500|502|503|504)\b/
+  /rate.?limit/i, /http\s*(402|429|500|502|503|504)/i, /\b(402|429|500|502|503|504)\b/
 ];
 /** SQL/data/validation errors must never trigger a failover. */
 export function isTransientDatabaseFailure(error: unknown): boolean {

@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, routeBusinessRead, routeBusinessWrite, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
+import { appendFallbackWriteGroups, isTransientDatabaseFailure, listPendingFallbackWrites, nextDatabaseMode, readFailoverState, routeBusinessRead, routeBusinessWrite, MAX_NEON_HEALTH_AGE_MS, type D1FailoverDatabase, type D1FailoverStatement } from "./databaseFailover";
 describe("database failover state machine", () => {
+  it("treats persisted Neon health as unavailable after the freshness window", async () => {
+    const stale = new Date(Date.now() - MAX_NEON_HEALTH_AGE_MS - 1).toISOString();
+    const db = {
+      prepare: () => ({
+        bind() { return this; },
+        async first() { return { mode: "neon_primary", neon_healthy: 1, last_neon_success_at: stale, last_neon_failure_at: null, updated_at: stale }; }
+      })
+    } as unknown as D1FailoverDatabase;
+    await expect(readFailoverState(db)).resolves.toMatchObject({ mode: "d1_fallback", neonHealthy: false, updatedAt: stale });
+  });
   it("falls back only for infrastructure errors", () => {
     expect(isTransientDatabaseFailure(new Error("Neon HTTP 503"))).toBe(true);
     // Neon Free suspends compute and returns HTTP 402 after quota exhaustion.

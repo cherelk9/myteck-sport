@@ -26,6 +26,7 @@ export interface FallbackWrite {
 export interface JournalRecord extends FallbackWrite {
   status: JournalStatus; attempts: number; lastError: string | null;
 }
+export const MAX_NEON_HEALTH_AGE_MS = 5 * 60 * 1000;
 const TRANSIENT_PATTERNS = [
   /timeout/i, /timed out/i, /connection reset/i, /connection refused/i,
   /network/i, /fetch failed/i, /temporar/i, /too many connections/i,
@@ -52,7 +53,13 @@ export async function readFailoverState(db: D1FailoverDatabase): Promise<Failove
     "SELECT mode, neon_healthy, last_neon_success_at, last_neon_failure_at, updated_at FROM database_failover_state WHERE id = 1"
   ).bind().first<Record<string, unknown>>();
   if (!row) return { mode: "d1_fallback", neonHealthy: false, lastNeonSuccessAt: null, lastNeonFailureAt: null, updatedAt: new Date(0).toISOString() };
-  const neonHealthy = Number(row.neon_healthy) === 1;
+  const storedNeonHealthy = Number(row.neon_healthy) === 1;
+  const updatedAt = String(row.updated_at);
+  const updatedAtMs = Date.parse(updatedAt);
+  const ageMs = Date.now() - updatedAtMs;
+  // Persisted health is only a hint: never trust a stale or invalid success timestamp.
+  const healthFresh = Number.isFinite(updatedAtMs) && ageMs >= -60_000 && ageMs <= MAX_NEON_HEALTH_AGE_MS;
+  const neonHealthy = storedNeonHealthy && healthFresh;
   const storedMode = String(row.mode);
   const mode: DatabaseMode = !neonHealthy ? "d1_fallback"
     : storedMode === "reconciling" ? "reconciling"
@@ -62,7 +69,7 @@ export async function readFailoverState(db: D1FailoverDatabase): Promise<Failove
     neonHealthy,
     lastNeonSuccessAt: row.last_neon_success_at ? String(row.last_neon_success_at) : null,
     lastNeonFailureAt: row.last_neon_failure_at ? String(row.last_neon_failure_at) : null,
-    updatedAt: String(row.updated_at)
+    updatedAt
   };
 }
 export async function persistFailoverState(db: D1FailoverDatabase, mode: DatabaseMode, neonHealthy: boolean, checkedAt = new Date().toISOString()): Promise<void> {
